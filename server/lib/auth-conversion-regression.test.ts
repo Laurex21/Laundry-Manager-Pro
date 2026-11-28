@@ -1,3 +1,4 @@
+import { trainingDestination } from "../../client/src/lib/consulting-intent";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { planIntentUrl } from "../../client/src/lib/saas-plan-intent";
@@ -15,12 +16,13 @@ for (const sales of ["CM-0123456789ABCDEF0123", "invalid", ""]) {
     let destination = "";
     let activeTab = "";
     const selectedPlan = { plan: "business" as const, extraSites: 2, extraStaff: 3 };
-    new Function("nextTab", "selectedPlan", "search", "setTab", "setLocation", "planIntentUrl", "SALES_CODE", handler[1])(
-      nextTab, selectedPlan, `?sales=${sales}`, (tab: string) => { activeTab = tab; },
-      (url: string) => { destination = url; }, planIntentUrl, SALES_CODE,
+    new Function("nextTab", "selectedPlan", "search", "setTab", "setLocation", "planIntentUrl", "SALES_CODE", "trainingDestination", handler[1])(
+      nextTab, selectedPlan, `?sales=${sales}&formation=lancement`, (tab: string) => { activeTab = tab; },
+      (url: string) => { destination = url; }, planIntentUrl, SALES_CODE, trainingDestination,
     );
     const url = new URL(destination, "https://example.test");
     assert.equal(activeTab, nextTab);
+    assert.equal(url.searchParams.get("formation"), "lancement");
     assert.equal(url.pathname, "/auth");
     assert.equal(url.searchParams.get("plan"), "business");
     assert.equal(url.searchParams.get("extraSites"), "2");

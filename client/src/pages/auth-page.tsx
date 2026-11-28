@@ -1,3 +1,4 @@
+import { trainingDestination } from "@/lib/consulting-intent";
 import { BrandLogo } from "@/components/brand-logo";
 import { Link } from "wouter";
 import { SALES_CODE } from "@shared/sales-referrals";
@@ -30,14 +31,7 @@ const LANGUAGES = [
 
 // ── Auth Form ──────────────────────────────────────────────────────────────────
 
-function trainingDestination(search: string) {
-  const offer = new URLSearchParams(search).get("formation");
-  if (offer === "cours") return "/mes-formations";
-  if (offer === "lancement") return "/formation/plan-de-lancement";
-  if (offer === "consultation") return "/formation/consultation";
-  if (offer === "accompagnement") return "/formation/accompagnement";
-  return "/";
-}
+
 
 function AuthForm({ tab, setTab }: { tab: "login" | "register"; setTab: (t: "login" | "register") => void }) {
   const { t, i18n } = useTranslation();
@@ -422,9 +416,10 @@ export default function AuthPage() {
     setTab(nextTab);
     const next = planIntentUrl("/auth", selectedPlan, nextTab);
     const sales = new URLSearchParams(search).get("sales") || "";
-    const url = new URL(next, window.location.origin);
+    const url = new URL(next, "https://app.xpressclean.cm");
     if (SALES_CODE.test(sales)) url.searchParams.set("sales", sales);
-    if (trainingDestination(search) !== "/") url.searchParams.set("formation", new URLSearchParams(search).get("formation")!);
+    const offer = new URLSearchParams(search).get("formation");
+    if (offer && trainingDestination(search) !== "/") url.searchParams.set("formation", offer);
     setLocation(url.pathname + url.search);
   };
 
