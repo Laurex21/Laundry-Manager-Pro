@@ -19,3 +19,14 @@ export const advisoryOffers = {
     action: "Commander mon plan",
   },
 } as const;
+
+export const consultingProductNames = {
+  course: "Formation complète aux métiers du pressing",
+  coaching: "Accompagnement standard",
+  consultation: advisoryOffers.consultation.title,
+  launch: advisoryOffers.launch.title,
+} as const;
+
+export const consultingStatuses = {
+  COMPLETED: "Confirmé", PENDING: "En attente", FAILED: "Échoué", EXPIRED: "Expiré", CANCELLED: "Annulé",
+} as const;

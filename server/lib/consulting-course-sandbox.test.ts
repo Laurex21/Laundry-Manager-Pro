@@ -31,3 +31,31 @@ test("honours the amount quoted for each sandbox attempt", () => {
   assert.throws(() => checkedStatus(id, "test", previous, coursePrice));
   assert.throws(() => checkedStatus(id, "test", confirmed, 100));
 });
+
+import { buildPaymentConversion } from "./consulting-currencies";
+
+test("selects eligible deposits, falls back to an eligible currency and preserves independent countries", async () => {
+  const operation = (currency:string, max:string, status="OPERATIONAL") => ({currency,operationTypes:[{DEPOSIT:{
+    minTransactionLimit:"1",maxTransactionLimit:max,decimalsInAmount:"TWO_PLACES",status,
+  }}]});
+  const countries = [
+    {country:"CMR",providers:[{currencies:[operation("XAF","200000")]}]},
+    {country:"COD",providers:[{currencies:[operation("CDF","2000"),operation("USD","900")]}]},
+    {country:"GHA",providers:[{currencies:[operation("GHS","100000","CLOSED")]}]},
+  ];
+  const now = new Date("2026-11-28T10:00:00Z");
+  const fx = async () => Response.json([{base:"XAF",quote:"USD",rate:0.00175,date:"2026-11-27"},
+    {base:"XAF",quote:"CDF",rate:3.4,date:"2026-11-27"}]);
+  const quote = await buildPaymentConversion(150000,{countries},fx,now);
+  assert.deepEqual(quote.amounts.map(a=>a.currency),["XAF","USD"]);
+  assert.equal(quote.amounts[1].amount,"262.50");
+  const result = {...confirmed, amounts:quote.amounts, deposit:{...quote.amounts[1],status:"COMPLETED"}};
+  assert.equal(checkedStatus(id,"test",result,150000,quote),"COMPLETED");
+  for (const amounts of [[quote.amounts[0]], [quote.amounts[1],quote.amounts[1]]])
+    assert.throws(()=>checkedStatus(id,"test",{...result,amounts},150000,quote));
+  assert.throws(()=>checkedStatus(id,"test",{...result,deposit:{...result.deposit,amount:"262.49"}},150000,quote));
+  for (const request of [async()=>{throw Error("offline")},async()=>Response.json([{base:"XAF",quote:"USD",rate:1,date:"2025-01-01"}])]) {
+    assert.deepEqual((await buildPaymentConversion(150000,{countries},request,now)).amounts.map(a=>a.country),["CMR"]);
+    await assert.rejects(buildPaymentConversion(150000,{countries:countries.slice(1)},request,now));
+  }
+});

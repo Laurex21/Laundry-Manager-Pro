@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import type { Pool } from "pg";
 import { themes } from "./consulting-course-catalogue";
 import { registerConsultingPilot } from "./consulting-pilot";
+import { registerConsultingPurchasesAdmin } from "./consulting-purchases-admin";
 import { registerLaunchAdmin } from "./consulting-launch";
 import { courseMode } from "./consulting-course-payments";
 
@@ -34,10 +35,12 @@ test("live course uses its own verified purchases, links and single-use access g
     await pg.exec(ddl);
     await pg.exec("INSERT INTO users VALUES ('historique'); INSERT INTO consulting_course_live_attempts(checkout_id,learner_id,status,amount_xaf,confirmed_at) VALUES ('00000000-0000-0000-0000-000000000123','historique','COMPLETED',100000,now());");
     await pg.exec(readFileSync("migrations/20261129_consulting_course_price.sql","utf8"));
-    await pg.exec("CREATE TABLE consulting_course_sandbox_attempts(learner_id text,status text); INSERT INTO consulting_course_sandbox_attempts VALUES ('bob','COMPLETED');");
+    await pg.exec(readFileSync("script/development/consulting-pilot.sql","utf8"));
+    await pg.exec("INSERT INTO consulting_course_sandbox_attempts(checkout_id,learner_id,status,confirmed_at) VALUES ('00000000-0000-0000-0000-000000000777','bob','COMPLETED',now())");
     await pg.exec(readFileSync("migrations/20261129_consulting_advisory_live.sql","utf8"));
     await pg.exec(readFileSync("migrations/development/20261129_consulting_advisory_sandbox.sql","utf8"));
     await pg.exec("ALTER TABLE users ADD COLUMN email text");
+    registerConsultingPurchasesAdmin(app, (req,res,next) => req.headers.user === "admin" ? next() : res.sendStatus(403), db);
     registerLaunchAdmin(app, (req,res,next) => req.headers.user === "admin" ? next() : res.sendStatus(403), db);
     registerConsultingPilot(app, (req,res,next) => {
       if (!req.headers.user) { res.sendStatus(401); return; }
@@ -52,25 +55,45 @@ test("live course uses its own verified purchases, links and single-use access g
       realFetch(api + path,{method,headers:{user,org},redirect:"manual"});
     await pg.exec(readFileSync("migrations/20261128_consulting_coaching_live.sql","utf8"));
     await pg.exec(readFileSync("migrations/development/20261128_consulting_coaching_sandbox.sql","utf8"));
+    await pg.exec(readFileSync("migrations/development/20261130_consulting_international_sandbox.sql","utf8"));
+    const migration = readFileSync("migrations/20261130_consulting_international_live.sql","utf8");
+    await pg.exec(migration);
+    await pg.exec(migration);
+    await pg.exec("UPDATE users SET email=id || '@example.test'");
     let creates = 0;
+    let quotes = 0;
     let returnPath = "/mes-formations";
     let checkout = "";
+    let waiting = false;
     let expectedAmount = "150000";
     globalThis.fetch = async (input,init) => {
       const url = String(input);
+      if (url.startsWith("https://api.frankfurter.dev/")) {
+        assert.equal(new Headers(init?.headers).has("Authorization"),false);
+        return Response.json([{base:"XAF",quote:"KES",rate:0.215,date:new Date().toISOString().slice(0,10)}]);
+      }
       assert.equal(new URL(url).origin,"https://api.pawapay.io");
       assert.equal(new Headers(init?.headers).get("Authorization"),"Bearer fixture-live-only");
       const amount = {country:"CMR",currency:"XAF",amount:expectedAmount};
+      if (url.endsWith("/v2/active-conf")) {
+        quotes++;
+        const country = (country:string,currency:string) => ({country,providers:[{currencies:[{currency,operationTypes:[
+          {DEPOSIT:{status:"OPERATIONAL",minTransactionLimit:"1",maxTransactionLimit:"1000000",decimalsInAmount:"NONE"}}
+        ]}]}]});
+        return Response.json({countries:[country("CMR","XAF"),country("KEN","KES")]});
+      }
+      const local = {country:"KEN",currency:"KES",amount:String(Number(expectedAmount)*0.215)};
       if (init?.method === "POST") {
         creates++;
         const request = JSON.parse(String(init.body));
         checkout = request.checkoutId;
-        assert.deepEqual(request.amounts,[amount]);
+        assert.deepEqual(request.amounts,[local,amount]);
+        assert.deepEqual(request.countries,["KEN","CMR"]);
         assert.equal(request.returnUrl,"https://app.xpressclean.cm"+returnPath);
         return Response.json({status:"ACCEPTED",checkoutId:checkout,checkoutCode:"test",redirectUrl:"https://checkout.pawapay.io/test"});
       }
       assert.ok(url.endsWith("/" + checkout));
-      return Response.json({status:"FOUND",data:{checkoutId:checkout,clientReferenceId:checkout,checkoutCode:"test",status:"COMPLETED",amounts:[amount],deposit:{...amount,status:"COMPLETED"}}});
+      return Response.json({status:"FOUND",data:{checkoutId:checkout,clientReferenceId:checkout,checkoutCode:"test",status:waiting ? "WAITING_PAYMENT" : "COMPLETED",amounts:[amount,local],deposit:{...local,status:"COMPLETED"}}});
     };
     assert.equal((await realFetch(api)).status,401);
     const list = await (await get("alice")).json();
@@ -92,6 +115,11 @@ test("live course uses its own verified purchases, links and single-use access g
     for (const lesson of lessons) await pg.query("INSERT INTO consulting_course_live_videos VALUES ($1,'example0001')",[lesson.id]);
     const result = await (await get("alice","/checkout","POST")).json();
     assert.equal(result.redirectUrl,"https://checkout.pawapay.io/test");
+    waiting = true;
+    assert.equal((await (await get("alice","/checkout","POST")).json()).redirectUrl,result.redirectUrl);
+    assert.equal(quotes,1);
+    assert.equal(creates,1);
+    waiting = false;
     expectedAmount = "100";
     assert.equal((await (await get("alice")).json()).status,"PENDING");
     assert.equal((await get("alice",first)).status,403);
@@ -161,6 +189,25 @@ test("live course uses its own verified purchases, links and single-use access g
     assert.equal(await (await get("alice","/launch/project/document")).text(),pdf);
     assert.equal((await (await get("alice","/launch/checkout","POST")).json()).status,"COMPLETED");
     assert.equal(creates,4);
+    assert.equal(quotes,4);
+    const purchases = new URL("/api/platform-admin/consulting-purchases",api);
+    const adminGet = (query="") => realFetch(purchases+query,{headers:{user:"admin"}});
+    assert.equal((await realFetch(purchases,{headers:{user:"alice"}})).status,403);
+    assert.equal((await adminGet("?product=invalid")).status,400);
+    const all = await adminGet();
+    assert.match(all.headers.get("Cache-Control") ?? "",/no-store/);
+    const {items,mode} = await all.json();
+    assert.equal(mode,"live");
+    assert.equal(items.length,5);
+    assert.equal(items.filter((r:any)=>r.settlement.currency==="KES").length,4);
+    const historic = items.find((r:any)=>r.amount_xaf===100000);
+    assert.deepEqual(historic.settlement,{country:"CMR",currency:"XAF",amount:"100000"});
+    const filtered = await (await adminGet("?product=launch&search=ALICE&status=COMPLETED")).json();
+    assert.equal(filtered.items.length,1);
+    assert.deepEqual(filtered.items[0].settlement,{country:"KEN",currency:"KES",amount:"5375"});
+    assert.equal(filtered.items[0].checkout_id,checkout);
+    assert(!("checkout_code" in filtered.items[0]));
+    assert.equal((await (await adminGet("?status=PENDING")).json()).items.length,0);
   } finally {
     globalThis.fetch = realFetch;
     process.env = originalEnv;
