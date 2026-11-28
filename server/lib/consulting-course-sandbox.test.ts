@@ -59,3 +59,15 @@ test("selects eligible deposits, falls back to an eligible currency and preserve
     await assert.rejects(buildPaymentConversion(150000,{countries:countries.slice(1)},request,now));
   }
 });
+
+test("honours actual active-conf deposit limits for a merchant wallet", async () => {
+  const quote = (price: number, minAmount: string, maxAmount: string) => buildPaymentConversion(price, {
+    countries: [{ country: "CMR", providers: [{ currencies: [{
+      currency: "XAF", operationTypes: { DEPOSIT: { status: "OPERATIONAL", decimalsInAmount: "NONE", minAmount, maxAmount } },
+    }] }] }],
+  });
+  for (const price of [10_000, 25_000, 50_000, 150_000])
+    assert.equal((await quote(price, "10000", "150000")).amounts[0].amount, String(price));
+  for (const price of [9999, 150001]) await assert.rejects(quote(price, "10000", "150000"));
+  await assert.rejects(quote(150000, "", "150000"));
+});
