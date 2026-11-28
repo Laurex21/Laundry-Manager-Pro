@@ -1,3 +1,4 @@
+import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
 import { registerLaunchAdmin } from "./lib/consulting-launch";
 import { AmbassadorAccess } from './lib/ambassador-access';
 import { newTeamInvitation } from "@shared/team-invitation";
@@ -326,6 +327,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     },
   });
   registerCashbookRoutes(app, { db: pool, auth: isAuthenticated, siteIds: orgScopedSites, role: effectiveSiteRole });
+  registerConsultingPurchasesAdmin(app, requirePlatformAdmin, pool);
   registerLaunchAdmin(app, requirePlatformAdmin, pool);
   registerConsultingPilot(app, isAuthenticated, pool);
   registerTrainingRoutes(app, isAuthenticated, undefined, requirePlatformAdmin, async req => !!(await new AmbassadorAccess().principal((req.session as any).userId)));

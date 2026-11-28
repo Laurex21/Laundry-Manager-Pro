@@ -1,3 +1,4 @@
+import { buildPaymentConversion, samePaymentAmount, type PaymentConversion } from "./consulting-currencies";
 import { advisoryOffers, coachingPrice, coursePrice } from "../../shared/consulting-offers";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -41,8 +42,8 @@ function provider(mode: SaasMode) {
 const openStatus = "PENDING";
 export { coursePrice };
 
-type Attempt = { amount_xaf: number; checkout_id: string; status: string; checkout_code: string | null; redirect_url: string | null; lastAttemptFailed?: boolean };
-const paymentFields = "amount_xaf, checkout_id, status, checkout_code, redirect_url";
+type Attempt = { payment_conversion: PaymentConversion | null; amount_xaf: number; checkout_id: string; status: string; checkout_code: string | null; redirect_url: string | null; lastAttemptFailed?: boolean };
+const paymentFields = "payment_conversion, amount_xaf, checkout_id, status, checkout_code, redirect_url";
 type DB = Pick<Pool, "query">;
 type Amount = { country?: string; currency?: string; amount?: string };
 type Checkout = {
@@ -50,16 +51,23 @@ type Checkout = {
   status?: string; amounts?: Amount[]; deposit?: Amount & { status?: string };
 };
 
-function correctAmount(expected: number, amount?: Amount) {
-  return amount?.country === "CMR" && amount.currency === "XAF" && /^\d+(?:\.0+)?$/.test(String(amount.amount)) && Number(amount.amount) === expected;
+function offeredAmounts(baseAmount: number, conversion?: PaymentConversion | null) {
+  if (!conversion) return [{country:"CMR", currency:"XAF", amount:String(baseAmount)}]; // Previously issued links.
+  if (conversion.base !== "XAF" || conversion.baseAmount !== baseAmount || !conversion.amounts.length)
+    throw Error("Invalid saved checkout amounts");
+  return conversion.amounts.map(({country,currency,amount}) => ({country,currency,amount}));
 }
 
-export function checkedStatus(id: string, code: string | null, data: Checkout, expectedAmount: number) {
+export function checkedStatus(id: string, code: string | null, data: Checkout, expectedAmount: number, conversion?: PaymentConversion | null) {
+  const offered = offeredAmounts(expectedAmount, conversion);
+  const matches = (item?: Amount) => offered.some(a => item?.country === a.country &&
+    item.currency === a.currency && samePaymentAmount(item.amount, a.amount));
   if (data.checkoutId !== id || data.clientReferenceId !== id || !data.checkoutCode ||
       (code && code !== data.checkoutCode) || !Array.isArray(data.amounts) ||
-      data.amounts.length !== 1 || !correctAmount(expectedAmount, data.amounts[0])) throw Error("Course checkout mismatch");
+      data.amounts.length !== offered.length || new Set(data.amounts.map(a => a.country)).size !== offered.length ||
+      !data.amounts.every(matches)) throw Error("Course checkout mismatch");
   if (data.status === "COMPLETED") {
-    if (data.deposit?.status !== "COMPLETED" || !correctAmount(expectedAmount, data.deposit)) throw Error("Course deposit mismatch");
+    if (data.deposit?.status !== "COMPLETED" || !matches(data.deposit)) throw Error("Course deposit mismatch");
     return "COMPLETED";
   }
   if (["FAILED","EXPIRED","CANCELLED"].includes(data.status ?? "")) return data.status!;
@@ -74,7 +82,7 @@ function redirectUrl(mode: SaasMode, value?: string) {
 
 async function call(mode: SaasMode, path: string, body?: object) {
   const { token } = provider(mode);
-  const response = await fetch(PAWAPAY_ENDPOINTS[mode].api + "/v2/checkouts" + path, {
+  const response = await fetch(PAWAPAY_ENDPOINTS[mode].api + "/v2/" + path, {
     method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(12000),
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: body && JSON.stringify(body),
@@ -89,12 +97,12 @@ export async function latestAttempt(db: DB, user: string, mode: SaasMode, produc
 }
 
 // A delayed response cannot replace a terminal result or update another attempt.
-async function save(db: DB, mode: SaasMode, attempt: Attempt, status: string, code: string, redirect: string | null, product: ConsultingProduct) {
+async function save(db: DB, mode: SaasMode, attempt: Attempt, status: string, code: string, redirect: string | null, product: ConsultingProduct, settled?: Amount) {
   const result = await db.query<Attempt>(`UPDATE ${attemptsTable(mode, product)}
     SET status=$2, checkout_code=$3, redirect_url=COALESCE($4,redirect_url),
-        confirmed_at=CASE WHEN $2='COMPLETED' THEN now() END
+        settled_payment=$5::jsonb, confirmed_at=CASE WHEN $2='COMPLETED' THEN now() END
     WHERE checkout_id=$1 AND status='PENDING' AND (checkout_code IS NULL OR checkout_code=$3)
-    RETURNING ${paymentFields}`, [attempt.checkout_id, status, code, redirect]);
+    RETURNING ${paymentFields}`, [attempt.checkout_id, status, code, redirect, settled ? JSON.stringify({country:settled.country,currency:settled.currency,amount:String(settled.amount)}) : null]);
   if (result.rows[0]) return result.rows[0];
   const current = await db.query<Attempt>(`SELECT ${paymentFields} FROM ${attemptsTable(mode, product)} WHERE checkout_id=$1`, [attempt.checkout_id]);
   if (!current.rows[0] || current.rows[0].checkout_code !== code) throw Error("Course attempt changed");
@@ -103,34 +111,44 @@ async function save(db: DB, mode: SaasMode, attempt: Attempt, status: string, co
 
 export async function refreshAttempt(db: DB, attempt: Attempt, mode: SaasMode, product: ConsultingProduct = "course") {
   if (attempt.status !== openStatus) return attempt;
-  const result = await call(mode, "/" + attempt.checkout_id);
+  const result = await call(mode, "checkouts/" + attempt.checkout_id);
   if (result.status === "NOT_FOUND") return attempt;
   if (result.status !== "FOUND" || !result.data) throw Error("Unknown checkout");
   const data = result.data as Checkout;
-  const status = checkedStatus(attempt.checkout_id, attempt.checkout_code, data, attempt.amount_xaf);
+  const status = checkedStatus(attempt.checkout_id, attempt.checkout_code, data, attempt.amount_xaf, attempt.payment_conversion);
   const redirect = data.redirectUrl ? redirectUrl(mode,data.redirectUrl) : null;
   const unchanged = status === attempt.status && data.checkoutCode === attempt.checkout_code &&
     (!redirect || redirect === attempt.redirect_url);
-  const updated = unchanged ? attempt : await save(db, mode, attempt, status, data.checkoutCode!, redirect, product);
+  const updated = unchanged ? attempt : await save(db, mode, attempt, status, data.checkoutCode!, redirect, product, status === "COMPLETED" ? data.deposit : undefined);
   return { ...updated, lastAttemptFailed: updated.status === openStatus && data.deposit?.status === "FAILED" };
 }
 
 export async function startAttempt(db: DB, user: string, mode: SaasMode, product: ConsultingProduct = "course") {
   const { origin } = provider(mode);
-  const inserted = await db.query<Attempt>(`INSERT INTO ${attemptsTable(mode, product)}(checkout_id,learner_id,status,amount_xaf)
-    VALUES ($1,$2,'PENDING',$3) ON CONFLICT DO NOTHING RETURNING ${paymentFields}`, [randomUUID(),user,offers[product].price]);
-  const attempt = inserted.rows[0] ?? await latestAttempt(db,user,mode,product);
+  const table = attemptsTable(mode, product);
+  let attempt = await latestAttempt(db, user, mode, product);
+  let created = false;
+  if (!attempt || !["PENDING", "COMPLETED"].includes(attempt.status)) {
+    const price = offers[product].price;
+    const quote = await buildPaymentConversion(price, await call(mode, "active-conf"));
+    const inserted = await db.query<Attempt>(`INSERT INTO ${table}(checkout_id,learner_id,status,amount_xaf,payment_conversion)
+      VALUES ($1,$2,'PENDING',$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING ${paymentFields}`,
+      [randomUUID(), user, price, JSON.stringify(quote)]);
+    created = !!inserted.rows.length;
+    attempt = inserted.rows[0] ?? await latestAttempt(db,user,mode,product);
+  }
   if (!attempt) throw Error("No course attempt");
   if (attempt.status !== openStatus) return attempt;
-  if (!inserted.rowCount) {
+  if (!created) {
     const current = await refreshAttempt(db,attempt,mode,product);
     if (current.status !== openStatus || current.redirect_url) return current;
   }
   const id = attempt.checkout_id;
-  const data = await call(mode, "", { checkoutId:id, clientReferenceId:id, returnUrl:origin + offers[product].path,
-    defaultLanguage:"fr", countries:["CMR"], expiresAfter:15, amounts:[{country:"CMR",currency:"XAF",amount:String(attempt.amount_xaf)}],
+  const amounts = offeredAmounts(attempt.amount_xaf, attempt.payment_conversion);
+  const data = await call(mode, "checkouts", { checkoutId:id, clientReferenceId:id, returnUrl:origin + offers[product].path,
+    defaultLanguage:"fr", countries:amounts.map(a => a.country), expiresAfter:15, amounts,
     reason:offers[product].reason });
-  if (mode === "sandbox" && data.status === "REJECTED" && data.checkoutId === id) {
+  if (data.status === "REJECTED" && data.checkoutId === id) {
     const rejected = await db.query<Attempt>(`UPDATE ${attemptsTable(mode, product)} SET status='FAILED'
       WHERE checkout_id=$1 AND status='PENDING' AND checkout_code IS NULL RETURNING ${paymentFields}`, [id]);
     if (rejected.rows[0]) return rejected.rows[0];

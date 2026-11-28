@@ -103,6 +103,7 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
           <div className="flex items-center justify-between gap-3 border-t pt-3">
             <span>Total à payer</span><strong>{formatPrice(data.checkoutAmount)}</strong>
           </div>
+          <p>Sur la page Mobile Money, choisissez le pays de votre portefeuille. Le montant dans la devise proposée s’affiche avant votre confirmation.</p>
           {data.checkoutAmount !== data.amount && <p>Ce lien conserve le tarif proposé lors de sa création.</p>}
           <p className="text-sm text-muted-foreground">{sandbox ? "Vous allez ouvrir la page de test Mobile Money. Aucun débit réel." : advisory ? advisory.next : coaching ? "Validez votre paiement sur votre téléphone pour accéder au contact de rendez-vous." : "Validez votre paiement sur votre téléphone. Retrouvez ensuite vos 57 leçons ici."}</p>
           {payment.isError && <p role="alert">La page de paiement est indisponible. Réessayez dans quelques instants.</p>}
