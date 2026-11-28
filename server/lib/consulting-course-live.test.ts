@@ -78,7 +78,7 @@ test("live course uses its own verified purchases, links and single-use access g
       if (url.endsWith("/v2/active-conf")) {
         quotes++;
         const country = (country:string,currency:string) => ({country,providers:[{currencies:[{currency,operationTypes:[
-          {DEPOSIT:{status:"OPERATIONAL",minTransactionLimit:"1",maxTransactionLimit:"1000000",decimalsInAmount:"NONE"}}
+          {DEPOSIT:{status:"OPERATIONAL",minAmount:"1",maxAmount:"1000000",decimalsInAmount:"NONE"}}
         ]}]}]});
         return Response.json({countries:[country("CMR","XAF"),country("KEN","KES")]});
       }

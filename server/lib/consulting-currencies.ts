@@ -28,7 +28,7 @@ function convertedAmount(baseAmount: number, rate: string, decimals: number): st
   return decimals ? digits.slice(0, -decimals) + "." + digits.slice(-decimals) : digits;
 }
 
-type Limits = { minTransactionLimit?: string; maxTransactionLimit?: string; decimalsInAmount?: string; status?: string };
+type Limits = { minAmount?: string; maxAmount?: string; minTransactionLimit?: string; maxTransactionLimit?: string; decimalsInAmount?: string; status?: string };
 type Currency = { currency: string; operationTypes: { DEPOSIT?: Limits }[] | { DEPOSIT?: Limits } };
 type Configuration = { countries?: { country: string; providers: { currencies: Currency[] }[] }[] };
 type Rate = { base: string; quote: string; date: string; rate: number };
@@ -44,9 +44,11 @@ function depositOptions(config: Configuration): Option[] {
       for (const { DEPOSIT: op } of operations) {
         if (!op || !["OPERATIONAL","DELAYED"].includes(op.status ?? "")) continue;
         const decimals = op.decimalsInAmount === "NONE" ? 0 : op.decimalsInAmount === "TWO_PLACES" ? 2 : -1;
-        const min = Number(op.minTransactionLimit), max = Number(op.maxTransactionLimit);
-        if (decimals >= 0 && op.minTransactionLimit != null && op.maxTransactionLimit != null &&
-            Number.isFinite(min) && Number.isFinite(max) && min >= 0 && max >= min)
+        const lower = op.minAmount ?? op.minTransactionLimit;
+        const upper = op.maxAmount ?? op.maxTransactionLimit;
+        if (!validDecimal(lower) || !validDecimal(upper)) continue;
+        const min = Number(lower), max = Number(upper);
+        if (decimals >= 0 && max >= min)
           options.push({ country, currency, min, max, decimals });
       }
     }
