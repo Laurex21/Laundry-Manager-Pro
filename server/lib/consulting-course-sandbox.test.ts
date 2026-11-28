@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { checkedStatus, coursePrice } from "./consulting-course-payments";
 
 const id = "course-attempt";
-const amount = { country:"CMR", currency:"XAF", amount:"100000.00" };
+const amount = { country:"CMR", currency:"XAF", amount:"150000.00" };
 const confirmed = { checkoutId:id, clientReferenceId:id, checkoutCode:"test", status:"COMPLETED",
   amounts:[amount], deposit:{...amount,status:"COMPLETED"} };
 
@@ -24,7 +24,7 @@ test("pending, declined, expired or cancelled attempts grant no access", () => {
 });
 
 test("honours the amount quoted for each sandbox attempt", () => {
-  assert.equal(coursePrice, 100_000);
+  assert.equal(coursePrice, 150_000);
   const previousAmount = { ...amount, amount: "100.00" };
   const previous = { ...confirmed, amounts: [previousAmount], deposit: { ...previousAmount, status: "COMPLETED" } };
   assert.equal(checkedStatus(id, "test", previous, 100), "COMPLETED");

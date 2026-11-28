@@ -30,6 +30,15 @@ const LANGUAGES = [
 
 // ── Auth Form ──────────────────────────────────────────────────────────────────
 
+function trainingDestination(search: string) {
+  const offer = new URLSearchParams(search).get("formation");
+  if (offer === "cours") return "/mes-formations";
+  if (offer === "lancement") return "/formation/plan-de-lancement";
+  if (offer === "consultation") return "/formation/consultation";
+  if (offer === "accompagnement") return "/formation/accompagnement";
+  return "/";
+}
+
 function AuthForm({ tab, setTab }: { tab: "login" | "register"; setTab: (t: "login" | "register") => void }) {
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
@@ -38,7 +47,7 @@ function AuthForm({ tab, setTab }: { tab: "login" | "register"; setTab: (t: "log
   const salesCode = SALES_CODE.test(rawSalesCode) ? rawSalesCode : "";
   const salesReferralCode = salesCode || undefined;
   const selectedPlan = readPlanIntent(search);
-  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : "/";
+  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : trainingDestination(search);
   const [, setLocation] = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -398,7 +407,7 @@ export default function AuthPage() {
   const search = useSearch();
   const requestedTab = new URLSearchParams(search).get("tab");
   const selectedPlan = readPlanIntent(search);
-  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : "/";
+  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : trainingDestination(search);
   const [tab, setTab] = useState<"login" | "register">(requestedTab === "register" ? "register" : "login");
 
   useEffect(() => {
@@ -413,7 +422,10 @@ export default function AuthPage() {
     setTab(nextTab);
     const next = planIntentUrl("/auth", selectedPlan, nextTab);
     const sales = new URLSearchParams(search).get("sales") || "";
-    setLocation(SALES_CODE.test(sales) ? `${next}${next.includes("?") ? "&" : "?"}sales=${encodeURIComponent(sales)}` : next);
+    const url = new URL(next, window.location.origin);
+    if (SALES_CODE.test(sales)) url.searchParams.set("sales", sales);
+    if (trainingDestination(search) !== "/") url.searchParams.set("formation", new URLSearchParams(search).get("formation")!);
+    setLocation(url.pathname + url.search);
   };
 
   return (
