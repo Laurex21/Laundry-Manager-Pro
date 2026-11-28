@@ -1,6 +1,6 @@
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import FormationHub from "@/pages/formation-hub";
-import MyCourses, { CoachingPage } from "@/pages/mes-formations";
+import MyCourses, { CoachingPage, ConsultationPage, LaunchPage } from "@/pages/mes-formations";
 import TrainingPage from "@/pages/training";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
@@ -276,6 +276,8 @@ function Router() {
           <ProtectedRoute component={LegacySubscriptionDashboardRoute} page="customers" />
         </Route>
         <Route path="/mes-formations"><ProtectedRoute component={MyCourses} /></Route>
+        <Route path="/formation/consultation"><ProtectedRoute component={ConsultationPage} /></Route>
+        <Route path="/formation/plan-de-lancement"><ProtectedRoute component={LaunchPage} /></Route>
         <Route path="/formation/accompagnement"><ProtectedRoute component={CoachingPage} /></Route>
         <Route path="/formation"><ProtectedRoute component={FormationHub} /></Route>
         {TRAINING_VISIBLE && <Route path="/formation/xpresspro"><ProtectedRoute component={TrainingPage} /></Route>}

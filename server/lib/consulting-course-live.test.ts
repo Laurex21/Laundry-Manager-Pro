@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import type { Pool } from "pg";
 import { themes } from "./consulting-course-catalogue";
 import { registerConsultingPilot } from "./consulting-pilot";
+import { registerLaunchAdmin } from "./consulting-launch";
 import { courseMode } from "./consulting-course-payments";
 
 test("live course uses its own verified purchases, links and single-use access grant", async () => {
@@ -15,6 +16,7 @@ test("live course uses its own verified purchases, links and single-use access g
   const realFetch = globalThis.fetch;
   const pg = new PGlite();
   const app = express();
+  app.use(express.json());
   const db = { query: async (sql: string, values?: unknown[]) => {
     const r = await pg.query(sql, values);
     return { rows: r.rows, rowCount: r.rows.length };
@@ -30,7 +32,13 @@ test("live course uses its own verified purchases, links and single-use access g
     const ddl = readFileSync("migrations/20261128_consulting_course_sales.sql","utf8");
     await pg.exec(ddl);
     await pg.exec(ddl);
+    await pg.exec("INSERT INTO users VALUES ('historique'); INSERT INTO consulting_course_live_attempts(checkout_id,learner_id,status,amount_xaf,confirmed_at) VALUES ('00000000-0000-0000-0000-000000000123','historique','COMPLETED',100000,now());");
+    await pg.exec(readFileSync("migrations/20261129_consulting_course_price.sql","utf8"));
     await pg.exec("CREATE TABLE consulting_course_sandbox_attempts(learner_id text,status text); INSERT INTO consulting_course_sandbox_attempts VALUES ('bob','COMPLETED');");
+    await pg.exec(readFileSync("migrations/20261129_consulting_advisory_live.sql","utf8"));
+    await pg.exec(readFileSync("migrations/development/20261129_consulting_advisory_sandbox.sql","utf8"));
+    await pg.exec("ALTER TABLE users ADD COLUMN email text");
+    registerLaunchAdmin(app, (req,res,next) => req.headers.user === "admin" ? next() : res.sendStatus(403), db);
     registerConsultingPilot(app, (req,res,next) => {
       if (!req.headers.user) { res.sendStatus(401); return; }
       Object.assign(req,{session:{userId:req.headers.user},organisationId:Number(req.headers.org || 1)});
@@ -47,7 +55,7 @@ test("live course uses its own verified purchases, links and single-use access g
     let creates = 0;
     let returnPath = "/mes-formations";
     let checkout = "";
-    let expectedAmount = "100000";
+    let expectedAmount = "150000";
     globalThis.fetch = async (input,init) => {
       const url = String(input);
       assert.equal(new URL(url).origin,"https://api.pawapay.io");
@@ -67,7 +75,8 @@ test("live course uses its own verified purchases, links and single-use access g
     assert.equal((await realFetch(api)).status,401);
     const list = await (await get("alice")).json();
     const lessons = themes.flatMap(t=>t.lessons);
-    assert.equal(list.amount,100000);
+    assert.equal(list.amount,150000);
+    assert.equal((await get("historique","/document")).status,200);
     assert.equal(list.mode,"live");
     assert.equal(list.materialAvailable,false);
     assert.equal((await realFetch(api+"/document")).status,401);
@@ -86,7 +95,7 @@ test("live course uses its own verified purchases, links and single-use access g
     expectedAmount = "100";
     assert.equal((await (await get("alice")).json()).status,"PENDING");
     assert.equal((await get("alice",first)).status,403);
-    expectedAmount = "100000";
+    expectedAmount = "150000";
     assert.equal((await (await get("alice")).json()).status,"COMPLETED");
     const document = await get("alice","/document");
     assert.equal(document.status,200);
@@ -108,7 +117,7 @@ test("live course uses its own verified purchases, links and single-use access g
     expectedAmount = "50000";
     returnPath = "/formation/accompagnement";
     assert.equal((await (await get("bob",coaching+"/checkout","POST")).json()).status,"PENDING");
-    expectedAmount = "100000";
+    expectedAmount = "150000";
     const unverified = await (await get("bob",coaching)).json();
     assert.equal(unverified.contact,null);
     assert.equal(unverified.status,"PENDING");
@@ -121,6 +130,37 @@ test("live course uses its own verified purchases, links and single-use access g
     assert.equal((await get("bob","/document")).status,403);
     assert.equal((await (await get("bob",coaching+"/checkout","POST")).json()).status,"COMPLETED");
     assert.equal(creates,2);
+    expectedAmount = "10000";
+    returnPath = "/formation/consultation";
+    assert.equal((await (await get("alice","/consultation")).json()).contact,null);
+    assert.equal((await (await get("alice","/consultation/checkout","POST")).json()).status,"PENDING");
+    assert.equal((await (await get("alice","/consultation")).json()).contact,"237651638889");
+    expectedAmount = "25000";
+    returnPath = "/formation/plan-de-lancement";
+    assert.equal((await get("alice","/launch/project")).status,403);
+    assert.equal((await (await get("alice","/launch/checkout","POST")).json()).status,"PENDING");
+    assert.equal((await (await get("alice","/launch")).json()).status,"COMPLETED");
+    const sendBrief = () => realFetch(api+"/launch/project",{method:"POST",headers:{user:"alice","Content-Type":"application/json"},
+      body:JSON.stringify({city:"Douala",budget:1200000,stage:"Recherche du local"})});
+    assert.equal((await sendBrief()).status,201);
+    assert.equal((await sendBrief()).status,409);
+    assert.equal((await (await get("alice","/launch/project")).json()).project_city,"Douala");
+    assert.equal((await get("alice","/launch/project/document")).status,404);
+    const admin = new URL("/api/platform-admin/consulting-launch-projects",api);
+    assert.equal((await realFetch(admin,{headers:{user:"alice"}})).status,403);
+    const queue = await (await realFetch(admin,{headers:{user:"admin"}})).json();
+    assert.equal(queue[0].checkout_id,checkout);
+    const pdf = "%PDF-1.4\nexemple\n%%EOF";
+    const deliver = (user:string,body:string) => realFetch(admin+"/"+checkout+"/document",{method:"PUT",headers:{user,"Content-Type":"application/pdf"},body});
+    assert.equal((await deliver("alice",pdf)).status,403);
+    assert.equal((await deliver("admin","invalide")).status,400);
+    assert.equal((await deliver("admin",pdf)).status,204);
+    assert.equal((await deliver("admin",pdf)).status,409);
+    assert.equal((await get("bob","/launch/project/document")).status,404);
+    assert.equal((await get("alice","/launch/project/document","GET","112")).status,403);
+    assert.equal(await (await get("alice","/launch/project/document")).text(),pdf);
+    assert.equal((await (await get("alice","/launch/checkout","POST")).json()).status,"COMPLETED");
+    assert.equal(creates,4);
   } finally {
     globalThis.fetch = realFetch;
     process.env = originalEnv;

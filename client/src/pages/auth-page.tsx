@@ -1,3 +1,4 @@
+import { trainingDestination } from "@/lib/consulting-intent";
 import { BrandLogo } from "@/components/brand-logo";
 import { Link } from "wouter";
 import { SALES_CODE } from "@shared/sales-referrals";
@@ -30,6 +31,8 @@ const LANGUAGES = [
 
 // ── Auth Form ──────────────────────────────────────────────────────────────────
 
+
+
 function AuthForm({ tab, setTab }: { tab: "login" | "register"; setTab: (t: "login" | "register") => void }) {
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
@@ -38,7 +41,7 @@ function AuthForm({ tab, setTab }: { tab: "login" | "register"; setTab: (t: "log
   const salesCode = SALES_CODE.test(rawSalesCode) ? rawSalesCode : "";
   const salesReferralCode = salesCode || undefined;
   const selectedPlan = readPlanIntent(search);
-  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : "/";
+  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : trainingDestination(search);
   const [, setLocation] = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -398,7 +401,7 @@ export default function AuthPage() {
   const search = useSearch();
   const requestedTab = new URLSearchParams(search).get("tab");
   const selectedPlan = readPlanIntent(search);
-  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : "/";
+  const destination = selectedPlan ? planIntentUrl("/subscriptions", selectedPlan) : trainingDestination(search);
   const [tab, setTab] = useState<"login" | "register">(requestedTab === "register" ? "register" : "login");
 
   useEffect(() => {
@@ -413,7 +416,11 @@ export default function AuthPage() {
     setTab(nextTab);
     const next = planIntentUrl("/auth", selectedPlan, nextTab);
     const sales = new URLSearchParams(search).get("sales") || "";
-    setLocation(SALES_CODE.test(sales) ? `${next}${next.includes("?") ? "&" : "?"}sales=${encodeURIComponent(sales)}` : next);
+    const url = new URL(next, "https://app.xpressclean.cm");
+    if (SALES_CODE.test(sales)) url.searchParams.set("sales", sales);
+    const offer = new URLSearchParams(search).get("formation");
+    if (offer && trainingDestination(search) !== "/") url.searchParams.set("formation", offer);
+    setLocation(url.pathname + url.search);
   };
 
   return (

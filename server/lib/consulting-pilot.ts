@@ -1,4 +1,5 @@
-import { coachingPrice, consultingWhatsApp } from "../../shared/consulting-offers";
+import { registerLaunchProject } from "./consulting-launch";
+import { advisoryOffers, coachingPrice, consultingWhatsApp } from "../../shared/consulting-offers";
 import { configuredCourseDocument } from "./consulting-course-document";
 import type { Express, RequestHandler } from "express";
 import type { Pool } from "pg";
@@ -34,10 +35,11 @@ export function registerConsultingPilot(app: Express, auth: RequestHandler, db: 
       next();
     } catch { res.sendStatus(503); }
   });
-  for (const product of ["course", "coaching"] as const) {
+  for (const product of ["course", "coaching", "consultation", "launch"] as const) {
     const coaching = product === "coaching";
-    const route = coaching ? api + "/coaching" : api;
-    const amount = coaching ? coachingPrice : coursePrice;
+    const route = product === "course" ? api : api + "/" + product;
+    const advisory = product === "launch" || product === "consultation" ? advisoryOffers[product] : null;
+    const amount = advisory?.price ?? (coaching ? coachingPrice : coursePrice);
     app.get(route, async (req, res) => {
       try {
         const user = (req.session as { userId?: string }).userId!;
@@ -48,7 +50,9 @@ export function registerConsultingPilot(app: Express, auth: RequestHandler, db: 
           catch { verificationDelayed = true; }
         }
         const paid = attempt?.status === "COMPLETED";
-        const details = coaching
+        const details = advisory
+          ? { title: advisory.title, ...(product === "consultation" ? { contact: paid ? consultingWhatsApp : null } : {}) }
+          : coaching
           ? { title:"Accompagnement standard", contact:paid ? consultingWhatsApp : null }
           : { title:"Formation complète aux métiers du pressing", materialAvailable:!!document && paid, themes, modules };
         res.json({ ...details, mode, amount, checkoutAmount:attempt?.status === "PENDING" ? attempt.amount_xaf : amount,
@@ -57,7 +61,7 @@ export function registerConsultingPilot(app: Express, auth: RequestHandler, db: 
     });
     app.post(route + "/checkout", async (req, res) => {
       try {
-        if (!coaching && mode === "live") {
+        if (product === "course" && mode === "live") {
           const available = await db.query("SELECT count(*)::int AS total FROM consulting_course_live_videos WHERE module_id=ANY($1::text[])", [modules.map(item => item.id)]);
           if (available.rows[0]?.total !== modules.length) { res.sendStatus(503); return; }
         }
@@ -66,6 +70,7 @@ export function registerConsultingPilot(app: Express, auth: RequestHandler, db: 
       } catch { res.sendStatus(503); }
     });
   }
+  registerLaunchProject(app, db);
   const purchaseTable = attemptsTable(mode);
   async function ownsCourse(user?: string) {
     if (!user) return false;

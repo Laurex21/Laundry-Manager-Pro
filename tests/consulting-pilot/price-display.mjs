@@ -11,7 +11,7 @@ const learner = accounts.find(a => a.role === 'non-payant' && a.created && a.ema
 assert.ok(learner, 'An existing unpaid test account is required');
 const evidence = process.env.PILOT_EVIDENCE;
 if (evidence) await mkdir(evidence, { recursive: true });
-const total = /\b100[\s.,]?000\s*(?:FCFA|F\s*CFA|XAF)\b/i;
+const total = /\b150[\s.,]?000\s*(?:FCFA|F\s*CFA|XAF)\b/i;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const mobile of [false, true]) {
@@ -26,7 +26,7 @@ try {
     async function capture(step) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), step);
       if (evidence) await page.screenshot({animations: 'disabled', path: join(evidence, device + '-' + step + '.png')});
-      console.log('PASS', device, step, '100 000 FCFA');
+      console.log('PASS', device, step, '150 000 FCFA');
     }
     await page.goto('/auth', {waitUntil:'commit'});
     await page.getByTestId('input-email').fill(learner.email);
