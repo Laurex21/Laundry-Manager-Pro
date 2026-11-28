@@ -1,6 +1,6 @@
 import { BrandLogo } from "@/components/brand-logo";
 import FippHomeBanner from "@/components/fipp-home-banner";
-import { SaasPublicPlans, SaasTrialInfo } from "@/components/saas-public-plans";
+import { SaasTrialInfo } from "@/components/saas-public-plans";
 import { trackMarketingEvent } from "@/lib/marketing";
 import { useEffect, useState } from "react";
 import XpressGroupGateway from "./xpressgroup-gateway";
@@ -204,8 +204,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-
-      <SaasPublicPlans />
 
       <section id="about" className="scroll-mt-20 border-b border-slate-200 bg-slate-50 py-14"><div className="mx-auto max-w-6xl px-4"><h2 className="text-2xl font-bold text-[#0D1B4B]">{t("landing_v3.about_company_title")}</h2><p className="mt-3 max-w-3xl text-lg leading-8 text-slate-700">{t("landing_v3.about_company_statement")}</p></div></section>
 
