@@ -18,6 +18,10 @@ assert.doesNotMatch(source, /testimonials_placeholder|REMPLACER PAR DE VRAIS|REP
 assert.match(source, /© 2026 XpressGroup/, "landing must retain the XpressGroup parent brand");
 assert.match(source, /about_company_statement:[^\n]*General Advance Services/, "the company disclosure must remain available");
 assert.match(source, /<XpressGroupGateway language=\{i18n.language\} \/>/, "home must render the localized group gateway");
+assert.doesNotMatch(source, /<SaasPublicPlans\b/, "the group homepage must not display subscription cards");
+const branchPage = readFileSync("client/src/pages/xpress-branch.tsx", "utf8");
+assert.match(branchPage, /href="#pricing"/, "XpressPro must link to its pricing section");
+assert.match(branchPage, /<SaasPublicPlans\b/, "the XpressPro page must retain the subscription cards");
 const gateway = readFileSync("client/src/pages/xpressgroup-gateway.tsx", "utf8");
 for (const href of ["/xpresspro", "/xpress-consulting", "/xpress-clean"]) {
   assert.equal(gateway.split(`href: "${href}"`).length - 1, 2, `${href} must be available in both languages`);
