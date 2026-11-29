@@ -22,7 +22,7 @@
     "test:admin-user-access": "node --import tsx server/lib/admin-user-access.integration.test.ts && node --import tsx client/src/lib/admin-user-access.test.tsx",
     "test:order-access-feedback": "node --import tsx client/src/lib/access-feedback.test.tsx && node --import tsx server/lib/inline-order-status.test.ts",
     "test:starter-receipts": "node --import tsx server/lib/starter-receipt-rules.test.ts && node --import tsx server/lib/saas-access.integration.test.ts",
-    "test:public-journey": "node --import tsx client/src/lib/public-journey.test.tsx && tsx server/lib/landing-v3-regression.test.ts",
+    "test:public-journey": "node --import tsx client/src/lib/public-journey.test.tsx && tsx server/lib/landing-v3-regression.test.ts && node --import tsx --test server/lib/public-seo.test.ts",
     "test:email-login": "node --import tsx server/lib/phone-and-email-login.integration.test.ts",
     "test:auth-i18n": "tsx server/lib/auth-login-i18n.test.ts",
     "test:staff-invitation-boundary": "node --import tsx server/lib/staff-invitation-account-boundary.test.ts && node --import tsx server/lib/team-invitation.integration.test.ts && node --import tsx client/src/lib/demo-invitations.test.ts",

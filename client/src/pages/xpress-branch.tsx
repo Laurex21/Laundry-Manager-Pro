@@ -54,7 +54,7 @@ export default function XpressBranchPage({ branch }: { branch: Branch }) {
     config.intro = fr ? "Commandes, clients et encaissements : simplifiez votre activité au quotidien." : "Orders, customers and payments: simplify your daily operations.";
   }
   useEffect(() => {
-    document.title = `${config.name} | XpressGroup`;
+    if (branch === "clean") document.title = `${config.name} | XpressGroup`;
     if (window.location.hash === "#pricing" && branch === "pro") {
       requestAnimationFrame(() => document.getElementById("pricing")?.scrollIntoView());
     } else {
