@@ -94,33 +94,6 @@ function useLandingReveal() {
   }, []);
 }
 
-function useLandingMeta(language: string) {
-  useEffect(() => {
-    const french = language.startsWith("fr");
-    const title = french ? "XpressGroup — Logiciel, conseil et pressing en Afrique" : "XpressGroup — Software, training and laundry services in Africa";
-    const description = french ? "XpressGroup réunit XpressPro, Xpress Consulting et Xpress Clean : logiciel de gestion, conseil et services de pressing en Afrique." : "XpressGroup brings together XpressPro, Xpress Consulting and Xpress Clean: management software, training and laundry services in Africa.";
-    document.title = title;
-    document.documentElement.lang = french ? "fr" : "en";
-    const values: Record<string, string> = {
-      description,
-      "og:title": title,
-      "og:description": description,
-      "og:type": "website",
-      "theme-color": NAVY,
-    };
-    Object.entries(values).forEach(([name, content]) => {
-      const property = name.startsWith("og:");
-      let meta = document.head.querySelector<HTMLMetaElement>(`meta[${property ? "property" : "name"}="${name}"]`);
-      if (!meta) {
-        meta = document.createElement("meta");
-        meta.setAttribute(property ? "property" : "name", name);
-        document.head.appendChild(meta);
-      }
-      meta.content = content;
-    });
-  }, [language]);
-}
-
 function demoEmbedUrl(language: string) {
   const lang = language.split("-")[0];
   const configured = (lang === "fr" ? import.meta.env.VITE_DEMO_VIDEO_URL_FR : import.meta.env.VITE_DEMO_VIDEO_URL_EN)
@@ -155,7 +128,7 @@ export default function LandingPage() {
   const loginLabel = french ? "Me connecter à XpressPro" : "Sign in to XpressPro";
   const demoUrl = demoEmbedUrl(i18n.language);
   const fipp = FIPP_HOME[i18n.language.startsWith("fr") ? "fr" : "en"];
-  useLandingReveal(); useLandingMeta(i18n.language);
+  useLandingReveal();
   useEffect(() => { if (!window.location.hash) window.scrollTo(0, 0); }, []);
   useEffect(() => { const fn = () => setScrolled(window.scrollY > 20); window.addEventListener("scroll", fn, { passive: true }); return () => window.removeEventListener("scroll", fn); }, []);
   const footerLinks: Record<string, Array<{ href: string; label: string }>> = {

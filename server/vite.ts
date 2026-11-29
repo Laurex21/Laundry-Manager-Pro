@@ -1,3 +1,4 @@
+import { registerPublicSeo } from "./lib/public-seo";
 import { collectionQaAllowed, mountCollectionQaProxy } from "./lib/collection-pilot-qa-proxy";
 import { isAuthenticated } from "./replit_integrations/auth";
 import { type Express } from "express";
@@ -46,27 +47,20 @@ export async function setupVite(server: Server, app: Express) {
     if(!collectionQaAllowed())return res.sendStatus(404);
     res.redirect('/__qa/laurepressing50?mobile=1');
   });
+  async function loadTemplate(url: string) {
+    const clientTemplate = path.resolve(import.meta.dirname, "..", "client", "index.html");
+    const template = (await fs.promises.readFile(clientTemplate, "utf-8")).replace(
+      'src="/src/main.tsx"',
+      `src="/src/main.tsx?v=${nanoid()}"`,
+    );
+    return vite.transformIndexHtml(url, template);
+  }
+
+  registerPublicSeo(app, loadTemplate);
   app.use(vite.middlewares);
-
   app.use("/{*path}", async (req, res, next) => {
-    const url = req.originalUrl;
-
     try {
-      const clientTemplate = path.resolve(
-        import.meta.dirname,
-        "..",
-        "client",
-        "index.html",
-      );
-
-      // always reload the index.html file from disk incase it changes
-      let template = await fs.promises.readFile(clientTemplate, "utf-8");
-      template = template.replace(
-        `src="/src/main.tsx"`,
-        `src="/src/main.tsx?v=${nanoid()}"`,
-      );
-      const page = await vite.transformIndexHtml(url, template);
-      res.status(200).set({ "Content-Type": "text/html" }).end(page);
+      res.type("html").send(await loadTemplate(req.originalUrl));
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
       next(e);

@@ -1,3 +1,4 @@
+import { usePublicSeo } from "@/lib/use-public-seo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import FormationHub from "@/pages/formation-hub";
 import MyCourses, { CoachingPage, ConsultationPage, LaunchPage } from "@/pages/mes-formations";
@@ -179,6 +180,7 @@ function CalculatorRedirect() {
 }
 
 function Router() {
+  usePublicSeo();
   return (
     <Suspense fallback={<PageSkeleton />}>
       <Switch>
