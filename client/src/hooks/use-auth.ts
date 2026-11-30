@@ -1,3 +1,4 @@
+import { permits, teamModules, type TeamProfile, type TeamModule } from "@shared/team-access";
 import { hasSaasFeature, type SaasState } from "@shared/saas-plans";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { User } from "@shared/models/auth";
@@ -17,6 +18,7 @@ export interface LegalAcceptanceState {
 }
 
 export type AuthUser = User & {
+  accessProfile?: TeamProfile | null;
   planSlug?: string;
   saas?: SaasState;
   saasSuspended?: boolean;
@@ -55,7 +57,7 @@ export function useAuth() {
   const { data: user, isLoading } = useQuery<AuthUser | null>({
     queryKey: ["/api/auth/user"],
     queryFn: fetchUser,
-    refetchInterval: query => query.state.data?.saas ? 30_000 : false,
+    refetchInterval: query => query.state.data?.saas || query.state.data?.userType === "staff" ? 30_000 : false,
     retry: false,
     staleTime: 1000 * 60 * 5,
   });
@@ -119,6 +121,7 @@ export function useAuth() {
     if ((user as AuthUser)?.saasSuspended) return false;
     if (page === "storefront") return userRole === "owner" || userRole === "manager";
     if (state && state.plan === "starter" && ["reports","analytics","team","machines","employees"].includes(page)) return false;
+    if (userRole === "custom") return teamModules.includes(page as TeamModule) && permits(user?.accessProfile, page as TeamModule);
     const ownerPages = ["settings", "subscriptions", "pilotage", "reports", "dailyReports", "analytics", "team", "dashboard", "orders", "qualityOperations", "customers", "payments", "services", "expenses", "inventory", "machines", "employees"];
     const managerPages = ["orders", "pilotage", "reports", "qualityOperations", "dailyReports", "customers", "payments", "services", "expenses", "inventory", "machines", "employees", "analytics", "dashboard"];
     const operatorPages = ["orders", "pilotage", "qualityOperations", "dailyReports", "customers", "payments", "inventory", "dashboard"];
@@ -145,5 +148,6 @@ export function useAuth() {
     switchSite: switchSiteMutation.mutate,
     isSwitchingSite: switchSiteMutation.isPending,
     canAccess,
+    canWrite: (module: TeamModule) => userRole !== "custom" || permits(user?.accessProfile, module, true),
   };
 }

@@ -337,7 +337,7 @@ function buildOrderConfirmationWhatsAppMessage({
 
 export default function Orders() {
   const { data: orders, isLoading } = useOrders();
-  const { currentSite, allSites, switchSite, isOwner, planSlug } = useAuth() as any;
+  const { currentSite, allSites, switchSite, isOwner, planSlug, canWrite } = useAuth() as any;
   const [search, setSearch] = useState("");
   const [savedDraft, setSavedDraft] = useState<any | null>(null);
   const initialDashboardFilters = useMemo(dashboardOrderFilters, []);
@@ -495,7 +495,7 @@ export default function Orders() {
           <h1 className="text-2xl font-display font-bold text-[#082D5B] sm:text-3xl">{t('orders')}</h1>
           <p className="text-muted-foreground mt-0.5 text-sm">{t("orders_subtitle")}</p>
         </div>
-        <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next && correctionOrderId) window.history.replaceState({}, "", "/orders"); }}>
+        <Dialog open={open && canWrite("orders")} onOpenChange={(next) => { setOpen(next); if (!next && correctionOrderId) window.history.replaceState({}, "", "/orders"); }}>
           <DialogContent data-testid="new-order-dialog" className="inset-0 top-0 left-0 h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 gap-3 overflow-x-hidden overflow-y-auto overscroll-contain border-0 bg-[#F8FAFC] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[94dvh] sm:w-full sm:max-w-[700px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6 sm:[scrollbar-gutter:stable] lg:h-[calc(100dvh-1.5rem)] lg:max-h-none lg:max-w-[1080px] lg:gap-2 lg:overflow-y-auto lg:px-5 lg:py-3">
             <DialogHeader className="sticky top-0 z-20 -mx-2 rounded-xl border border-primary/10 bg-background/95 px-4 py-3 shadow-sm backdrop-blur-sm lg:mb-1">
               <DialogTitle className="text-[#082D5B]">{correctionOrder ? `${t("correct_order")} #${orderDisplayLabel(correctionOrder)}` : t("create_new_order")}</DialogTitle>
@@ -643,7 +643,7 @@ export default function Orders() {
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button size="sm" className="h-10 rounded-xl px-4 shadow-sm shadow-primary/20 transition-all hover:-translate-y-px" data-testid="onboarding-new-order">
+            <Button disabled={!canWrite("orders")} size="sm" className="h-10 rounded-xl px-4 shadow-sm shadow-primary/20 transition-all hover:-translate-y-px" data-testid="onboarding-new-order">
               <Plus className="w-3.5 h-3.5 mr-1.5" /> {t('new_order')}
             </Button>
           </DialogTrigger>
@@ -680,7 +680,7 @@ export default function Orders() {
                       {!search && statusFilter === "all" && (
                         <Dialog open={open} onOpenChange={setOpen}>
                           <DialogTrigger asChild>
-                            <Button size="sm" variant="outline">{t('new_order')}</Button>
+                            <Button disabled={!canWrite("orders")} size="sm" variant="outline">{t('new_order')}</Button>
                           </DialogTrigger>
                         </Dialog>
                       )}
@@ -750,7 +750,7 @@ export default function Orders() {
             {!search && statusFilter === "all" && (
               <Dialog open={open} onOpenChange={setOpen}>
                 <DialogTrigger asChild>
-                  <Button size="sm">
+                  <Button disabled={!canWrite("orders")} size="sm">
                     <Plus className="w-4 h-4 mr-1.5" />{t('new_order')}
                   </Button>
                 </DialogTrigger>
@@ -797,8 +797,8 @@ export default function Orders() {
 
 function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boolean }) {
   const { t, i18n } = useTranslation();
-  const { user } = useAuth();
-  const readOnly = historicalSite(user, order.siteId);
+  const { user, canWrite } = useAuth();
+  const readOnly = !canWrite("orders") || historicalSite(user, order.siteId);
   const { mutate: updateStatus, isPending } = useUpdateOrderStatus();
   const [confirmationStatus, setConfirmationStatus] = useState<string | null>(null);
   const normalizedCurrentStatus = normalizeProductionStatus(order.status);

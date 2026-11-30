@@ -1,3 +1,4 @@
+import type { TeamAssignment } from "@shared/team-access";
 import { newTeamInvitation } from "@shared/team-invitation";
 import { DEMO_SITES } from "./demo-data";
 
@@ -5,14 +6,13 @@ const keyPrefix = "xpresspro-demo-invitation:";
 const demoToken = /^demo-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const isDemoInvitation = (token: string) => demoToken.test(token);
 
-type DemoInvitation = {
+type DemoInvitation = TeamAssignment & {
   id: string;
   token: string;
   siteId: number;
   siteName: string;
   identifier: string;
   notificationPhone: string | null;
-  role: "manager" | "operator";
   expiresAt: string;
   status: "pending" | "accepted";
 };

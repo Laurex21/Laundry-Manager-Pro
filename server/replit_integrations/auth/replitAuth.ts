@@ -1,3 +1,4 @@
+import { customTeamRoute, selectedTeamSite, teamSessionRoute } from "../../lib/team-access-policy";
 import { automaticMaintenanceSuspended } from "../../lib/automatic-maintenance";
 import { deferredSaasOrganisations } from "../../lib/saas-deferred";
 import { applySaasAccess } from "../../lib/saas-access";
@@ -582,6 +583,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
 
     let authorizedSiteIds: number[] = [];
     let organisationSiteIds: number[] = [];
+    let scopedMember: ReturnType<typeof selectedTeamSite>;
     let isOrganisationOwner = false;
     if (user?.organisationId) {
       const [org] = await db
@@ -601,7 +603,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
         authorizedSiteIds = organisationSiteIds;
       } else {
         const memberships = await db
-          .select({ siteId: siteMembers.siteId })
+          .select({ siteId: siteMembers.siteId, role: siteMembers.role, accessProfile: siteMembers.accessProfile })
           .from(siteMembers)
           .innerJoin(sites, eq(siteMembers.siteId, sites.id))
           .where(and(
@@ -609,6 +611,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
             eq(sites.isActive, true),
             eq(sites.organisationId, user.organisationId),
           ));
+        scopedMember = selectedTeamSite(memberships, user.currentSiteId);
         authorizedSiteIds = memberships.map((membership) => membership.siteId);
       }
     }
@@ -633,6 +636,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
       await db.update(users).set({ currentSiteId: null }).where(eq(users.id, req.userId));
     }
 
+    if (scopedMember) currentSiteId = scopedMember.siteId;
     (req.session as any).currentSiteId = currentSiteId;
     req.session.save(() => {});
     req.siteId = currentSiteId ?? null;
@@ -643,6 +647,21 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
     req.organisationSiteScope = req.organisationSiteIds;
 
     if (!(await applySaasAccess(req, res))) return;
+
+    if (!teamSessionRoute(req.method, req.path) && !isOrganisationOwner) {
+      if (user?.userType === "staff" && !req.authorizedSiteIds.length) return res.sendStatus(403);
+      if (scopedMember) {
+        if (!req.authorizedSiteIds.includes(scopedMember.siteId)) return res.sendStatus(403);
+        req.authorizedSiteIds = req.organisationSiteIds = req.siteScope = req.organisationSiteScope = [scopedMember.siteId];
+        if (scopedMember.role === "custom") {
+          if (!customTeamRoute(scopedMember.accessProfile, req.method, req.path, req.body)) {
+            return res.status(403).json({ code: "TEAM_ACCESS_DENIED", message: "Accès non accordé pour cette boutique." });
+          }
+          req.customTeamSite = scopedMember.siteId;
+          req.teamProfile = scopedMember.accessProfile;
+        }
+      }
+    }
 
     const legalBypassPaths = new Set([
       "/api/auth/user",

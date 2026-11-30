@@ -1,3 +1,6 @@
+import { registerPlatformTeamAccess } from "./lib/platform-team-access";
+import { projectTeamOrder } from "./lib/team-access-policy";
+import { teamAssignment } from "@shared/team-access";
 import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
 import { registerLaunchAdmin } from "./lib/consulting-launch";
 import { AmbassadorAccess } from './lib/ambassador-access';
@@ -224,6 +227,7 @@ function roleRank(role: string | null): number {
 async function requireSiteRole(req: any, res: any, siteId: number, allowed: string[]): Promise<boolean> {
   const role = await effectiveSiteRole(req, siteId);
   const minimumRank = Math.min(...allowed.map(roleRank));
+  if (role === "custom" && req.customTeamSite === siteId && allowed.includes("manager")) return true;
   if (roleRank(role) < minimumRank) {
     res.status(403).json({ message: "Insufficient permissions" });
     return false;
@@ -345,6 +349,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerSubscriptionDashboardRoutes(app);
   registerSubscriptionNotificationRoutes(app);
   registerPlatformAdminRoutes(app);
+  registerPlatformTeamAccess(app, requirePlatformAdmin);
   registerAcquisitionRoutes(app, requirePlatformAdmin);
   registerSalesRoutes(app, requirePlatformAdmin);
   registerSalesPortalRoutes(app, requirePlatformAdmin);
@@ -455,7 +460,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         return res.status(400).json({ message: "Referrer must belong to the same site", field: "referredByCustomerId" });
       }
     }
-    const updated = await storage.updateCustomer(Number(req.params.id), input);
+    const updated = await storage.updateCustomer(Number(req.params.id), { ...input, siteId: existing.siteId });
     if (!updated) return res.status(404).json({ message: "Customer not found" });
     res.json(updated);
   });
@@ -465,7 +470,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!customer) return res.status(404).json({ message: "Customer not found" });
     if (!(await canAccessCustomer(req, customer.id))) return res.status(403).json({ message: "Forbidden" });
     const customerOrders = await storage.getCustomerOrders(Number(req.params.id));
-    res.json(customerOrders);
+    res.json((req as any).customTeamSite ? customerOrders.filter(order => order.siteId === (req as any).customTeamSite) : customerOrders);
   });
 
   app.get(api.services.list.path, isAuthenticated, async (req: any, res) => {
@@ -477,7 +482,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     let svcList = await storage.getServicesByOrganisation(organisationId);
     const writeSiteId = resolveWriteSiteId(req);
     // Auto-seed defaults once for a brand-new organisation.
-    if (svcList.length === 0 && writeSiteId != null) {
+    if (svcList.length === 0 && writeSiteId != null && !req.customTeamSite) {
       await storage.createService({ name: "Lavage & Repassage", unit: "kg", price: "15.00", category: "washing", description: "Service de lavage et repassage standard", imageUrl: "", active: true, siteId: writeSiteId } as any);
       await storage.createService({ name: "Nettoyage à sec (Costume)", unit: "piece", price: "150.00", category: "dry_cleaning", description: "Nettoyage à sec professionnel pour costumes", imageUrl: "", active: true, siteId: writeSiteId } as any);
       await storage.createService({ name: "Repassage (Chemise)", unit: "piece", price: "25.00", category: "ironing", description: "Repassage à la vapeur", imageUrl: "", active: true, siteId: writeSiteId } as any);
@@ -524,14 +529,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get(api.orders.list.path, isAuthenticated, async (req: any, res) => {
     const orders = await storage.getOrdersBySite(scopedSites(req));
-    res.json(orders);
+    res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile)) : orders);
   });
 
   app.get(api.orders.get.path, isAuthenticated, async (req, res) => {
     const order = await storage.getOrder(Number(req.params.id));
     if (!order) return res.status(404).json({ message: "Order not found" });
     if (order.siteId == null || !(await canAccessSite(req, order.siteId))) return res.status(403).json({ message: "Forbidden" });
-    res.json(order);
+    res.json((req as any).customTeamSite ? projectTeamOrder(order, (req as any).teamProfile) : order);
   });
 
   app.post(api.orders.create.path, isAuthenticated, async (req, res) => {
@@ -1016,7 +1021,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     let where = `o.site_id = ANY($1::int[]) AND p.date BETWEEN $2 AND $3`;
     if (parsed.data.method) { params.push(parsed.data.method); where += ` AND p.method = $${params.length}`; }
     if (parsed.data.search) { params.push(`%${parsed.data.search}%`); where += ` AND (c.name ILIKE $${params.length} OR c.phone ILIKE $${params.length} OR o.order_reference ILIKE $${params.length} OR CAST(o."orderNumber" AS text) ILIKE $${params.length} OR COALESCE(p.reference, '') ILIKE $${params.length})`; }
-    if (!managerOrOwner) { params.push(userId); where += ` AND e.user_id = $${params.length}`; }
+    if (!managerOrOwner && !req.customTeamSite) { params.push(userId); where += ` AND e.user_id = $${params.length}`; }
     const result = await pool.query(
       `WITH numbered_orders AS (
          SELECT o.*, ROW_NUMBER() OVER (PARTITION BY o.site_id ORDER BY o.created_at, o.id) AS "orderNumber"
@@ -1065,10 +1070,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
        JOIN sites s ON s.id = ct.site_id
        LEFT JOIN orders o ON o.id = ct.order_id
        LEFT JOIN users u ON u.id = ct.created_by
-       WHERE ct.customer_id = $1 AND ct.organisation_id = $2
+       WHERE ct.customer_id = $1 AND ct.organisation_id = $2 AND ($3::int IS NULL OR ct.site_id = $3)
        ORDER BY ct.created_at DESC, ct.id DESC
        LIMIT 100`,
-      [customerId, organisationId],
+      [customerId, organisationId, req.customTeamSite ?? null],
     );
     const customer = result.rows[0];
     res.json({
@@ -1723,6 +1728,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       let body = sanitizeNumeric(req.body, EMPLOYEE_NUMERIC);
       body = sanitizeInteger(body, EMPLOYEE_INTEGER);
       body = sanitizeDates(body, EMPLOYEE_DATES);
+      if (req.customTeamSite) delete body.authUserId;
       const input = insertEmployeeSchema.parse({ ...body, userId: (req.session as any).userId, siteId });
       const employee = await storage.createEmployee(input);
       res.status(201).json(employee);
@@ -2571,7 +2577,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const siteId = Number(req.params.id);
       if (!(await canManageSite(req, siteId))) return res.status(403).json({ message: "Forbidden" });
-      const role = z.enum(["manager", "operator"]).parse(req.body.role);
+      const { role, accessProfile } = teamAssignment.parse(req.body);
       const organisation = await storage.getOrganisationByOwner((req.session as any).userId);
       if (organisation?.ownerId === req.params.userId) {
         return res.status(400).json({ message: "The organisation owner role cannot be changed" });
@@ -2580,7 +2586,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!site) return res.status(404).json({ message: "Site not found" });
       const previousRole = await storage.getUserSiteRole(req.params.userId as string, siteId);
       const updated = await db.transaction(async (tx) => {
-        const member = await storage.updateSiteMemberRole(siteId, req.params.userId as string, role, tx);
+        const member = await storage.updateSiteMemberRole(siteId, req.params.userId as string, role, tx, accessProfile);
         if (!member) return undefined;
         await recordSecurityAudit({
           req,
@@ -2590,14 +2596,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           targetType: "site_member",
           targetId: req.params.userId as string,
           beforeState: { role: previousRole },
-          afterState: { role },
+          afterState: { role, accessProfile },
         }, tx);
         return member;
       });
       if (!updated) return res.status(404).json({ message: "Member not found" });
       res.json(updated);
     } catch (err) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: "Role must be manager or operator" });
+      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid role or access profile" });
       res.status(500).json({ message: "Failed to update role" });
     }
   });
@@ -2654,7 +2660,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           action: "invitation.created",
           targetType: "site_invitation",
           targetId: created.id,
-          afterState: { role, status: created.status },
+          afterState: { role, accessProfile: created.accessProfile, status: created.status },
         }, tx);
         return created;
       });

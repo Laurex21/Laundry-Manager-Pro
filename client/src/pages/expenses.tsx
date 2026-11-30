@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/use-auth";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { localizedZodResolver as zodResolver } from "@/lib/validation";
@@ -63,6 +64,7 @@ function expensePeriod(expense: Expenditure) {
 }
 
 export default function Expenses() {
+  const { canWrite } = useAuth();
   const { data: expenditures = [], isLoading } = useExpenditures();
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
@@ -166,7 +168,7 @@ export default function Expenses() {
         </div>
         <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) setEditingExpense(null); }}>
           <DialogTrigger asChild>
-            <Button className="gap-2 shadow-lg shadow-primary/20" data-testid="button-log-expense">
+            <Button disabled={!canWrite("expenses")} className="gap-2 shadow-lg shadow-primary/20" data-testid="button-log-expense">
               <Plus className="h-4 w-4" aria-hidden="true" />{t("log_expense")}
             </Button>
           </DialogTrigger>
@@ -320,6 +322,7 @@ function ExpenseTable({ expenses, loading, symbol, language, categoryLabel, onEd
   categoryLabel: (value?: string | null) => string;
   onEdit: (expense: Expenditure) => void; onDelete: (expense: Expenditure) => void;
 }) {
+  const { canWrite, userRole } = useAuth();
   const { t } = useTranslation();
   if (loading) return <div className="space-y-2 rounded-xl border p-3">{Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-12 w-full" />)}</div>;
   if (expenses.length === 0) return <div className="rounded-xl border border-dashed py-12 text-center text-sm text-muted-foreground">{t("no_data_for_period")}</div>;
@@ -338,8 +341,8 @@ function ExpenseTable({ expenses, loading, symbol, language, categoryLabel, onEd
             <div className="flex items-center justify-between gap-2 md:justify-end">
               <span className="text-sm font-semibold tabular-nums text-[#082D5B] dark:text-slate-100">−{Number(expense.amount).toLocaleString(language, { maximumFractionDigits: 2 })} {symbol}</span>
               <div className="flex items-center">
-                <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => onEdit(expense)} aria-label={t("edit")} data-testid={`button-edit-expense-${expense.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
-                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" onClick={() => onDelete(expense)} aria-label={t("delete")} data-testid={`button-delete-expense-${expense.id}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
+                <Button variant="ghost" size="icon" className="h-9 w-9" disabled={!canWrite("expenses")} onClick={() => onEdit(expense)} aria-label={t("edit")} data-testid={`button-edit-expense-${expense.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
+                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" disabled={userRole === "custom"} onClick={() => onDelete(expense)} aria-label={t("delete")} data-testid={`button-delete-expense-${expense.id}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
               </div>
             </div>
           </article>

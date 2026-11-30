@@ -1,3 +1,5 @@
+import { selectedTeamSite } from "../../lib/team-access-policy";
+import type { TeamProfile } from "@shared/team-access";
 import { passwordResetTokens } from "@shared/models/auth";
 import { adminResetTokenMatchesEmail, adminResetTargetExcluded, adminResetLockedTargetMatches } from "../../lib/admin-password-reset";
 import { createSalesRegistrationUser, completeSalesRegistration, SalesReferralError } from "../../lib/sales-referrals";
@@ -48,7 +50,10 @@ async function buildUserResponse(userId: string) {
   const planSlug = saas?.plan ?? sub?.plan?.slug ?? "starter";
 
   // Determine effective role: check if user is the org owner or a site member
-  let effectiveRole = user.role ?? "owner";
+  let accessProfile: TeamProfile | null = null;
+  let siteId = user.currentSiteId;
+  let allSites: any[] = [];
+  let effectiveRole = isOrgOwner ? "owner" : "custom";
   if (user.organisationId) {
     if (!isOrgOwner) {
       // User is not the org owner — find their highest-priority site member role
@@ -56,15 +61,21 @@ async function buildUserResponse(userId: string) {
         .select({
           id: siteMembers.id,
           siteId: siteMembers.siteId,
-          role: siteMembers.role,
+          role: siteMembers.role, accessProfile: siteMembers.accessProfile, name: sites.name,
         })
         .from(siteMembers)
         .innerJoin(sites, eq(siteMembers.siteId, sites.id))
         .where(and(
           eq(siteMembers.userId, userId),
-          eq(sites.organisationId, user.organisationId),
+          eq(sites.organisationId, user.organisationId), eq(sites.isActive, true),
         ));
-      if (memberships.length > 0) {
+      const selected = selectedTeamSite(memberships, siteId);
+      if (selected) {
+        siteId = selected.siteId;
+        effectiveRole = selected.role;
+        accessProfile = selected.accessProfile;
+        allSites = memberships.map(m => ({ id: m.siteId, name: m.name }));
+      } else if (memberships.length > 0) {
         // Priority: manager > operator (owners are handled above)
         if (memberships.some(m => m.role === "manager")) effectiveRole = "manager";
         else effectiveRole = "operator";
@@ -78,9 +89,8 @@ async function buildUserResponse(userId: string) {
   }
 
   let currentSite = null;
-  let allSites: any[] = [];
-  if (user.currentSiteId) {
-    const candidateSite = await storage.getSite(user.currentSiteId);
+  if (siteId) {
+    const candidateSite = await storage.getSite(siteId);
     if (candidateSite && candidateSite.organisationId === user.organisationId) {
       currentSite = candidateSite;
     }
@@ -93,7 +103,7 @@ async function buildUserResponse(userId: string) {
   const storefrontCurrency = process.env.XPRESSPRO_STOREFRONT_ENABLED === "true" && user.organisationId
     ? await new StorefrontService(db).organisationCurrency(user.organisationId) : null;
 
-  return { ...user, userType: isOrgOwner ? "owner" : "staff", role: effectiveRole, planSlug, saas, saasSuspended: !!saas && !isOrgOwner && !saas.activeStaffIds.includes(user.id), passwordHash: undefined, currentSite, allSites, legalAcceptance, isPlatformAdmin, storefrontCurrency };
+  return { ...user, currentSiteId: siteId, userType: isOrgOwner ? "owner" : "staff", role: effectiveRole, accessProfile, planSlug, saas, saasSuspended: !!saas && !isOrgOwner && !saas.activeStaffIds.includes(user.id), passwordHash: undefined, currentSite, allSites, legalAcceptance, isPlatformAdmin, storefrontCurrency };
 }
 
 async function ensureUserOrganisation(userId: string) {

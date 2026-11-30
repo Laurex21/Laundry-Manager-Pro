@@ -180,7 +180,7 @@ export default function AcceptInvitation() {
             <div className="flex items-center justify-between">
               <p className="text-xs text-muted-foreground">{t("your_role")}</p>
               <Badge className={ROLE_COLORS[invitation.role] || ""} data-testid="badge-invite-role">
-                {invitation.role}
+                {invitation.accessProfile?.title || t("role_" + invitation.role, invitation.role)}
               </Badge>
             </div>
           </div>

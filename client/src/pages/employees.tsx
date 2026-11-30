@@ -29,7 +29,7 @@ import type { Employee } from "@shared/schema";
 
 export default function Employees() {
   const { t, i18n } = useTranslation();
-  const { hasFeature } = useAuth();
+  const { hasFeature, canWrite, userRole } = useAuth();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
@@ -51,13 +51,13 @@ export default function Employees() {
           <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#082D5B]" data-testid="text-employees-title">{t("employees")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("employees_page_subtitle", "Suivez les rôles, la présence, la charge et la productivité de l'équipe.")}</p>
         </div>
-        <Button onClick={() => { setEditing(null); setOpen(true); }} className="shadow-lg shadow-primary/25" data-testid="button-add-employee">
+        <Button disabled={!canWrite("employees")} onClick={() => { setEditing(null); setOpen(true); }} className="shadow-lg shadow-primary/25" data-testid="button-add-employee">
           <Plus className="w-4 h-4 mr-2" /> {t("add_employee")}
         </Button>
       </div>
       </section>
 
-      <StaffPerformance />
+      {userRole !== "custom" && <StaffPerformance />}
       <p className="text-sm text-muted-foreground">{t("staff_legacy_note")}</p>
       <EmployeeList onEdit={(e) => { setEditing(e); setOpen(true); }} onDelete={setDeleteTarget} onAttendance={setAttendanceTarget} />
 
@@ -108,6 +108,7 @@ function DeleteEmployeeAction({ employee, onDone }: { employee: Employee | null;
 const AVATAR_COLORS = ["bg-blue-500", "bg-green-500", "bg-purple-500", "bg-orange-500", "bg-pink-500"];
 
 function EmployeeList({ onEdit, onDelete, onAttendance }: { onEdit: (e: Employee) => void; onDelete: (e: Employee) => void; onAttendance: (e: Employee) => void }) {
+  const { canWrite, userRole } = useAuth();
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const symbol = getSymbol();
@@ -241,13 +242,13 @@ function EmployeeList({ onEdit, onDelete, onAttendance }: { onEdit: (e: Employee
             <div className="sticky right-0 z-[1] flex gap-1 justify-end border-t bg-card pt-3 lg:static lg:border-t-0 lg:bg-transparent lg:pt-0">
               <div className="mr-auto lg:hidden">{attendanceControl(emp)}</div>
               <div className="hidden lg:block">{attendanceControl(emp)}</div>
-              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7" onClick={() => onAttendance(emp)} title={t("attendance", "Pointage")} aria-label={`${t("attendance", "Pointage")} - ${emp.name}`} data-testid={`button-attendance-employee-${emp.id}`}>
+              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7" disabled={userRole === "custom"} onClick={() => onAttendance(emp)} title={t("attendance", "Pointage")} aria-label={`${t("attendance", "Pointage")} - ${emp.name}`} data-testid={`button-attendance-employee-${emp.id}`}>
                 <Clock className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7" onClick={() => onEdit(emp)} aria-label={`${t("edit", "Edit")} - ${emp.name}`} data-testid={`button-edit-employee-${emp.id}`}>
+              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7" disabled={!canWrite("employees")} onClick={() => onEdit(emp)} aria-label={`${t("edit", "Edit")} - ${emp.name}`} data-testid={`button-edit-employee-${emp.id}`}>
                 <Pencil className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7 text-destructive" onClick={() => onDelete(emp)} aria-label={`${t("delete", "Delete")} - ${emp.name}`} data-testid={`button-delete-employee-${emp.id}`}>
+              <Button variant="ghost" size="icon" className="h-8 w-8 lg:h-7 lg:w-7 text-destructive" disabled={userRole === "custom"} onClick={() => onDelete(emp)} aria-label={`${t("delete", "Delete")} - ${emp.name}`} data-testid={`button-delete-employee-${emp.id}`}>
                 <Trash2 className="w-3.5 h-3.5" />
               </Button>
             </div>

@@ -1,3 +1,4 @@
+import type { TeamProfile } from "./team-access";
 import { pgTable, text, serial, bigserial, integer, boolean, timestamp, decimal, varchar, jsonb, index, date, uniqueIndex, check, bigint, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { relations } from "drizzle-orm";
@@ -824,6 +825,7 @@ export const siteMembers = pgTable("site_members", {
   id: serial("id").primaryKey(),
   siteId: integer("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
   userId: varchar("user_id").notNull(),
+  accessProfile: jsonb("access_profile").$type<TeamProfile>(),
   role: varchar("role", { length: 50 }).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -835,6 +837,7 @@ export const siteInvitations = pgTable("site_invitations", {
   invitedBy: varchar("invited_by").notNull(),
   identifier: varchar("identifier", { length: 255 }).notNull(),
   notificationPhone: varchar("notification_phone", { length: 15 }),
+  accessProfile: jsonb("access_profile").$type<TeamProfile>(),
   role: varchar("role", { length: 50 }).notNull(),
   token: varchar("token", { length: 64 }).notNull().unique(),
   status: varchar("status", { length: 20 }).notNull().default("pending"),

@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/use-auth";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useServices, useCreateService, useUpdateService, useDeleteService } from "@/hooks/use-services";
 import { useForm, useWatch } from "react-hook-form";
@@ -65,6 +66,7 @@ import { labelForCategory } from "@/lib/display-labels";
 const DEFAULT_CATEGORIES = ["dry_cleaning", "laundry", "pressing", "ironing", "washing"];
 
 export default function Services() {
+  const { canWrite } = useAuth();
   const { data: services, isLoading } = useServices();
   const [createOpen, setCreateOpen] = useState(false);
   const [editService, setEditService] = useState<Service | null>(null);
@@ -124,7 +126,7 @@ export default function Services() {
         </div>
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
           <DialogTrigger asChild>
-            <Button data-testid="button-add-service" className="shadow-lg shadow-primary/25">
+            <Button disabled={!canWrite("services")} data-testid="button-add-service" className="shadow-lg shadow-primary/25">
               <Plus className="w-4 h-4 mr-2" /> {t("add_service")}
             </Button>
           </DialogTrigger>
@@ -236,7 +238,7 @@ export default function Services() {
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7"
-                        onClick={() => setEditService(service)}
+                        disabled={!canWrite("services")} onClick={() => setEditService(service)}
                         data-testid={`button-edit-service-${service.id}`}
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -245,7 +247,7 @@ export default function Services() {
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7 text-destructive"
-                        onClick={() => setDeleteService(service)}
+                        disabled={!canWrite("services")} onClick={() => setDeleteService(service)}
                         data-testid={`button-delete-service-${service.id}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />

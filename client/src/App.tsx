@@ -1,9 +1,10 @@
+import { teamModules } from "@shared/team-access";
 import { usePublicSeo } from "@/lib/use-public-seo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import FormationHub from "@/pages/formation-hub";
 import MyCourses, { CoachingPage, ConsultationPage, LaunchPage } from "@/pages/mes-formations";
 import TrainingPage from "@/pages/training";
-import { Switch, Route, useLocation } from "wouter";
+import { Switch, Route, Redirect, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -116,7 +117,11 @@ function LegacyPilotageRoute({ view }: { view: "reports" | "quality" | "daily" }
   return <PageSkeleton />;
 }
 
-function LegacyReportsRoute() { return <LegacyPilotageRoute view="reports" />; }
+const SiteReports = lazy(() => import("@/pages/reports"));
+function LegacyReportsRoute() {
+  const { userRole } = useAuth();
+  return userRole === "custom" ? <SiteReports /> : <LegacyPilotageRoute view="reports" />;
+}
 function LegacyQualityRoute() { return <LegacyPilotageRoute view="quality" />; }
 function LegacyDailyReportsRoute() { return <LegacyPilotageRoute view="daily" />; }
 
@@ -165,6 +170,10 @@ function ProtectedRoute({ component: Component, page }: { component: React.Compo
     );
   }
 
+  if (page === "dashboard" && user.role === "custom") {
+    const first = teamModules.find(module => canAccess(module));
+    if (first) return <Redirect to={"/" + first}/>;
+  }
   const hasAccess = !page || canAccess(page);
   return (
     <LayoutShell>

@@ -1,3 +1,5 @@
+import { TeamAccessEditor } from "@/components/team-access-editor";
+import { teamAssignment, type TeamAssignment } from "@shared/team-access";
 import { STARTER_RECEIPT_NAME } from "@shared/starter-receipt";
 import { recordOnboardingAction } from "@/lib/onboarding-events";
 import { useState, useRef, useEffect } from "react";
@@ -588,6 +590,7 @@ function LoyaltyTab({ settings }: { settings: any }) {
 // ─── Team & Sites Tab ─────────────────────────────────────────────────────────
 
 type TeamInvitation = {
+  accessProfile?: TeamAssignment["accessProfile"];
   id: number | string;
   token: string;
   identifier: string;
@@ -613,7 +616,8 @@ function TeamTab() {
   const [messagePreview, setMessagePreview] = useState<{ invitation: TeamInvitation; channel: "email" | "whatsapp" } | null>(null);
   const [newSiteOpen, setNewSiteOpen] = useState(false);
   const [editSite, setEditSite] = useState<any | null>(null);
-  const [inviteForm, setInviteForm] = useState({ siteId: "", identifier: "", notificationPhone: "", role: "operator" });
+  const [memberEdit, setMemberEdit] = useState<{ siteId: number; userId: string; name: string; assignment: TeamAssignment } | null>(null);
+  const [inviteForm, setInviteForm] = useState<TeamAssignment & { siteId: string; identifier: string; notificationPhone: string }>({ siteId: "", identifier: "", notificationPhone: "", role: "operator" });
   const validInviteEmail = invitationEmail.safeParse(inviteForm.identifier).success;
   const invalidInvitePhone = Boolean(inviteForm.notificationPhone.trim() && !invitationPhone(inviteForm.notificationPhone));
   const [newSiteName, setNewSiteName] = useState("");
@@ -717,19 +721,21 @@ function TeamTab() {
   });
 
   const changeRoleMut = useMutation({
-    mutationFn: async ({ siteId, userId, role }: { siteId: number; userId: string; role: string }) => {
+    mutationFn: async ({ siteId, userId, assignment }: { siteId: number; userId: string; assignment: TeamAssignment }) => {
       const res = await fetch(`/api/sites/${siteId}/members/${userId}/role`, {
         method: "PATCH",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify(assignment),
       });
       if (!res.ok) throw new Error(await res.text());
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/sites"] });
+      setMemberEdit(null);
       toast({ title: t("role_updated") });
     },
+    onError: (e: Error) => toast({ title: t("error"), description: e.message, variant: "destructive" }),
   });
 
   const inviteMut = useMutation({
@@ -893,20 +899,10 @@ function TeamTab() {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Select
-                            value={m.role}
-                            onValueChange={(role) => changeRoleMut.mutate({ siteId: site.id, userId: m.userId, role })}
-                            disabled={m.role === "owner"}
-                          >
-                            <SelectTrigger className="h-7 w-28 text-xs" data-testid={`select-role-${m.userId}`}>
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="owner">{t("role_owner")}</SelectItem>
-                              <SelectItem value="manager">{t("role_manager")}</SelectItem>
-                              <SelectItem value="operator">{t("role_operator")}</SelectItem>
-                            </SelectContent>
-                          </Select>
+                          <Button variant="outline" size="sm" disabled={m.role === "owner"} data-testid={`select-role-${m.userId}`}
+                            onClick={() => setMemberEdit({ siteId: site.id, userId: m.userId, name: m.name, assignment: { role: m.role, accessProfile: m.accessProfile } })}>
+                            {m.accessProfile?.title || t("role_" + m.role)}
+                          </Button>
                           {m.role !== "owner" && (
                             <Button
                               variant="ghost"
@@ -960,7 +956,7 @@ function TeamTab() {
                   </div>
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium">{inv.identifier}</p>
-                    <p className="text-xs text-muted-foreground">{inv.siteName} · {t("role_" + inv.role, inv.role)} · {t("expires")} {format(new Date(inv.expiresAt), "MMM dd", { locale: dateLocaleFor(i18n.language) })}</p>
+                    <p className="text-xs text-muted-foreground">{inv.siteName} · {inv.accessProfile?.title || t("role_" + inv.role, inv.role)} · {t("expires")} {format(new Date(inv.expiresAt), "MMM dd", { locale: dateLocaleFor(i18n.language) })}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
@@ -1040,8 +1036,16 @@ function TeamTab() {
           </DialogContent>
         </Dialog>
       )}
+      <Dialog open={!!memberEdit} onOpenChange={open => { if (!open) setMemberEdit(null); }}>
+        {memberEdit && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{memberEdit.name}</DialogTitle></DialogHeader>
+          <TeamAccessEditor value={memberEdit.assignment} onChange={assignment => setMemberEdit({ ...memberEdit, assignment })}/>
+          <DialogFooter><Button disabled={changeRoleMut.isPending || !teamAssignment.safeParse(memberEdit.assignment).success}
+            onClick={() => changeRoleMut.mutate(memberEdit)}>{t("save")}</Button></DialogFooter>
+        </DialogContent>}
+      </Dialog>
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("invite_team_member")}</DialogTitle>
           </DialogHeader>
@@ -1088,25 +1092,11 @@ function TeamTab() {
               />
               <p id="invite-phone-hint" className="text-xs text-muted-foreground">{t(invalidInvitePhone ? "invite_invalid_phone" : "invite_phone_hint")}</p>
             </div>
-            <div className="space-y-2">
-              <Label>{t("employee_role")}</Label>
-              <Select value={inviteForm.role} onValueChange={(v) => setInviteForm((f) => ({ ...f, role: v }))}>
-                <SelectTrigger data-testid="select-invite-role">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="manager">{t("role_manager")}</SelectItem>
-                  <SelectItem value="operator">{t("role_operator")}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {t("role_access_hint")}
-              </p>
-            </div>
+            <TeamAccessEditor value={inviteForm} onChange={assignment => setInviteForm(f => ({ ...f, ...assignment }))}/>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setInviteOpen(false)}>{t("cancel")}</Button>
-            <Button onClick={() => inviteMut.mutate(inviteForm)} disabled={inviteMut.isPending || !inviteForm.siteId || !validInviteEmail || invalidInvitePhone} data-testid="button-send-invite">
+            <Button onClick={() => inviteMut.mutate(inviteForm)} disabled={inviteMut.isPending || !inviteForm.siteId || !validInviteEmail || invalidInvitePhone || !teamAssignment.safeParse(inviteForm).success} data-testid="button-send-invite">
               <LinkIcon className="w-4 h-4 mr-2" />
               {inviteMut.isPending ? t("sending") : t("create_invite_link")}
             </Button>

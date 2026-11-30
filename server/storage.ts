@@ -67,7 +67,7 @@ async function ensureBusinessSettingsSchema(): Promise<void> {
 }
 
 type NewSiteInvitation = Pick<typeof siteInvitations.$inferInsert,
-  "siteId" | "organisationId" | "invitedBy" | "identifier" | "role" | "notificationPhone">;
+  "siteId" | "organisationId" | "invitedBy" | "identifier" | "role" | "notificationPhone" | "accessProfile">;
 
 export interface IStorage {
   getCustomers(): Promise<Customer[]>;
@@ -1797,7 +1797,7 @@ export class DatabaseStorage implements IStorage {
     }
     const [existing] = await db.select().from(siteMembers).where(and(eq(siteMembers.siteId, siteId), eq(siteMembers.userId, userId)));
     if (existing) {
-      const [updated] = await db.update(siteMembers).set({ role }).where(eq(siteMembers.id, existing.id)).returning();
+      const [updated] = await db.update(siteMembers).set({ role, accessProfile: null }).where(eq(siteMembers.id, existing.id)).returning();
       return updated;
     }
     const [member] = await db.insert(siteMembers).values({ siteId, userId, role }).returning();
@@ -1809,8 +1809,8 @@ export class DatabaseStorage implements IStorage {
     return !!deleted;
   }
 
-  async updateSiteMemberRole(siteId: number, userId: string, role: string, executor: any = db): Promise<SiteMember | undefined> {
-    const [updated] = await executor.update(siteMembers).set({ role }).where(and(eq(siteMembers.siteId, siteId), eq(siteMembers.userId, userId))).returning();
+  async updateSiteMemberRole(siteId: number, userId: string, role: string, executor: any = db, accessProfile: SiteMember["accessProfile"] = null): Promise<SiteMember | undefined> {
+    const [updated] = await executor.update(siteMembers).set({ role, accessProfile }).where(and(eq(siteMembers.siteId, siteId), eq(siteMembers.userId, userId))).returning();
     return updated;
   }
 
@@ -1885,14 +1885,14 @@ export class DatabaseStorage implements IStorage {
         lastName: data.lastName || null,
         passwordHash: data.passwordHash,
         userType: "staff",
-        role: inv.role,
+        role: live.role,
         organisationId: inv.organisationId,
         currentSiteId: inv.siteId,
       }).onConflictDoNothing({ target: users.email }).returning();
       if (!staffUser) throw new Error("STAFF_EMAIL_IN_USE");
 
       if (saasOrganisationAccessEnabled(inv.organisationId)) await saasStore.allocateStaff(drizzleSaasExecutor(tx), inv.organisationId, staffUser.id, inv.siteId);
-      await tx.insert(siteMembers).values({ siteId: inv.siteId, userId: staffUser.id, role: inv.role });
+      await tx.insert(siteMembers).values({ siteId: inv.siteId, userId: staffUser.id, role: live.role, accessProfile: live.accessProfile });
       await tx.update(siteInvitations).set({ status: "accepted" }).where(eq(siteInvitations.id, inv.id));
       return staffUser;
     });
@@ -1923,9 +1923,9 @@ export class DatabaseStorage implements IStorage {
       if (!site) return null;
       const existing = await tx.select().from(siteMembers).where(and(eq(siteMembers.siteId, inv.siteId), eq(siteMembers.userId, userId)));
       if (existing.length === 0) {
-        await tx.insert(siteMembers).values({ siteId: inv.siteId, userId, role: inv.role });
+        await tx.insert(siteMembers).values({ siteId: inv.siteId, userId, role: live.role, accessProfile: live.accessProfile });
       }
-      await tx.update(users).set({ currentSiteId: inv.siteId, organisationId: site.organisationId, userType: "staff", role: inv.role }).where(eq(users.id, userId));
+      await tx.update(users).set({ currentSiteId: inv.siteId, organisationId: site.organisationId, userType: "staff", role: existing[0]?.role ?? live.role }).where(eq(users.id, userId));
       const [updated] = await tx.update(siteInvitations).set({ status: "accepted" }).where(eq(siteInvitations.id, inv.id)).returning();
       return updated;
     });

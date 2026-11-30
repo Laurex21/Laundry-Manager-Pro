@@ -122,6 +122,42 @@ try {
     }
   }
   assert.equal(launched.length, 2);
+  const customInvite = await waitForElement('[data-testid="button-invite-first-1"]');
+  await act(async () => customInvite.click());
+  const custom = [...document.querySelectorAll('label')].find(label => label.textContent.includes('Personnalisé') && label.querySelector('input[type=radio]'));
+  assert.ok(custom);
+  await act(async () => custom.querySelector('input').click());
+  await act(async () => fill(byId('input-invite-identifier'), 'caisse@example.invalid'));
+  assert.equal(byId('button-send-invite').disabled, true);
+  await act(async () => fill(document.querySelector('input[placeholder="Responsable de caisse"]'), 'Caisse'));
+  const payment = [...document.querySelectorAll('label')].find(label => label.textContent.startsWith(i18n.t('payments')) && label.querySelector('select')).querySelector('select');
+  await act(async () => { payment.value = 'write'; payment.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  await act(async () => byId('button-send-invite').click());
+  await waitForElement('[role="dialog"] input[readonly]');
+  assert.deepEqual(pending.at(-1).accessProfile, { title: 'Caisse', permissions: { payments: 'write', orders: 'read' } });
+
+  const { AdminTeamAccess } = await import('../client/src/components/admin-team-access.tsx');
+  const base = '/api/platform-admin/organisations/9/team-access';
+  const row = { id: 7, siteId: 21, email: 'agent@example.invalid', role: 'operator' };
+  let updated;
+  globalThis.fetch = window.fetch = async (path, options) => {
+    if (path === base) return Response.json({ sites: [{ id: 21, name: 'Akwa' }], members: [row], pending: [] });
+    assert.equal(path, base + '/sites/21/members/7');
+    assert.equal(options.method, 'PATCH');
+    updated = JSON.parse(options.body);
+    Object.assign(row, updated);
+    return new Response(null, { status: 204 });
+  };
+  await act(async () => root.render(h(QueryClientProvider, { client }, h(AdminTeamAccess, { organisationId: 9 }))));
+  const findButton = label => [...document.querySelectorAll('button')].find(button => button.textContent === label);
+  await waitForElement('section h4');
+  await act(async () => findButton(i18n.t('edit')).click());
+  const manager = [...document.querySelectorAll('label')].find(label => label.textContent.includes('Manager (gérant)'));
+  await act(async () => manager.querySelector('input').click());
+  await act(async () => findButton(i18n.t('save')).click());
+  assert.equal(updated.role, 'manager');
+  assert.equal(updated.accessProfile, null);
+  console.log('PASS: custom cashier invitation and organisation-specific superadmin editor.');
   console.log('PASS: email-only form, optional WhatsApp, identical issued links on creation and pending invitations.');
 } finally {
   await act(async () => root.unmount());

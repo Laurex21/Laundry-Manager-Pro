@@ -29,7 +29,7 @@ import { ProductionCycleBoard } from "@/components/production-cycle-board";
 
 export default function Machines() {
   const { t } = useTranslation();
-  const { hasFeature } = useAuth();
+  const { hasFeature, canWrite, userRole } = useAuth();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Machine | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Machine | null>(null);
@@ -50,7 +50,7 @@ export default function Machines() {
           <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#082D5B]" data-testid="text-machines-title">{t("machines")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("machines_page_subtitle", "Suivez la disponibilité, l'utilisation et la maintenance de votre parc.")}</p>
         </div>
-        <Button onClick={() => { setEditing(null); setOpen(true); }} className="shadow-lg shadow-primary/25" data-testid="button-add-machine">
+        <Button disabled={!canWrite("machines")} onClick={() => { setEditing(null); setOpen(true); }} className="shadow-lg shadow-primary/25" data-testid="button-add-machine">
           <Plus className="w-4 h-4 mr-2" /> {t("add_machine")}
         </Button>
       </div>
@@ -61,7 +61,7 @@ export default function Machines() {
         onDelete={setDeleteTarget}
       />
 
-      <ProductionCycleBoard />
+      {userRole !== "custom" && <ProductionCycleBoard />}
 
       <MachineDialog open={open} onOpenChange={setOpen} machine={editing} />
 
@@ -109,6 +109,7 @@ function statusVariant(status: string) {
 }
 
 function MachineList({ onEdit, onDelete }: { onEdit: (m: Machine) => void; onDelete: (m: Machine) => void }) {
+  const { canWrite, userRole } = useAuth();
   const { t } = useTranslation();
   const { data: machines, isLoading } = useQuery<Machine[]>({ queryKey: ["/api/machines"] });
 
@@ -177,10 +178,10 @@ function MachineList({ onEdit, onDelete }: { onEdit: (m: Machine) => void; onDel
               <span>{machine.totalKgProcessed} kg</span>
             </div>
             <div className="flex gap-1 justify-end border-t pt-3 sm:border-0 sm:pt-0">
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => onEdit(machine)} data-testid={`button-edit-machine-${machine.id}`}>
+              <Button variant="ghost" size="icon" className="h-7 w-7" disabled={!canWrite("machines")} onClick={() => onEdit(machine)} data-testid={`button-edit-machine-${machine.id}`}>
                 <Pencil className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => onDelete(machine)} data-testid={`button-delete-machine-${machine.id}`}>
+              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" disabled={userRole === "custom"} onClick={() => onDelete(machine)} data-testid={`button-delete-machine-${machine.id}`}>
                 <Trash2 className="w-3.5 h-3.5" />
               </Button>
             </div>
