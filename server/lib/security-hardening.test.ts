@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { teamAssignment } from "../../shared/team-access";
 
 process.env.SESSION_SECRET = "security-test-secret-that-is-longer-than-32-characters";
 
@@ -39,7 +40,15 @@ assert.match(httpSecuritySource, /"connect-src 'self'"/);
 assert.doesNotMatch(httpSecuritySource, /connect-src 'self' https: wss:/);
 assert.match(httpSecuritySource, /originUrl\.host !== req\.get\("host"\)/);
 assert.doesNotMatch(routesSource, /fall back to first authorized site/);
-assert.match(routesSource, /z\.enum\(\["manager", "operator"\]\)/);
+assert.match(routesSource, /app\.patch\("\/api\/sites\/:id\/members\/:userId\/role"[\s\S]{0,500}teamAssignment\.parse\(req\.body\)/);
+for (const role of ["operator", "manager"]) assert.ok(teamAssignment.safeParse({ role }).success);
+const cashier = { title: "Caisse", permissions: { orders: "read", payments: "write" } };
+assert.ok(teamAssignment.safeParse({ role: "custom", accessProfile: cashier }).success);
+for (const assignment of [
+  { role: "owner" }, { role: "admin" }, { role: "custom" },
+  { role: "operator", accessProfile: cashier },
+  { role: "custom", accessProfile: { title: "Caisse", permissions: { settings: "write" } } },
+]) assert.equal(teamAssignment.safeParse(assignment).success, false);
 assert.match(routesSource, /owner cannot be removed/);
 assert.match(routesSource, /revokeInvitation\(invitationId, org\.id, tx\)/);
 assert.match(routesSource, /if \(!revoked\) return res\.status\(404\)/);
@@ -64,7 +73,7 @@ assert.match(routesSource, /recordSecurityAudit\([\s\S]{0,200}settings\.updated/
 assert.match(routesSource, /recordSecurityAudit\([\s\S]{0,200}staff\.role_updated/);
 assert.match(routesSource, /recordSecurityAudit\([\s\S]{0,200}invitation\.revoked/);
 assert.match(routesSource, /upsertSettings\(userId, parsed\.data, tx\)[\s\S]{0,800}settings\.updated[\s\S]{0,300}, tx\)/);
-assert.match(routesSource, /updateSiteMemberRole\([^\n]+, tx\)[\s\S]{0,500}staff\.role_updated[\s\S]{0,300}, tx\)/);
+assert.match(routesSource, /updateSiteMemberRole\([^\n]+, tx, accessProfile\)[\s\S]{0,500}staff\.role_updated[\s\S]{0,300}, tx\)/);
 assert.match(routesSource, /removeSiteMember\([^\n]+, tx\)[\s\S]{0,500}staff\.removed[\s\S]{0,300}, tx\)/);
 assert.match(routesSource, /createInvitation\([^\n]+, tx\)[\s\S]{0,500}invitation\.created[\s\S]{0,300}, tx\)/);
 assert.match(routesSource, /revokeInvitation\(invitationId, org\.id, tx\)[\s\S]{0,500}invitation\.revoked[\s\S]{0,300}, tx\)/);

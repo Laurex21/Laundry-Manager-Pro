@@ -47,7 +47,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { CustomerFollowUpEntry } from "@/components/customer-follow-up-revenue";
 
 export default function Customers() {
-  const { hasFeature } = useAuth();
+  const { hasFeature, canWrite } = useAuth();
   const { data: customers, isLoading } = useCustomers();
   const searchParams = new URLSearchParams(useSearch());
   const [search, setSearch] = useState("");
@@ -106,7 +106,7 @@ export default function Customers() {
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button size="sm" className="h-10 shrink-0 rounded-xl px-4 shadow-sm shadow-primary/20" data-testid="onboarding-add-customer">
+            <Button disabled={!canWrite("customers")} size="sm" className="h-10 shrink-0 rounded-xl px-4 shadow-sm shadow-primary/20" data-testid="onboarding-add-customer">
               <Plus className="w-4 h-4 mr-1.5" /> {t("add_customer")}
             </Button>
           </DialogTrigger>
@@ -310,7 +310,7 @@ export default function Customers() {
             <p className="font-medium text-sm">{t("no_customers_found")}</p>
             <p className="text-xs text-muted-foreground mt-1">{t("clients_subtitle")}</p>
           </div>
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          <Button size="sm" disabled={!canWrite("customers")} variant="outline" onClick={() => setOpen(true)}>
             <Plus className="w-3.5 h-3.5 mr-1.5" /> {t("add_customer")}
           </Button>
         </div>

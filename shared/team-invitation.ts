@@ -1,3 +1,4 @@
+import { teamAssignment } from "./team-access";
 import { z } from "zod";
 import { normalizeLoginIdentifier } from "./login-identifier";
 
@@ -13,7 +14,6 @@ export const invitationEmail = z.string().trim().max(254).email().toLowerCase();
 
 export const newTeamInvitation = z.object({
   siteId: z.coerce.number().int().positive(),
-  role: z.enum(["manager", "operator"]),
   identifier: invitationEmail,
   notificationPhone: z.string().trim().nullish().transform((value, ctx) => {
     if (!value) return null;
@@ -22,7 +22,7 @@ export const newTeamInvitation = z.object({
     ctx.addIssue({ code: "custom", message: "Invalid WhatsApp number" });
     return z.NEVER;
   }),
-});
+}).and(teamAssignment);
 
 export function invitationWhatsAppRecipient(invitation: { identifier: string; notificationPhone?: string | null }) {
   // Invitations issued before email was restored used the phone as the identifier.

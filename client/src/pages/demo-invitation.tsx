@@ -21,7 +21,7 @@ export default function DemoInvitationPage() {
         <CardContent className="space-y-4">
           {!inv ? <p>{t("invitation_not_found_or_expired")}</p> : inv.status === "accepted" || acceptedToken === token ?
             <p role="status">{t("demo_team_joined", { site: inv.siteName })}</p> : <>
-              <p>{inv.siteName} · {t("role_" + inv.role)}</p>
+              <p>{inv.siteName} · {inv.accessProfile?.title || t("role_" + inv.role)}</p>
               <p>{inv.identifier}</p>
               <Button onClick={() => { if (acceptDemoInvitation(token)) setAcceptedToken(token); }}>{t("demo_team_join")}</Button>
             </>}

@@ -105,7 +105,7 @@ export default function OrderDetail() {
   const { getSymbol } = useCurrency();
   const symbol = getSymbol();
   const { toast } = useToast();
-  const { isOwner, userRole, user, hasFeature, currentSite, allSites, planSlug } = useAuth();
+  const { isOwner, userRole, user, hasFeature, canWrite, currentSite, allSites, planSlug } = useAuth();
   const { data: settings } = useQuery<any>({ queryKey: ["/api/settings", planSlug] });
   const { data: machines } = useQuery<any[]>({ queryKey: ["/api/machines"], enabled: !!user && hasFeature("machines") && !historicalSite(user, order?.siteId) });
   const isManager = userRole === "manager" || isOwner;
@@ -142,7 +142,7 @@ export default function OrderDetail() {
     );
   }
 
-  const readOnly = historicalSite(user, order.siteId);
+  const readOnly = !canWrite("orders") || historicalSite(user, order.siteId);
   const receiptSettings = receiptSettingsForOrder(settings, i18n.language, order.siteId, currentSite, allSites, planSlug);
   const currentStageIndex = getStageIndex(order.status);
   const nextPipelineStage = PIPELINE_STAGES[currentStageIndex + 1];
@@ -644,7 +644,7 @@ export default function OrderDetail() {
                     {t("advance_to", { stage: t("stage_" + PIPELINE_STAGES[currentStageIndex + 1]?.key) })}
                   </Button>
                 )}
-                <Button size="sm" variant="outline" className="hidden text-red-600 border-red-200 hover:bg-red-50 md:inline-flex" onClick={() => setCancelDialogOpen(true)} data-testid="button-request-cancellation">
+                <Button size="sm" variant="outline" className="hidden text-red-600 border-red-200 hover:bg-red-50 md:inline-flex" disabled={userRole === "custom"} onClick={() => setCancelDialogOpen(true)} data-testid="button-request-cancellation">
                   <XCircle className="w-4 h-4 mr-1" /> {t("request_cancellation")}
                 </Button>
               </>

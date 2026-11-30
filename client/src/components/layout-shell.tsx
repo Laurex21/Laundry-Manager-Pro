@@ -1,9 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { BrandLogo } from "@/components/brand-logo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import { consumeRegistrationWelcome } from "@/lib/onboarding-welcome";
 import { OnboardingIntroduction } from "@/components/onboarding-introduction";
 import { SaasNotice } from "./saas-notice";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { isDemoMode, exitDemoMode } from "@/lib/demo-mode";
@@ -65,6 +66,7 @@ const NAV_GROUPS: NavGroup[] = [
     fallback: "Management",
     items: [
       { icon: BarChart3, labelKey: "pilotage", href: "/pilotage", page: "pilotage" },
+      { icon: BarChart3, labelKey: "reports", href: "/reports", page: "reports" },
       { icon: TrendingUp, labelKey: "analytics", href: "/analytics", page: "analytics" },
       { icon: UserCheck, labelKey: "employees", href: "/employees", page: "employees" },
       { icon: DollarSign, labelKey: "expenses", href: "/expenses", page: "expenses" },
@@ -271,17 +273,17 @@ function RegionalSettings() {
 
 function SiteSwitcher() {
   const { t } = useTranslation();
-  const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite } = useAuth();
+  const { user, currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite } = useAuth();
 
   if (!isOwner && !currentSite) return null;
 
-  if (!isOwner) {
+  if (!isOwner && allSites.length < 2) {
     return (
       <div className="px-3 py-2 mb-1">
         <div className="flex items-center gap-2 px-2.5 py-2 bg-muted/50 rounded-lg">
           <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
           <span className="text-xs font-medium truncate flex-1">{currentSite?.name || t("main_site")}</span>
-          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 h-auto ml-auto">{userRole}</Badge>
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 h-auto ml-auto">{user?.accessProfile?.title || t("role_" + userRole, userRole)}</Badge>
         </div>
       </div>
     );
@@ -307,7 +309,7 @@ function SiteSwitcher() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-56">
           <DropdownMenuLabel className="text-xs text-muted-foreground pb-1">{t("switch_site")}</DropdownMenuLabel>
-          <DropdownMenuItem
+          {isOwner && <DropdownMenuItem
             onClick={() => switchSite(null)}
             className={cn("text-sm", !currentSite && "font-semibold text-primary")}
             data-testid="menu-item-all-sites"
@@ -315,7 +317,7 @@ function SiteSwitcher() {
             <LayoutDashboard className="w-3.5 h-3.5 mr-2" />
             {t("all_sites")}
             {!currentSite && <Check className="w-3.5 h-3.5 ml-auto text-primary" />}
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
           <DropdownMenuSeparator />
           {allSites.map((site: any) => (
             <DropdownMenuItem
@@ -363,6 +365,15 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
   const [location] = useLocation();
   const { openWhatsApp } = useWhatsAppLauncher();
   const { user, logout, planSlug, canAccess } = useAuth();
+  const client = useQueryClient();
+  const staffScope = user?.userType === "staff" ? JSON.stringify([user.id, user.currentSite?.id, user.role, user.accessProfile, user.saasSuspended]) : "";
+  const priorScope = useRef(staffScope);
+  useEffect(() => {
+    if (staffScope !== priorScope.current) {
+      priorScope.current = staffScope;
+      void client.resetQueries({ predicate: q => q.queryKey[0] !== "/api/auth/user" });
+    }
+  }, [client, staffScope]);
   const ambassador = useAmbassador();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
@@ -435,7 +446,11 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
       {/* Nav items */}
       <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 lg:flex lg:flex-col lg:overflow-y-hidden" data-testid="grouped-navigation">
         {NAV_GROUPS.map((group) => {
-          const items = group.items.filter((item) => item.page === "training" ? true : item.page === "ambassador" ? ambassador.enabled : canAccess(item.page));
+          const items = group.items.filter(item => {
+            if (user?.role === "custom") return canAccess(item.page) && item.href !== "/membership-plans";
+            if (item.page === "reports") return false;
+            return item.page === "training" || (item.page === "ambassador" ? ambassador.enabled : canAccess(item.page));
+          });
           if (!items.length) return null;
           return (
             <div key={group.key} style={{ flexGrow: items.length, flexBasis: 0 }} className="mb-2.5 last:mb-0 lg:mb-1.5 lg:flex lg:min-h-0 lg:flex-col">

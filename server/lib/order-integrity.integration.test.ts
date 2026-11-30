@@ -21,7 +21,8 @@ const { isAuthenticated } = await import("../replit_integrations/auth/replitAuth
 
 async function tenant(userId: string, currentSiteId: number | null = null) {
   const req: any = {
-    path: "/api/auth/user", // Only skip the unrelated legal-acceptance gate.
+    method: "GET",
+    path: "/api/auth/user",
     session: { userId, currentSiteId, save: (cb: () => void) => cb() },
   };
   let passed = false;

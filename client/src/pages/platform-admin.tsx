@@ -1,3 +1,4 @@
+import { AdminTeamAccess } from "@/components/admin-team-access";
 import { ConsultingPurchasesAdmin } from "@/components/consulting-purchases-admin";
 import { LaunchProjectAdmin } from "@/components/launch-project-admin";
 import PromoDirectory from "@/components/promo-directory";
@@ -777,7 +778,7 @@ function OrganisationPanel({ subscriber, close }: { subscriber: Pick<Subscriber,
 
           <TabsContent value="sites" className="mt-5"><PanelSection title={`${adminText("Sites")} (${detail.data.footprint.sites.length})`}><div className="divide-y divide-slate-100">{detail.data.footprint.sites.map((site) => <div key={site.id} className="flex items-center justify-between gap-4 py-3"><div><p className="font-medium">{site.name}</p><p className="text-xs text-slate-500">{site.city || adminText('City not set')} · {adminText("Added")} {formatDate(site.createdAt)}</p></div><Badge variant="outline" className={site.active ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-600"}>{site.active ? adminText('Active') : adminText('Inactive')}</Badge></div>)}{!detail.data.footprint.sites.length && <EmptyPanel text={adminText('No sites registered.')}/>}</div></PanelSection></TabsContent>
 
-          <TabsContent value="users" className="mt-5"><AdminUserAccess organisationId={detail.data.id}/></TabsContent>
+          <TabsContent value="users" className="mt-5"><AdminTeamAccess key={detail.data.id} organisationId={detail.data.id}/><AdminUserAccess organisationId={detail.data.id}/></TabsContent>
 
           <TabsContent value="payments" className="mt-5 space-y-5">
             <section className="grid gap-3 sm:grid-cols-2"><PanelMetric icon={CircleDollarSign} label={adminText('Confirmed live receipts · all payments')} value={formatMoney(detail.data.billing.completedRevenue)}/><PanelMetric icon={CreditCard} label={adminText('Confirmed live payments')} value={detail.data.billing.successfulPaymentCount}/></section>
