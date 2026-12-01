@@ -1,3 +1,5 @@
+import type { PaymentConversion } from "./consulting-currencies";
+import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
 import { applyPromo, validatePromoReservation, attributePromo } from "./saas-promos";
 import { saasOrganisationDeferred } from "./saas-deferred";
 import { ProPilotStore, isProPilotInvoice } from "./saas-pro-pilot";
@@ -10,7 +12,7 @@ import { SAAS_PLANS, SAAS_OPTION_PRICES, DAY_MS, saasTrial, saasEffective, saasQ
 export interface SaasExecutor { query(sql: string, params?: any[]): Promise<{ rows: any[]; rowCount?: number | null }> }
 export interface SaasDatabase extends SaasExecutor { transaction<T>(fn: (tx: SaasExecutor) => Promise<T>): Promise<T> }
 export class SaasError extends Error { constructor(readonly code: string, readonly status = 409) { super(code); } }
-export type SaasInvoice = { id: string; organisation_id: number; quote: SaasQuote & { purpose?: "collection_pilot" | "subscription_pilot"; pilot?: {organisationId:number;subscriptionId:number;protectedUntil:string;grantEnd:string;fingerprint:string}; retryOf?: string }; status: string; total_xaf: number; provider_status: string | null; checkout_id: string | null; redirect_url: string | null; checkout_code: string | null; paid_at: string | null; created_at: string; newlyReserved?: boolean; };
+export type SaasInvoice = { id: string; organisation_id: number; quote: SaasQuote & { paymentConversion?: PaymentConversion; purpose?: "collection_pilot" | "subscription_pilot"; pilot?: {organisationId:number;subscriptionId:number;protectedUntil:string;grantEnd:string;fingerprint:string}; retryOf?: string }; status: string; total_xaf: number; provider_status: string | null; checkout_id: string | null; redirect_url: string | null; checkout_code: string | null; paid_at: string | null; created_at: string; newlyReserved?: boolean; };
 
 export class SaasStore {
   constructor(readonly db: SaasDatabase, readonly clock: () => Date = () => new Date(), readonly environment: "sandbox" | "live" = "sandbox") {}
@@ -178,11 +180,14 @@ export class SaasStore {
       }
     });
   }
-  async reserveCheckout(org: number, id: string): Promise<SaasInvoice> {
+  async reserveCheckout(org: number, id: string, prepareConversion?: (totalXaf: number) => Promise<PaymentConversion | undefined>): Promise<SaasInvoice> {
     if (saasOrganisationDeferred(org)) throw new SaasError("SAAS_ORGANISATION_DEFERRED",403);
     const candidate = await this.invoice(this.db,org,id);
     if (isProPilotInvoice(candidate)) return new ProPilotStore(this).reserve(org,id);
     if (isCollectionPilotInvoice(candidate)) return this.reserveCollectionCheckout(org,id);
+    // Obtain external rates before taking the account and invoice locks.
+    const conversion = candidate.quote.paymentConversion ??
+      (candidate.status === "quoted" && candidate.total_xaf > 0 ? await prepareConversion?.(candidate.total_xaf) : undefined);
     return this.db.transaction(async tx => {
       const state = await this.read(tx, org);
       const invoice = await this.invoice(tx, org, id, true);
@@ -190,7 +195,12 @@ export class SaasStore {
       if (invoice.status !== "quoted" || new Date(invoice.quote.expiresAt) <= this.clock()) throw new SaasError("QUOTE_EXPIRED");
       if (invoice.quote.version !== state.version) throw new SaasError("QUOTE_STALE");
       await validatePromoReservation(tx,invoice,this.environment,this.clock());
-      return { ...(await tx.query("UPDATE saas_invoices SET checkout_id=$2,status='pending' WHERE id=$1 RETURNING *", [id, crypto.randomUUID()])).rows[0], newlyReserved: true };
+      if (conversion && conversion.baseAmount !== invoice.total_xaf) throw new SaasError("QUOTE_STALE");
+      const reserved = await tx.query(
+        "UPDATE saas_invoices SET checkout_id=$2,status='pending',quote=quote || $3::jsonb WHERE id=$1 RETURNING *",
+        [id, crypto.randomUUID(), JSON.stringify(conversion ? { paymentConversion: conversion } : {})],
+      );
+      return { ...reserved.rows[0], newlyReserved: true };
     });
   }
   async recordCheckout(org: number, id: string, code: string, url: string) {
@@ -218,16 +228,14 @@ export class SaasStore {
       if (event.checkoutId !== checkoutId || (invoice.checkout_code && event.checkoutCode !== invoice.checkout_code)) throw new SaasError("CHECKOUT_MISMATCH");
       // Verify the successful deposit itself, not just the configured checkout amount.
       const deposit = event.deposit;
-      if (status === "COMPLETED" && (!deposit || deposit.status !== "COMPLETED" || deposit.currency !== "XAF" || deposit.country !== "CMR" || !/^\d+(?:\.0+)?$/.test(String(deposit.amount)) || Number(deposit.amount) !== Number(invoice.total_xaf))) throw new SaasError("PAYMENT_MISMATCH");
-      // The real Checkout callback can omit both amounts[] and root monetary
-      // fields. A successful deposit above is still mandatory and checked in
-      // full. Validate optional configured amounts whenever they are supplied;
-      // failed/expired/cancelled checkouts never grant paid access.
+      const expected = subscriptionAmounts(invoice);
+      if (status === "COMPLETED" && (deposit?.status !== "COMPLETED" || !matchesSubscriptionAmount(expected, deposit)))
+        throw new SaasError("PAYMENT_MISMATCH");
       const hasRootAmount = [event.amount, event.currency, event.country].some(value => value !== undefined);
-      const configured = Array.isArray(event.amounts)
-        ? event.amounts.some((a: any) => a.currency === "XAF" && a.country === "CMR" && /^\d+(?:\.0+)?$/.test(String(a.amount)) && Number(a.amount) === Number(invoice.total_xaf))
-        : !hasRootAmount || (event.currency === "XAF" && event.country === "CMR" && /^\d+(?:\.0+)?$/.test(String(event.amount)) && Number(event.amount) === Number(invoice.total_xaf));
-      if (!configured) throw new SaasError("AMOUNT_MISMATCH");
+      if (hasRootAmount && !matchesSubscriptionAmount(expected, event)) throw new SaasError("AMOUNT_MISMATCH");
+      if (event.amounts !== undefined && (!Array.isArray(event.amounts) || event.amounts.length !== expected.length ||
+          !expected.every(option => event.amounts.some((value: any) => matchesSubscriptionAmount([option], value)))))
+        throw new SaasError("AMOUNT_MISMATCH");
       if (invoice.provider_status) {
         if (invoice.provider_status !== status) throw new SaasError("CONFLICTING_FINAL_STATUS");
         return;
