@@ -1,3 +1,4 @@
+import { readAgencyAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
 import { teamAssignment } from "@shared/team-access";
@@ -525,6 +526,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/orders/pending-cancellations", isAuthenticated, async (req: any, res) => {
     const pending = await storage.getPendingCancellations(scopedSites(req));
     res.json(pending);
+  });
+
+  app.get("/api/orders/agency-alerts", isAuthenticated, async (req: any, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const siteId = resolveWriteSiteId(req);
+    if (!siteId || !scopedSites(req).includes(siteId) || siteId !== Number(req.query.site)) {
+      return res.status(409).json({ message: "Sélectionnez une agence pour afficher ses alertes." });
+    }
+    const role = await effectiveSiteRole(req, siteId);
+    if (!role || !["owner", "manager", "operator", "custom"].includes(role)) return res.sendStatus(403);
+    const storefront = process.env.XPRESSPRO_STOREFRONT_ENABLED === "true" && (role === "owner" || role === "manager");
+    res.json(await readAgencyAlerts(db, siteId, Number(req.organisationId), storefront, reportingTimeZone(req)));
   });
 
   app.get(api.orders.list.path, isAuthenticated, async (req: any, res) => {
