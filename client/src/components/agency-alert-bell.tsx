@@ -6,7 +6,8 @@ import { Bell, Volume2, VolumeX } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { alertKinds, type AgencyFeed } from "@shared/agency-alerts";
-import { hasNewSound, parsePreferences, visibleAlerts, type AlertMode, type AlertPreferences } from "@/lib/agency-alert-preferences";
+import { createRequestChime } from "@/lib/request-chime";
+import { nextAlertSound, parsePreferences, visibleAlerts, type AlertMode, type AlertPreferences } from "@/lib/agency-alert-preferences";
 
 const labels = {
   fr: {
@@ -40,8 +41,18 @@ async function unlockSound() {
     return audio.state === "running";
   } catch { return false; }
 }
-function playTone() {
+let requestChime: AudioBuffer | undefined;
+function playTone(sound: "request" | "standard") {
   if (audio?.state !== "running") return;
+  if (sound === "request") {
+    requestChime ??= createRequestChime(audio);
+    const source = audio.createBufferSource();
+    source.buffer = requestChime;
+    source.connect(audio.destination);
+    source.onended = () => source.disconnect();
+    source.start();
+    return;
+  }
   const oscillator = audio.createOscillator();
   const gain = audio.createGain();
   const now = audio.currentTime;
@@ -74,7 +85,8 @@ export function AgencyAlertBell({ userId, siteId, roleKey }: { userId: string; s
   const feed = !query.isError && query.data?.siteId === siteId ? query.data : undefined;
   useEffect(() => {
     if (!feed) return;
-    if (hasNewSound(feed.items, previous.current, prefsRef.current) && document.hasFocus()) playTone();
+    const sound = nextAlertSound(feed.items, previous.current, prefsRef.current);
+    if (sound && document.hasFocus()) playTone(sound);
     previous.current = new Set(feed.items.map(item => item.key));
   }, [feed]);
   useEffect(() => {
@@ -126,7 +138,7 @@ export function AgencyAlertBell({ userId, siteId, roleKey }: { userId: string; s
               </select>
             </label>)}
           <Button size="sm" variant="outline" disabled={prefs.muted} onClick={async () => {
-            const ok = await unlockSound(); setAudioError(!ok); if (ok && !prefsRef.current.muted) playTone();
+            const ok = await unlockSound(); setAudioError(!ok); if (ok && !prefsRef.current.muted) playTone(feed?.storefront ? "request" : "standard");
           }}>{t.test}</Button>
           {audioError && <p role="status">{t.audioError}</p>}
         </div>

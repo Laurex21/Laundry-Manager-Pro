@@ -20,6 +20,13 @@ export function parsePreferences(value: string | null): AlertPreferences {
 export function visibleAlerts(items: AgencyAlert[], prefs: AlertPreferences) {
   return items.filter(item => prefs.modes[item.kind] !== "off");
 }
-export function hasNewSound(items: AgencyAlert[], previous: Set<string> | undefined, prefs: AlertPreferences) {
-  return !!previous && !prefs.muted && items.some(item => !previous.has(item.key) && prefs.modes[item.kind] === "sound");
+export function nextAlertSound(items: AgencyAlert[], previous: Set<string> | undefined, prefs: AlertPreferences) {
+  if (!previous || prefs.muted) return;
+  let sound: "request" | "standard" | undefined;
+  for (const item of items) {
+    if (previous.has(item.key) || prefs.modes[item.kind] !== "sound") continue;
+    if (item.kind === "request") return "request";
+    sound = "standard";
+  }
+  return sound;
 }

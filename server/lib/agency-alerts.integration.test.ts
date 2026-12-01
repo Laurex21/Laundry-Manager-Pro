@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { storefrontFixture } from "../../scripts/storefront-fixture";
 import { readAgencyAlerts } from "./agency-alerts";
 import type { db } from "../db";
-import { hasNewSound, parsePreferences, visibleAlerts } from "../../client/src/lib/agency-alert-preferences";
+import { nextAlertSound, parsePreferences, visibleAlerts } from "../../client/src/lib/agency-alert-preferences";
 
 const f = await storefrontFixture();
 const { service, actor, database, schema } = f;
@@ -25,9 +25,9 @@ try {
   const [request] = await service.inbox(actor);
   const submitted = await feed();
   assert.deepEqual(submitted.map(i => i.kind), ["request"]);
-  assert.equal(hasNewSound(submitted, undefined, prefs), false);
-  assert.equal(hasNewSound(submitted, seen(start), prefs), true);
-  assert.equal(hasNewSound(submitted, seen(submitted), prefs), false);
+  assert.equal(nextAlertSound(submitted, undefined, prefs), undefined);
+  assert.equal(nextAlertSound(submitted, seen(start), prefs), "request");
+  assert.equal(nextAlertSound(submitted, seen(submitted), prefs), undefined);
   assert.deepEqual(await feed(2, 2), []);
   assert.deepEqual(await feed(1, 2), []);
   assert.deepEqual(await feed(1, 1, false), []);
@@ -37,9 +37,16 @@ try {
   await service.decision(secret, 3, true);
   const approved = await feed();
   assert.deepEqual(approved.map(i => i.kind), ["quote"]);
-  assert.equal(hasNewSound(approved, seen(submitted), prefs), true);
+  assert.equal(nextAlertSound(approved, seen(submitted), prefs), "standard");
+  assert.equal(nextAlertSound([...approved, ...submitted], seen([]), prefs), "request");
+  assert.equal(nextAlertSound(submitted, seen([]), { ...prefs, muted: true }), undefined);
+  for (const mode of ["count", "off"] as const) {
+    const quietRequests = { ...prefs, modes: { ...prefs.modes, request: mode } };
+    assert.equal(nextAlertSound(submitted, seen([]), quietRequests), undefined);
+    assert.equal(nextAlertSound([...submitted, ...approved], seen([]), quietRequests), "standard");
+  }
   const muted = { ...prefs, muted: true };
-  assert.equal(hasNewSound(approved, seen(submitted), muted), false);
+  assert.equal(nextAlertSound(approved, seen(submitted), muted), undefined);
   assert.equal(visibleAlerts(approved, muted).length, 1);
   prefs.modes.quote = "off";
   assert.equal(visibleAlerts(approved, prefs).length, 0);
@@ -53,7 +60,7 @@ try {
   await change("received", today);
   const due = await feed(1, 1, false);
   assert.deepEqual(due.map(i => [i.kind, i.href]), [["pickup", `/orders/${orderId}`]]);
-  assert.equal(hasNewSound(due, seen([]), prefs), false);
+  assert.equal(nextAlertSound(due, seen([]), prefs), undefined);
   assert.deepEqual(await feed(2, 2), []);
   for (const status of ["ready", "delivered", "cancelled"]) {
     await change(status, today);
