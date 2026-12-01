@@ -1,11 +1,12 @@
+import { formatReminderDeadline } from '../../shared/subscription-reminder';
 import type { DecisionRegistration } from '../../shared/platform-admin-decision';
 
-export function suggestedContactMessage(account: DecisionRegistration, language: 'fr' | 'en') {
+export function suggestedContactMessage(account: DecisionRegistration, language: 'fr' | 'en', reason = account.followUp.reason) {
   const fr = language === 'fr';
   const name = account.owner.name.trim().split(/\s+/)[0];
   const hello = fr ? `Bonjour${name ? ` ${name}` : ''},` : `Hello${name ? ` ${name}` : ''},`;
   const business = account.name;
-  const end = account.subscription.endDate ? new Intl.DateTimeFormat(fr ? 'fr-FR' : 'en-GB', { dateStyle: 'long', timeZone: 'Africa/Douala' }).format(new Date(account.subscription.endDate)) : '';
+  const end = account.subscription.endDate ? formatReminderDeadline(account.subscription.endDate, language) : '';
   const copy = {
     recent_signup: [
       `Bienvenue sur XpressPro pour ${business} ! Pour démarrer, connectez-vous sur https://app.xpressclean.cm et ouvrez le guide depuis Aide. Souhaitez-vous être accompagné pour enregistrer votre première commande ?`,
@@ -38,5 +39,5 @@ export function suggestedContactMessage(account: DecisionRegistration, language:
       `Vous avez commencé à enregistrer des commandes pour ${business} sur XpressPro. Comment se passe la prise en main ? Nous pouvons vous aider sur la prochaine étape.`,
       `You have started recording orders for ${business} in XpressPro. How is onboarding going? We can help with your next step.`],
   };
-  return `${hello}\n\n${copy[account.followUp.reason][fr ? 0 : 1]}\n\n${fr ? 'L’équipe XpressPro' : 'The XpressPro team'}`;
+  return `${hello}\n\n${copy[reason][fr ? 0 : 1]}\n\n${fr ? 'L’équipe XpressPro' : 'The XpressPro team'}`;
 }

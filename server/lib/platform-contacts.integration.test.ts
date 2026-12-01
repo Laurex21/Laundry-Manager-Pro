@@ -248,6 +248,29 @@ try {
   const paid = { ...businessLaunchTrial(new Date('2026-11-12'), now, [201], []), phase: 'active', plan: 'pro', cycleStart: now.toISOString(), cycleEnd: '2026-12-18T10:00:00Z', paidBaseXaf: 10999 };
   await query('INSERT INTO saas_accounts(organisation_id,state) VALUES(201,$1::jsonb)', [JSON.stringify(paid)]);
   assert.equal((await detail()).messageStale, true); assert.match((await detail()).suggestion.fr, /Votre accès est en cours/);
+  // An old untracked pressing is still reachable for its upcoming subscription expiry.
+  await database.insert(schema.users).values({ id: 'owner-204', email: 'reminder@example.invalid', phone: '+237600000004', organisationId: 204 });
+  await database.insert(schema.organisations).values({ id: 204, name: 'Synthetic renewal', ownerId: 'owner-204', createdAt: new Date('2026-01-01') });
+  const expiring = { ...paid, cycleEnd: '2026-11-24T23:30:00Z' };
+  await query('INSERT INTO saas_accounts(organisation_id,state) VALUES(204,$1::jsonb)', [JSON.stringify(expiring)]);
+  const due = await detail(204);
+  assert.equal(due.account.subscription.reminderKind, 'renewal_due');
+  assert.match(due.reminderSuggestion!.fr, /25 novembre 2026.*00:30/);
+  assert.match(due.reminderSuggestion!.en, /subscriptions/);
+  assert.ok((await platformContactDirectory({ query }, { filter: 'expiring', days: 7 }, now)).items.some(e => e.account.id === 204));
+  for (const channel of ['whatsapp', 'email']) {
+    await write(await command({ action: 'save_message', channel, expiryReminder: true, language: 'fr',
+      text: due.reminderSuggestion!.fr, contextFingerprint: due.contextFingerprint }, 204), 204);
+    await write(await command({ action: 'approve_message' }, 204), 204);
+    const approved = await detail(204);
+    assert.equal(approved.tracking.message?.reason, 'renewal_due');
+    assert.equal(approved.tracking.message?.status, 'approved');
+    assert.equal(approved.deliveries.length, 0);
+  }
+  const renewal = { start: expiring.cycleEnd, end: '2026-12-24T23:30:00Z', selection: { plan: 'pro', extraSites: 0, extraStaff: 0 }, paidBaseXaf: 10999, paidSiteXaf: 0, paidStaffXaf: 0 };
+  await query('UPDATE saas_accounts SET state=$1::jsonb WHERE organisation_id=204', [JSON.stringify({ ...expiring, renewal })]);
+  assert.equal((await detail(204)).reminderSuggestion, undefined);
+  assert.equal((await detail(204)).messageStale, true);
   await saveMessage();
   for (const status of ['paused', 'closed', 'do_not_contact']) {
     await write(await command({ action: 'plan', status, nextAction: '', nextActionDate: null, note: 'Synthetic suspension reason' }));

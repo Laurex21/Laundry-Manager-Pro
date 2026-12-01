@@ -1,3 +1,4 @@
+import { subscriptionReminder } from '../../shared/subscription-reminder';
 import crypto from 'node:crypto';
 import { SAAS_PLANS, saasEffective, saasMonthly, saasQuotas, saasSelection, type SaasState } from '../../shared/saas-plans';
 import { businessLaunchTrial } from '../../shared/saas-business-launch';
@@ -44,6 +45,7 @@ export async function adminSubscribers(db: SaasExecutor, now = new Date()) {
         return { id: Number(row.id), name: row.name, createdAt: row.created_at,
             owner: { id: row.owner_id, email: row.email, firstName: row.first_name, lastName: row.last_name, phone: row.phone },
             siteCount: row.site_ids.length, staffCount: Number(row.staff_count), subscription, source: deferred ? 'deferred' : source,
+            reminderKind: state ? subscriptionReminder(state, now)?.kind : undefined,
             deferred, manualAssignmentAllowed: source === 'saas' && !deferred, stateVersion: row.state?.version ?? null,
             // Fingerprint protects against expiry reconciliation, payment or access changes during confirmation.
             stateFingerprint: row.state ? stateFingerprint(row.state) : null };

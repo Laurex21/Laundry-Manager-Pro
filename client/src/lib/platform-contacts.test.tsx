@@ -59,3 +59,56 @@ for (const language of ['fr', 'en']) {
   assert.doesNotMatch(uncertain, /<script>bad/);
 }
 console.log('PASS platform contact UI: FR/EN, manual approval distinction, escaped identities and messages, suppressed/stale actions disabled, contact outcomes and Douala scheduling.');
+
+const { reminderComposeUrl } = await import('./reminder-compose');
+const { subscriptionReminder } = await import('@shared/subscription-reminder');
+const { businessLaunchTrial } = await import('@shared/saas-business-launch');
+const { SaasNotice } = await import('../components/saas-notice');
+const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+const { Router } = await import('wouter');
+const day = 86_400_000;
+const now = new Date();
+const base = businessLaunchTrial(now, now, [], []);
+const endsAt = new Date(+now + 7 * day).toISOString();
+const state = { ...base, phase: 'active' as const, plan: 'pro' as const, paidBaseXaf: 10999, cycleEnd: endsAt };
+assert.equal(subscriptionReminder(state, new Date(+now - 1)), null);
+assert.equal(subscriptionReminder(state, now)?.kind, 'renewal_due');
+assert.equal(subscriptionReminder(state, new Date(Date.parse(endsAt) - 1))?.kind, 'renewal_due');
+assert.equal(subscriptionReminder(state, new Date(endsAt)), null);
+assert.equal(subscriptionReminder({ ...state, paidBaseXaf: 0 }, now), null);
+assert.equal(subscriptionReminder({ ...state, plan: 'starter' }, now), null);
+assert.equal(subscriptionReminder({ ...base, trialEndsAt: endsAt }, now)?.kind, 'trial_ending');
+const renewed = { ...state, renewal: { selection: state, paidBaseXaf: 10999, paidSiteXaf: 0, paidStaffXaf: 0, start: endsAt, end: new Date(+now + 37 * day).toISOString() } };
+function banner(saas: typeof state, role: string) {
+  const client = new QueryClient();
+  client.setQueryData(['/api/auth/user'], {id: 'test', role, saas});
+  return renderToStaticMarkup(<QueryClientProvider client={client}><Router ssrPath="/dashboard"><SaasNotice /></Router></QueryClientProvider>);
+}
+await i18n.changeLanguage('fr');
+assert.match(banner(state, 'owner'), /href="\/subscriptions"[^>]*>Renouveler mon abonnement/);
+assert.ok(banner(state, 'owner').includes(endsAt));
+assert.doesNotMatch(banner(renewed, 'owner'), /Renouveler mon abonnement/);
+assert.doesNotMatch(banner(state, 'operator'), /Renouveler mon abonnement/);
+const detail = structuredClone(sample);
+detail.account.subscription.reminderKind = 'trial_ending';
+detail.reminderSuggestion = detail.suggestion;
+const message = detail.tracking.message!;
+Object.assign(message, { expiryReminder: true, reason: 'trial_ending', status: 'approved', approvalId: 'test-approval', text: 'Votre essai expire demain.\nOffres & abonnement.' });
+const open = (consent = false) => new URL(reminderComposeUrl(detail, detail.tracking.version, 'test-approval', consent));
+assert.match(markup(detail), /Ouvrir l’e-mail prérempli/);
+assert.equal(open().protocol, 'mailto:');
+assert.equal(open().pathname, 'owner@example.invalid');
+assert.equal(open().searchParams.get('body'), message.text);
+detail.account.owner.email = 'invalid,other@example.invalid';
+assert.throws(() => open(), /EMAIL_INVALID/);
+message.channel = 'whatsapp';
+detail.account.owner.phone = '00237 699 000 000';
+assert.throws(() => open(), /APPROVAL_REQUIRED/);
+assert.equal(open(true).origin, 'https://wa.me');
+assert.equal(open(true).pathname, '/237699000000');
+assert.equal(open(true).searchParams.get('text'), message.text);
+detail.messageStale = true;
+assert.throws(() => open(true), /CONTEXT_CHANGED/);
+detail.messageStale = false; detail.approvalBlocked = true;
+assert.throws(() => open(true), /CONTEXT_CHANGED/);
+console.log('PASS subscription deadlines, rendered owner banner, prepaid suppression, and approved email/WhatsApp drafts.');
