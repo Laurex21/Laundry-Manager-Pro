@@ -49,7 +49,10 @@ function playTone(sound: "request" | "standard") {
     const source = audio.createBufferSource();
     source.buffer = requestChime;
     source.connect(audio.destination);
-    source.onended = () => source.disconnect();
+    source.onended = () => {
+      source.disconnect();
+      console.debug("Xpress Pro · double note jouée");
+    };
     source.start();
     return;
   }
