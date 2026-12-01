@@ -1,10 +1,12 @@
 import type { Express, Request, RequestHandler } from "express";
 import { z, ZodError } from "zod";
 import { StorefrontService, type StorefrontActor } from "./storefront-service";
+import type { AgencyPush } from "./agency-push";
 import { StorefrontError } from "./storefront-pricing";
 
 export function registerStorefrontRoutes(app: Express, deps: {
   service: StorefrontService; auth: RequestHandler; limit: RequestHandler; enabled: () => boolean;
+  push?: AgencyPush;
   actor: (req: Request) => Promise<StorefrontActor>;
 }) {
   const gate: RequestHandler = (req, res, next) => {
@@ -41,6 +43,15 @@ export function registerStorefrontRoutes(app: Express, deps: {
     return deps.service.decision(secret(req), body.expectedVersion, body.accept);
   }));
   const base = "/api/storefront/admin";
+  app.post(`${base}/push`, deps.auth, gate, deps.limit, route(async req => {
+    const actor = await deps.actor(req);
+    if (req.body.siteId !== actor.siteId) throw new StorefrontError(409, "Rechargez l’agence sélectionnée.");
+    if (!deps.push) {
+      if (req.body.action === "status") return { publicKey: null, active: false };
+      throw new StorefrontError(503, "Les notifications système ne sont pas configurées.");
+    }
+    return deps.push.manage(actor, req.sessionID, req.body);
+  }));
   app.get(`${base}/current`, deps.auth, gate, route(async req => deps.service.admin(await deps.actor(req))));
   app.put(`${base}/current`, deps.auth, gate, route(async req => deps.service.save(await deps.actor(req), req.body)));
   app.get(`${base}/requests`, deps.auth, gate, route(async req => deps.service.inbox(await deps.actor(req))));

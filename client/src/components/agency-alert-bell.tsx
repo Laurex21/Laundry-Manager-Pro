@@ -1,3 +1,4 @@
+import { AgencyPushSettings } from "./agency-push-settings";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -146,6 +147,7 @@ export function AgencyAlertBell({ userId, siteId, roleKey }: { userId: string; s
           {audioError && <p role="status">{t.audioError}</p>}
         </div>
       </details>
+      {feed?.storefront && <AgencyPushSettings siteId={siteId} prefs={prefs} />}
     </PopoverContent>
   </Popover>;
 }

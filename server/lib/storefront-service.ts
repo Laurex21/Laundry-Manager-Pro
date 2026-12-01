@@ -8,11 +8,13 @@ import { calculateStorefrontQuote, digest, StorefrontError } from "./storefront-
 import { insertOrderRecords } from "./order-creation";
 import { sanitizeBranding } from "./storefront-branding";
 
+import type { AgencyPush } from "./agency-push";
+
 type Database = typeof db;
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type StorefrontActor = { siteId: number; organisationId: number; userId: string };
 export class StorefrontService {
-  constructor(private database: Database, private refreshAnalytics?: (id: number, tx: Tx) => Promise<void>) {}
+  constructor(private database: Database, private refreshAnalytics?: (id: number, tx: Tx) => Promise<void>, private push?: Pick<AgencyPush, "enqueue">) {}
   async organisationCurrency(organisationId: number, executor: Database | Tx = this.database) {
     const [shop] = await executor.select({ currency: shops.currency }).from(shops).where(eq(shops.organisationId, organisationId)).orderBy(shops.id).limit(1);
     return shop?.currency ?? null;
@@ -108,6 +110,7 @@ export class StorefrontService {
         throw new StorefrontError(409, "Une demande existe déjà. Ouvrez votre suivi.");
       }
       await tx.insert(events).values({ requestId: id, action: "submitted", version: 1, quote: estimate });
+      await this.push?.enqueue(tx, shop.siteId, shop.organisationId, id);
       return { reference: created.reference };
     });
   }
