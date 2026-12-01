@@ -98,6 +98,7 @@
     "verify:receipt-release": "node scripts/verify-receipt-release.mjs",
     "test:starter-release": "node --test scripts/starter-release.test.mjs",
     "test:team-invitation-release": "node --test scripts/team-invitation-release.test.mjs",
+    "test:multicountry-payments-release": "node --test scripts/multicountry-payments-release.test.mjs",
     "test:phone-login-release": "node --test scripts/phone-login-release.test.mjs",
     "test:superadmin-release": "node --test scripts/superadmin-release.test.mjs",
     "verify:superadmin-release": "node scripts/verify-superadmin-release.mjs",
