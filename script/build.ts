@@ -14,6 +14,11 @@ import { verifyTeamInvitationRelease } from "../scripts/verify-team-invitation-r
 // @ts-expect-error Shared Node release verifier.
 import { verifyPhoneLoginRelease } from "../scripts/verify-phone-login-release.mjs";
 
+// @ts-expect-error Shared Node release verifier.
+import { verifyPaymentsRelease } from "../scripts/verify-multicountry-payments-release.mjs";
+// @ts-expect-error Shared dependency-free runtime verifier.
+import paymentsAnchor from "../scripts/replit-multicountry-payments-anchor.cjs";
+
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
 const allowlist = [
@@ -45,6 +50,7 @@ const allowlist = [
 ];
 
 async function buildAll() {
+  const payments = verifyPaymentsRelease();
   const receiptReleaseGuard = verifyReceiptRelease();
   const superadminReleaseGuard = verifySuperadminRelease();
   const starterBrandingReleaseGuard = verifyStarterRelease();
@@ -94,6 +100,7 @@ async function buildAll() {
         starterBrandingReleaseGuard,
         teamInvitationReleaseGuard,
         phoneLoginReleaseGuard,
+        multiCountryPaymentsReleaseGuard: { ...payments, serverSha256: paymentsAnchor.bundleHash("dist/index.cjs") },
         buildStartedAt,
         buildCompletedAt: new Date().toISOString(),
       },
