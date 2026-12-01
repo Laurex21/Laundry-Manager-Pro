@@ -1,3 +1,4 @@
+import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
 import { promoCode } from "../../shared/saas-promos";
 import { saasSignupOffer } from "./saas-public-offer";
 import { saasOrganisationDeferred } from "./saas-deferred";
@@ -202,9 +203,9 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       if (!event?.checkoutId && event?.depositId) {
         z.string().uuid().parse(event.depositId);
         const invoiceId = z.string().uuid().parse(event.clientReferenceId || event.metadata?.invoiceId);
-        const invoice = (await saasStore.db.query("SELECT id,organisation_id,total_xaf FROM saas_invoices WHERE id=$1 AND checkout_id IS NOT NULL AND provider_environment=$2", [invoiceId, config.mode])).rows[0];
+        const invoice = (await saasStore.db.query("SELECT id,organisation_id,total_xaf,quote FROM saas_invoices WHERE id=$1 AND checkout_id IS NOT NULL AND provider_environment=$2", [invoiceId, config.mode])).rows[0];
         if (!invoice) return res.sendStatus(404);
-        if (event.currency !== "XAF" || event.country !== "CMR" || !/^\d+(?:\.0+)?$/.test(String(event.amount)) || Number(event.amount) !== Number(invoice.total_xaf)) throw new SaasError("PAYMENT_MISMATCH");
+        if (!matchesSubscriptionAmount(subscriptionAmounts(invoice), event)) throw new SaasError("PAYMENT_MISMATCH");
         await provider().refresh(Number(invoice.organisation_id), invoice.id);
         return res.json({ received: true });
       }

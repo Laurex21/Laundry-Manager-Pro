@@ -1,4 +1,6 @@
-import { isCollectionPilotInvoice } from "./saas-pilot";
+import { buildPaymentConversion } from "./consulting-currencies";
+import { subscriptionAmounts } from "./saas-payment-amounts";
+import { livePilotConfigured, isCollectionPilotInvoice } from "./saas-pilot";
 import { SaasError, SaasStore, type SaasInvoice } from "./saas-store";
 
 import { PAWAPAY_ENDPOINTS, saasEnvironment, type SaasMode } from "./saas-environment";
@@ -10,7 +12,7 @@ export class SaasPawapay {
   private async call(path: string, body?: unknown) {
     const token = this.token();
     if (!token) throw new SaasError("SANDBOX_TOKEN_NOT_CONFIGURED", 503);
-    const response = await this.request(PAWAPAY_ENDPOINTS[this.mode].api + "/v2/checkouts" + path, { method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
+    const response = await this.request(PAWAPAY_ENDPOINTS[this.mode].api + "/v2/" + path, { method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) throw new SaasError("SANDBOX_PROVIDER_UNAVAILABLE", 503);
     return response.json();
@@ -25,7 +27,20 @@ export class SaasPawapay {
     // Validate configuration before reserving an invoice; missing credentials never
     // trap the owner in a new pending checkout.
     if (!this.token()) throw new SaasError("SANDBOX_TOKEN_NOT_CONFIGURED", 503);
-    const invoice = await this.store.reserveCheckout(org, id);
+    const invoice = await this.store.reserveCheckout(org, id, async totalXaf => {
+      if (livePilotConfigured()) return undefined;
+      const config = await this.call("active-conf").catch(() => {
+        throw new SaasError("PAYMENT_COUNTRIES_UNAVAILABLE", 503);
+      });
+      try {
+        const conversion = await buildPaymentConversion(totalXaf, config, this.request, this.store.clock());
+        // Keep Cameroon first when eligible, as in the existing subscription checkout.
+        conversion.amounts.sort((a, b) => Number(b.country === "CMR") - Number(a.country === "CMR"));
+        return conversion;
+      } catch {
+        throw new SaasError("PAYMENT_COUNTRIES_UNAVAILABLE", 503);
+      }
+    });
     if (invoice.redirect_url) return invoice;
     if (!invoice.newlyReserved) {
       try { return await this.refresh(org, id); } catch (error) {
@@ -35,9 +50,10 @@ export class SaasPawapay {
     }
     let response: any;
     try {
-      response = await this.call("", {
-        checkoutId: invoice.checkout_id, returnUrl, returnMethod: "INSTANT", defaultLanguage: "fr", countries: ["CMR"], expiresAfter: 15,
-        amounts: [{ country: "CMR", currency: "XAF", amount: String(invoice.total_xaf) }],
+      const amounts = subscriptionAmounts(invoice).map(({ country, currency, amount }) => ({ country, currency, amount }));
+      response = await this.call("checkouts", {
+        checkoutId: invoice.checkout_id, returnUrl, returnMethod: "INSTANT", defaultLanguage: "fr", countries: amounts.map(option => option.country), expiresAfter: 15,
+        amounts,
         // CheckoutReason uses CustomerMessage: 4–22 ASCII letters/digits/spaces.
         clientReferenceId: invoice.id, reason: isCollectionPilotInvoice(invoice) ? { fr: "XpressPro test 50 FCFA", en: "XpressPro test 50 XAF" } : { fr: "XpressPro abonnement", en: "XpressPro subscription" },
         metadata: [{ invoiceId: invoice.id }, { organisationId: String(org) }],
@@ -51,7 +67,7 @@ export class SaasPawapay {
   async refresh(org: number, id: string) {
     const invoice = await this.store.invoice(this.store.db, org, id);
     if (!invoice.checkout_id || ["paid", "failed", "review"].includes(invoice.status)) return invoice;
-    const result: any = await this.call(`/${invoice.checkout_id}`);
+    const result: any = await this.call(`checkouts/${invoice.checkout_id}`);
     if (result.status === "NOT_FOUND") throw new SaasError("CHECKOUT_NOT_FOUND_AT_PROVIDER", 404);
     if (result.status !== "FOUND" || result.data?.checkoutId !== invoice.checkout_id) throw new SaasError("PAYMENT_AWAITING_RECONCILIATION", 503);
     const event = result.data;
@@ -64,7 +80,7 @@ export class SaasPawapay {
   async verifyFailedCollection(org: number, id: string) {
     const invoice=await this.store.invoice(this.store.db,org,id);
     if(!isCollectionPilotInvoice(invoice)||!invoice.checkout_id||invoice.status!=="failed")throw new SaasError("COLLECTION_RETRY_NOT_SAFE");
-    const result:any=await this.call(`/${invoice.checkout_id}`);const event=result.data;
+    const result:any=await this.call(`checkouts/${invoice.checkout_id}`);const event=result.data;
     const attempts=[event?.deposit,...(Array.isArray(event?.depositsHistory)?event.depositsHistory:[])].filter(Boolean);
     if(result.status!=="FOUND"||event?.checkoutId!==invoice.checkout_id||event?.clientReferenceId!==invoice.id||event?.checkoutCode!==invoice.checkout_code||event?.status!=="FAILED"||!attempts.length||attempts.some((d:any)=>!["FAILED","CANCELLED","EXPIRED"].includes(d.status)))throw new SaasError("COLLECTION_RETRY_NOT_SAFE");
   }

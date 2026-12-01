@@ -28,11 +28,27 @@ const invoice: any = { id: "invoice", checkout_id: "checkout", status: "pending"
 let redirect = PAWAPAY_ENDPOINTS.live.checkout + "/live-code";
 let source = "";
 const store: any = {
-  environment: "live", db: {}, reserveCheckout: async () => invoice, recordCheckout: async () => {}, invoice: async () => invoice,
+  environment: "live", db: {}, clock: () => new Date("2026-12-01T10:00:00Z"),
+  reserveCheckout: async (_org: number, _id: string, prepare: (total: number) => Promise<unknown>) => {
+    invoice.quote.paymentConversion ??= await prepare(invoice.total_xaf);
+    return invoice;
+  },
+  recordCheckout: async () => {}, invoice: async () => invoice,
   applyProviderResult: async (_id: string, _event: any, paymentSource: string) => { source = paymentSource; },
 };
 const fake: typeof fetch = async (url, options) => {
   calls.push({ url: String(url), options });
+  if (String(url).startsWith("https://api.frankfurter.dev/")) {
+    assert.ok(!new Headers(options?.headers).has("Authorization"));
+    return Response.json([{base:"XAF", quote:"KES", rate:0.2, date:"2026-12-01"}]);
+  }
+  assert.equal(new URL(String(url)).origin, PAWAPAY_ENDPOINTS.live.api);
+  assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer fake-live-key");
+  if (String(url).endsWith("/v2/active-conf")) {
+    const country = (country: string, currency: string) => ({country, providers:[{currencies:[{currency,
+      operationTypes:[{DEPOSIT:{status:"OPERATIONAL", minAmount:"1", maxAmount:"100000", decimalsInAmount:"NONE"}}]}]}]});
+    return Response.json({countries:[country("KEN","KES"), country("CMR","XAF")]});
+  }
   const data = { checkoutId: invoice.checkout_id, checkoutCode: "live-code", redirectUrl: redirect, clientReferenceId: invoice.id };
   return new Response(JSON.stringify(options?.method === "POST" ? { status: "ACCEPTED", ...data } : { status: "FOUND", data }));
 };
@@ -41,10 +57,11 @@ await provider.start(1, invoice.id, config.returnOrigin! + "/subscriptions");
 await provider.refresh(1, invoice.id);
 assert.equal(source, "pawapay_live");
 const checkoutRequest = calls.find(call => call.options.method === "POST")!;
-assert.deepEqual(JSON.parse(checkoutRequest.options.body).countries, ["CMR"]);
-assert.deepEqual(JSON.parse(checkoutRequest.options.body).amounts, [{ country: "CMR", currency: "XAF", amount: "10999" }]);
-assert.ok(calls.every(call => call.url.startsWith("https://api.pawapay.io/v2/checkouts")));
-assert.ok(calls.every(call => call.options.headers.Authorization === "Bearer fake-live-key"));
+assert.deepEqual(JSON.parse(checkoutRequest.options.body).countries, ["CMR", "KEN"]);
+assert.deepEqual(JSON.parse(checkoutRequest.options.body).amounts, [
+  { country: "CMR", currency: "XAF", amount: "10999" },
+  { country: "KEN", currency: "KES", amount: "2200" },
+]);
 redirect = PAWAPAY_ENDPOINTS.sandbox.checkout + "/wrong-environment";
 await assert.rejects(provider.start(1, invoice.id, config.returnOrigin! + "/subscriptions"), /INVALID_CHECKOUT_RESPONSE/);
 assert.throws(() => new SaasPawapay({ ...store, environment: "sandbox" }, () => "test", fake, "live"), /PROVIDER_ENVIRONMENT_MISMATCH/);
