@@ -1,3 +1,4 @@
+import { useSearch } from "wouter";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GARMENT_LABELS, REQUEST_LABELS, SIZE_LABELS, type ReviewInput } from "@shared/storefront";
@@ -9,10 +10,19 @@ type Detail = Awaited<ReturnType<StorefrontService["detail"]>>;
 const base = "/api/storefront/admin";
 
 export default function StorefrontAdmin() {
+  const search = useSearch();
   const [tab, setTab] = useState("requests"), [selected, setSelected] = useState<string | null>(null);
   const config = useQuery<Admin>({ queryKey: [base, "current"], queryFn: () => storefrontApi(`${base}/current`), retry: false });
   const inbox = useQuery<Awaited<ReturnType<StorefrontService["inbox"]>>>({ queryKey: [base, "requests"], queryFn: () => storefrontApi(`${base}/requests`), enabled: !!config.data, refetchInterval: 15_000 });
-  useEffect(() => { setSelected(null); if (config.data && !config.data.shop) setTab("config"); }, [config.data?.site.id]);
+  const siteId = config.data?.site.id;
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const id = params.get("demande");
+    const linked = siteId && params.get("site") === String(siteId) && id && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
+    setSelected(linked);
+    if (linked) setTab("requests");
+    else if (config.data && !config.data.shop) setTab("config");
+  }, [siteId, search]);
   return <main className="sf sf-admin"><span className="sf-eyebrow">Xpress Pro · Boutique WhatsApp</span><h1>Votre pressing, à portée de téléphone.</h1><p className="sf-muted">Configurez votre vitrine et transformez les demandes reçues en commandes vérifiées.</p>
     {config.isPending && <Message>Chargement de votre agence…</Message>}{config.error && <Message error>{config.error.message}</Message>}
     {config.data && <><span className="sf-pill">{config.data.site.name} · {config.data.shop?.published ? "Boutique ouverte" : "Boutique fermée"}</span><div className="sf-actions sf-tabs"><button className="sf-secondary" aria-pressed={tab === "requests"} onClick={() => setTab("requests")}>Demandes ({inbox.data?.filter(r => !["converted", "cancelled", "rejected"].includes(r.status)).length ?? 0})</button><button className="sf-secondary" aria-pressed={tab === "config"} onClick={() => setTab("config")}>Configurer ma boutique</button></div>

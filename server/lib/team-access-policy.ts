@@ -13,6 +13,7 @@ export function teamSessionRoute(method: string, path: string) {
 }
 
 const reads: [RegExp, TeamModule][] = [
+  [/^\/api\/orders\/agency-alerts$/, "orders"],
   [/^\/api\/orders(?:\/\d+(?:\/status-history)?)?$/, "orders"],
   [/^\/api\/order-drafts\/current$/, "orders"],
   [/^\/api\/customers(?:\/\d+)?$/, "customers"],

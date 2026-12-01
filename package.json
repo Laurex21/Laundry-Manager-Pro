@@ -7,7 +7,7 @@
     "dev:storefront": "node --import tsx scripts/dev-storefront.ts",
     "dev:storefront:replit": "node --import tsx scripts/start-storefront-development.ts",
     "db:migrate:storefront": "node --import tsx scripts/migrate-storefront.ts",
-    "test:storefront": "node --import tsx server/lib/storefront.integration.test.ts && node --import tsx server/lib/storefront-routes.test.ts && node --import tsx server/lib/storefront-payment.integration.test.ts && node --import tsx client/src/lib/storefront-currency.test.tsx",
+    "test:storefront": "node --import tsx server/lib/storefront.integration.test.ts && node --import tsx server/lib/storefront-routes.test.ts && node --import tsx server/lib/storefront-payment.integration.test.ts && node --import tsx client/src/lib/storefront-currency.test.tsx && node --import tsx server/lib/agency-alerts.integration.test.ts",
     "postinstall": "node scripts/picomatch-security.mjs --apply",
     "prebuild": "node scripts/picomatch-security.mjs --apply",
     "prestart": "node scripts/picomatch-security.mjs",
@@ -186,7 +186,7 @@
     "twilio": "^6.0.2",
     "vaul": "^1.1.2",
     "wouter": "^3.3.5",
-    "ws": "^8.21.0",
+    "ws": "^8.23.1",
     "zod": "^4.6.7",
     "zustand": "^5.0.11"
   },

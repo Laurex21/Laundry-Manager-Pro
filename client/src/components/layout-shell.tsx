@@ -1,3 +1,4 @@
+import { AgencyAlertBell } from "@/components/agency-alert-bell";
 import { useQueryClient } from "@tanstack/react-query";
 import { BrandLogo } from "@/components/brand-logo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
@@ -364,7 +365,8 @@ function DemoBanner() {
 export default function LayoutShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { user, logout, planSlug, canAccess } = useAuth();
+  const { user, logout, planSlug, canAccess, currentSite, allSites, userRole } = useAuth();
+  const alertSite = currentSite ?? (allSites.length === 1 ? allSites[0] : null);
   const client = useQueryClient();
   const staffScope = user?.userType === "staff" ? JSON.stringify([user.id, user.currentSite?.id, user.role, user.accessProfile, user.saasSuspended]) : "";
   const priorScope = useRef(staffScope);
@@ -573,6 +575,8 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
             </div>
           </div>
           <div className="flex items-center gap-1">
+            {user && alertSite && canAccess("orders") && <AgencyAlertBell key={JSON.stringify([user.id, alertSite.id, userRole, user.accessProfile])}
+              userId={user.id} siteId={alertSite.id} roleKey={JSON.stringify([userRole, user.accessProfile])} />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label={t("help", "Help")} data-testid="button-help-menu">
