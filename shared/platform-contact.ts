@@ -33,14 +33,14 @@ const plan = {
 export const contactCommand = z.discriminatedUnion('action', [
   z.object({ ...base, ...plan, action: z.literal('contact'), channel: z.enum(contactChannels), outcome: z.enum(contactOutcomes), contactAt: z.iso.datetime() }).strict(),
   z.object({ ...base, ...plan, action: z.literal('plan') }).strict(),
-  z.object({ ...base, action: z.literal('save_message'), channel: z.enum(['whatsapp', 'email', 'sms']), language: z.enum(['fr', 'en']), text: z.string().trim().min(10).max(3000), contextFingerprint: z.string().regex(/^[a-f0-9]{64}$/), whatsappTemplate: whatsappTemplate.optional(), whatsappSenderId: z.string().regex(/^\d{1,30}$/).optional() }).strict(),
+  z.object({ ...base, action: z.literal('save_message'), channel: z.enum(['whatsapp', 'email', 'sms']), language: z.enum(['fr', 'en']), text: z.string().trim().min(10).max(3000), expiryReminder: z.literal(true).optional(), contextFingerprint: z.string().regex(/^[a-f0-9]{64}$/), whatsappTemplate: whatsappTemplate.optional(), whatsappSenderId: z.string().regex(/^\d{1,30}$/).optional() }).strict(),
   z.object({ ...base, action: z.enum(['approve_message', 'cancel_message']) }).strict(),
 ]);
 export type ContactCommand = z.infer<typeof contactCommand>;
 export type ContactMessage = {
   text: string; channel: MessageChannel; language: 'fr' | 'en'; reason: FollowUpReason;
   contextFingerprint: string; status: 'draft' | 'approved'; approvedAt: string | null; approvedBy: string | null;
-  approvalId?: string; deliveryId?: string; whatsappTemplate?: WhatsAppTemplate; whatsappSender?: WhatsAppSender;
+  expiryReminder?: true; approvalId?: string; deliveryId?: string; whatsappTemplate?: WhatsAppTemplate; whatsappSender?: WhatsAppSender;
 };
 export type ContactCase = {
   version: number; reviewRevision: number; status: CaseStatus; nextAction: string; nextActionDate: string | null;
@@ -56,6 +56,7 @@ export type ContactHistoryEvent = {
 };
 export type ContactDetail = ContactEntry & {
   suggestion: { fr: string; en: string };
+  reminderSuggestion?: { fr: string; en: string };
   history: { items: ContactHistoryEvent[]; total: number; offset: number; limit: number };
   deliveries: ContactDelivery[];
 };

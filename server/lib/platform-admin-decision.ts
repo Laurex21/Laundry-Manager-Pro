@@ -89,6 +89,7 @@ export async function adminDecisionOverview(db:SaasExecutor,days=30,now=new Date
       activity:{orders:Number(usage?.valid_orders??0),orders7:Number(usage?.orders_7??0),activeDays7:Number(usage?.active_days_7??0),
         firstOrderAt:iso(usage?.first_valid_order_at),lastOrderAt,daysSinceLastOrder:lastOrderAt?Math.floor((now.getTime()-Date.parse(lastOrderAt))/DAY):null},
       subscription:{planName:a.subscription?.planName??null,status:a.subscription?.status??null,endDate:iso(a.subscription?.endDate),source:a.source,
+        ...(a.reminderKind ? {reminderKind:a.reminderKind} : {}),
         paidAccess:a.subscription?.status==='active'&&a.subscription.planPrice>0,hasCommercialPayment:!!lastPaid,lastPaymentAt:iso(lastPaid?.paid_at)},
     };
     return {...row,followUp:registrationFollowUp(row,paymentIssueIds.has(a.id),now)};

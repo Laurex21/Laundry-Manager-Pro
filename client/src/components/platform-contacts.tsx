@@ -1,3 +1,4 @@
+import { reminderComposeUrl } from '@/lib/reminder-compose';
 import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +37,7 @@ export function contactError(code: string, t: Copy) {
     CONTACT_SENDER_UNAVAILABLE: ['Ce numéro expéditeur n’est plus disponible. Actualise la connexion et choisis un numéro connecté.', 'This sender number is unavailable. Refresh the connection and choose a connected number.'],
     CONTACT_SENDER_CHANGED: ['Le numéro expéditeur a changé chez WhatsApp. Enregistre et valide à nouveau le message.', 'The sender number changed in WhatsApp. Save and approve the message again.'],
     CONTACT_PROVIDER_UNAVAILABLE: ['La connexion à WhatsApp est indisponible. Réessaie plus tard.', 'The WhatsApp connection is unavailable. Try again later.'],
+    CONTACT_EMAIL_INVALID: ['Vérifie l’adresse e-mail du responsable.', 'Check the owner’s email address.'],
     CONTACT_RECIPIENT_INVALID: ['Le numéro doit contenir un indicatif international, par exemple +237…', 'The number must contain an international country code, for example +237…'],
     CONTACT_APPROVAL_REQUIRED: ['Enregistre puis valide ce message avant de l’envoyer.', 'Save and approve this message before sending.'],
     CONTACT_DELIVERY_UNRESOLVED: ['Un précédent envoi a un résultat incertain. Vérifie-le auprès du fournisseur avant une nouvelle relance.', 'A previous send has an unknown result. Check it with the provider before another follow-up.'],
@@ -82,7 +84,7 @@ export function PlatformContactDirectory({ open }: { open: (account: DecisionAcc
         <Button type="submit">{t('Rechercher', 'Search')}</Button>
       </form>
       <div className="flex flex-wrap items-end justify-between gap-3"><label className="text-xs text-slate-600">{t('Afficher', 'Show')}<select className={inputClass} value={filter} onChange={e => { setFilter(e.target.value); setOffset(0); }}>
-        {Object.entries({ all: t('Tous', 'All'), due: t('Actions à faire', 'Actions due'), drafts: t('Messages à valider', 'Messages to review'), approved: t('Messages validés', 'Approved messages'), support: t('À accompagner', 'Needs support'), subscription: t('Abonnement ou renouvellement', 'Subscription or renewal'), tracked: t('Déjà suivis', 'Already tracked'), do_not_contact: t('Ne plus contacter', 'Do not contact') }).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+        {Object.entries({ all: t('Tous', 'All'), due: t('Actions à faire', 'Actions due'), drafts: t('Messages à valider', 'Messages to review'), approved: t('Messages validés', 'Approved messages'), support: t('À accompagner', 'Needs support'), expiring: t('Échéances dans les 7 jours', 'Expiring within 7 days'), subscription: t('Abonnement ou renouvellement', 'Subscription or renewal'), tracked: t('Déjà suivis', 'Already tracked'), do_not_contact: t('Ne plus contacter', 'Do not contact') }).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
       </select></label><Button variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>{t('Actualiser', 'Refresh')}</Button></div>
     </div>
     {query.isLoading && <p role="status">{t('Chargement du suivi…', 'Loading follow-ups…')}</p>}
@@ -148,9 +150,10 @@ export function ContactEditor({ detail: d, save, pending, historyPage, tab, onTa
   const [template, setTemplate] = useState<WhatsAppTemplate | null>(d.tracking.message?.whatsappTemplate ?? null), [consent, setConsent] = useState(false);
   const [senderId, setSenderId] = useState(d.tracking.message?.whatsappSender?.id ?? '');
   const message = d.tracking.message;
+  const [expiryReminder, setExpiryReminder] = useState(!!message?.expiryReminder);
   const selectedSender = catalog?.senders.find(s => s.id === senderId);
   const approvedSenderAvailable = !!message?.whatsappSender && catalog?.senders.some(s => s.id === message.whatsappSender!.id && s.accountId === message.whatsappSender!.accountId && s.phoneNumber === message.whatsappSender!.phoneNumber && s.name === message.whatsappSender!.name);
-  const edited = !message || text.trim() !== message.text || language !== message.language || messageChannel !== message.channel || context !== message.contextFingerprint || JSON.stringify(template) !== JSON.stringify(message.whatsappTemplate ?? null) || !!template && (senderId !== message.whatsappSender?.id || !!selectedSender && !approvedSenderAvailable);
+  const edited = !message || !!message.expiryReminder !== expiryReminder || text.trim() !== message.text || language !== message.language || messageChannel !== message.channel || context !== message.contextFingerprint || JSON.stringify(template) !== JSON.stringify(message.whatsappTemplate ?? null) || !!template && (senderId !== message.whatsappSender?.id || !!selectedSender && !approvedSenderAvailable);
   const noContact = ['closed', 'do_not_contact'].includes(status);
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -158,11 +161,32 @@ export function ContactEditor({ detail: d, save, pending, historyPage, tab, onTa
     if (recordContact) save({ ...plan, action: 'contact', channel, outcome, contactAt: new Date(contactAt + '+01:00').toISOString() });
     else save({ ...plan, action: 'plan' });
   }
-  async function copyApproved() {
+  function prepareReminder(channel: 'whatsapp' | 'email') {
+    if (!d.reminderSuggestion) return;
+    setExpiryReminder(true);
+    setMessageChannel(channel);
+    setTemplate(null);
+    setConsent(false);
+    setCopyStatus('');
+    setText(d.reminderSuggestion[language]);
+    setContext(d.contextFingerprint);
+    onTabChange?.('message');
+  }
+  async function useApproved(compose: boolean) {
     setCopyStatus('');
     try {
       const latest = await fetch(`/api/platform-admin/contacts/${d.account.id}`, { credentials: 'include', cache: 'no-store' }).then(response<ContactDetail>);
       if (latest.messageStale || latest.approvalBlocked || latest.tracking.message?.status !== 'approved' || latest.tracking.version !== d.tracking.version) throw Error('CONTACT_CONTEXT_CHANGED');
+      if (compose) {
+        const url = reminderComposeUrl(latest, d.tracking.version, message?.approvalId ?? '', consent);
+        const link = document.createElement('a');
+        link.href = url;
+        link.referrerPolicy = 'no-referrer';
+        link.rel = 'noreferrer';
+        link.click();
+        setCopyStatus(t('Confirme l’envoi dans la messagerie, puis enregistre le contact effectué.', 'Confirm sending in your messaging app, then record the contact.'));
+        return;
+      }
       await navigator.clipboard.writeText(latest.tracking.message.text);
       setCopyStatus(t('Message copié. Le contact reste à effectuer puis à enregistrer.', 'Message copied. Contact still needs to be made and recorded.'));
     } catch (error) { setCopyStatus(contactError((error as Error).message, t)); }
@@ -171,6 +195,12 @@ export function ContactEditor({ detail: d, save, pending, historyPage, tab, onTa
     <div className="grid gap-3 rounded-xl bg-white p-4 text-sm sm:grid-cols-2"><div><p className="font-semibold">{d.account.owner.name || t('Responsable non renseigné', 'Owner unavailable')}</p><p className="break-all text-slate-600">{d.account.owner.phone || '—'}</p><p className="break-all text-slate-600">{d.account.owner.email || '—'}</p></div><div><p>{d.account.activity.orders} {t('commandes au total', 'total orders')} · {d.account.activity.orders7} {t('sur 7 jours', 'over 7 days')}</p><p>{label(d.account.followUp.status, t)}</p><p className="mt-2 font-semibold">{label(d.tracking.status, t)}</p><p>{t('Dernier contact', 'Last contact')} : {date(d.tracking.lastContactAt, true)}</p></div>
       {d.tracking.nextAction && <p className={`break-words sm:col-span-2 ${d.due ? 'font-semibold text-amber-800' : ''}`}>{t('Prochaine action', 'Next action')} : {date(d.tracking.nextActionDate)} · {d.tracking.nextAction}</p>}
     </div>
+    {d.reminderSuggestion && <section className={sectionClass}>
+      <h3 className="font-semibold">{t('Rappel d’échéance', 'Expiry reminder')}</h3>
+      <p className="text-sm">{d.account.subscription.reminderKind === 'trial_ending' ? t('Fin de l’essai', 'Trial ends') : t('Fin de l’abonnement', 'Subscription ends')} · {date(d.account.subscription.endDate, true)} (Douala)</p>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pending || d.approvalBlocked || !d.account.owner.email} onClick={() => prepareReminder('email')}>{t('Préparer un e-mail', 'Prepare email')}</Button>
+      <Button variant="outline" disabled={pending || d.approvalBlocked || !d.account.owner.phone} onClick={() => prepareReminder('whatsapp')}>{t('Préparer un WhatsApp', 'Prepare WhatsApp')}</Button></div>
+    </section>}
     <Tabs defaultValue="contact" value={tab} onValueChange={onTabChange}><TabsList className="h-auto w-full flex-wrap justify-start"><TabsTrigger value="contact">{t('Contact et action', 'Contact and action')}</TabsTrigger><TabsTrigger value="message">{t('Message à valider', 'Message to review')}</TabsTrigger><TabsTrigger value="history">{t('Historique', 'History')} · {d.history.total}</TabsTrigger></TabsList>
       <TabsContent value="contact"><form className={sectionClass} onSubmit={submit}>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={recordContact} onChange={e => setRecordContact(e.target.checked)} />{t('Enregistrer un contact effectué', 'Record an actual contact')}</label>
@@ -187,9 +217,9 @@ export function ContactEditor({ detail: d, save, pending, historyPage, tab, onTa
         <h3 className="font-semibold">{t('Message personnalisé', 'Personalised message')}</h3><p className="text-sm text-slate-600">{t('Adapte le texte à vos échanges avant de le valider. Valider ne signifie pas envoyer.', 'Adapt the text to your conversations before approving it. Approval does not send it.')}</p>
         {d.approvalBlocked && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{contactError('CONTACT_APPROVAL_BLOCKED', t)}</p>}
         {d.messageStale && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{t('La situation a changé depuis ce brouillon. Revois le contenu avant une nouvelle validation.', 'The situation changed since this draft. Review it before a new approval.')}</p>}
-        <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">{t('Canal du message', 'Message channel')}<select className={inputClass} value={messageChannel} onChange={e => { setMessageChannel(e.target.value as MessageChannel); setTemplate(null); }}>{['whatsapp', 'email', 'sms'].map(v => <option key={v} value={v}>{label(v, t)}</option>)}</select></label>
-          <label className="text-sm">{t('Langue du message', 'Message language')}<select className={inputClass} value={language} onChange={e => { setLanguage(e.target.value as 'fr' | 'en'); setTemplate(null); }}><option value="fr">Français</option><option value="en">English</option></select></label></div>
-        {messageChannel === 'whatsapp' && <div className="space-y-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm">
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">{t('Canal du message', 'Message channel')}<select className={inputClass} value={messageChannel} onChange={e => { setMessageChannel(e.target.value as MessageChannel); if (e.target.value === 'sms') setExpiryReminder(false); setConsent(false); setTemplate(null); }}>{['whatsapp', 'email', 'sms'].map(v => <option key={v} value={v}>{label(v, t)}</option>)}</select></label>
+          <label className="text-sm">{t('Langue du message', 'Message language')}<select className={inputClass} value={language} onChange={e => { const lang = e.target.value as 'fr' | 'en'; setLanguage(lang); if (expiryReminder && d.reminderSuggestion) setText(d.reminderSuggestion[lang]); setTemplate(null); }}><option value="fr">Français</option><option value="en">English</option></select></label></div>
+        {messageChannel === 'whatsapp' && !expiryReminder && <div className="space-y-3 rounded-lg border border-cyan-200 bg-cyan-50 p-3 text-sm">
           <p className="font-semibold">{catalog?.configured ? catalog.enabled ? t('WhatsApp connecté', 'WhatsApp connected') : t('WhatsApp connecté · envoi désactivé', 'WhatsApp connected · sending disabled') : catalogError ? t('Connexion WhatsApp indisponible', 'WhatsApp connection unavailable') : catalog ? t('WhatsApp · à connecter', 'WhatsApp · connect your account') : t('Vérification de WhatsApp…', 'Checking WhatsApp…')}</p>
           <p>{t('Pour une relance depuis le superadmin, choisis un modèle approuvé par WhatsApp. Personnalise ses champs puis vérifie le texte complet.', 'To send a follow-up from Super Admin, select a WhatsApp-approved template. Personalise its fields, then review the complete text.')}</p>
           {!catalog?.configured && <p>{t('Le numéro professionnel doit être associé à WhatsApp Business Platform. Les brouillons et la copie manuelle restent disponibles.', 'Connect the business number to WhatsApp Business Platform. Drafts and manual copying remain available.')}</p>}
@@ -211,15 +241,20 @@ export function ContactEditor({ detail: d, save, pending, historyPage, tab, onTa
           }} /></label>)}
           <Button variant="outline" disabled={pending} onClick={reloadCatalog}>{t('Actualiser la connexion et les modèles', 'Refresh connection and templates')}</Button>
         </div>}
-        <Button variant="outline" disabled={pending} onClick={() => { setTemplate(null); setText(d.suggestion[language]); setContext(d.contextFingerprint); }}>{t('Utiliser la proposition actuelle', 'Use the current suggestion')}</Button>
+        <Button variant="outline" disabled={pending} onClick={() => { setExpiryReminder(false); setTemplate(null); setText(d.suggestion[language]); setContext(d.contextFingerprint); }}>{t('Utiliser la proposition actuelle', 'Use the current suggestion')}</Button>
         <label className="block text-sm">{t('Texte à valider', 'Text to approve')}<textarea readOnly={!!template} className={inputClass} rows={10} minLength={10} maxLength={3000} value={text} onChange={e => setText(e.target.value)} /></label>
         {context !== d.contextFingerprint && <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={false} onChange={() => setContext(d.contextFingerprint)} />{t('J’ai revu ce texte selon la situation actuelle.', 'I reviewed this text against the current situation.')}</label>}
-        <div className="flex flex-wrap gap-2"><Button disabled={pending || text.trim().length < 10 || text.trim().length > 3000 || context !== d.contextFingerprint || !edited || !!template && (!selectedSender || template.parameters.some(v => !v.trim()))} onClick={() => save({ action: 'save_message', text, channel: messageChannel, language, contextFingerprint: context, ...(template ? { whatsappTemplate: template, whatsappSenderId: senderId } : {}) })}>{t('Enregistrer le brouillon', 'Save draft')}</Button>
+        <div className="flex flex-wrap gap-2"><Button disabled={pending || text.trim().length < 10 || text.trim().length > 3000 || context !== d.contextFingerprint || !edited || !!template && (!selectedSender || template.parameters.some(v => !v.trim()))} onClick={() => save({ action: 'save_message', text, channel: messageChannel, language, contextFingerprint: context, ...(expiryReminder ? { expiryReminder: true } : {}), ...(template ? { whatsappTemplate: template, whatsappSenderId: senderId } : {}) })}>{t('Enregistrer le brouillon', 'Save draft')}</Button>
           {message?.status === 'draft' && <Button variant="outline" disabled={pending || edited || d.messageStale || d.approvalBlocked} onClick={() => save({ action: 'approve_message' })}>{t('Valider le message', 'Approve message')}</Button>}
-          {message?.status === 'approved' && <Button variant="outline" disabled={pending || edited || d.messageStale || d.approvalBlocked} onClick={copyApproved}>{t('Copier le message validé', 'Copy approved message')}</Button>}
+          {message?.status === 'approved' && <Button variant="outline" disabled={pending || edited || d.messageStale || d.approvalBlocked} onClick={() => useApproved(false)}>{t('Copier le message validé', 'Copy approved message')}</Button>}
           {message && <Button variant="ghost" disabled={pending} onClick={() => save({ action: 'cancel_message' })}>{t('Annuler ce message', 'Cancel this message')}</Button>}</div>
         {message?.status === 'approved' && <p className="text-sm text-cyan-800">{t('Validé par', 'Approved by')} {message.approvedBy} · {date(message.approvedAt, true)} · {edited ? t('Modifications à enregistrer et valider', 'Save and approve the changes') : d.messageStale || d.approvalBlocked ? t('Validation antérieure · à revoir', 'Previous approval · review required') : message.deliveryId ? t('Envoi enregistré', 'Send recorded') : t('Prêt pour la prochaine étape', 'Ready for the next step')}</p>}
-        {message?.status === 'approved' && message.channel === 'whatsapp' && !message.deliveryId && <div className="space-y-3 rounded-lg border border-cyan-300 p-4">
+        {message?.status === 'approved' && message.expiryReminder && !message.deliveryId && <div className="space-y-3">
+          {message.channel === 'whatsapp' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />{t('Ce responsable accepte les rappels sur WhatsApp.', 'This owner agrees to WhatsApp reminders.')}</label>}
+          <Button disabled={pending || edited || d.messageStale || d.approvalBlocked || (message.channel === 'whatsapp' && !consent)} onClick={() => useApproved(true)}>{message.channel === 'email' ? t('Ouvrir l’e-mail prérempli', 'Open email draft') : t('Ouvrir dans WhatsApp', 'Open in WhatsApp')}</Button>
+          <p className="text-sm">{t('Vérifie le destinataire et confirme l’envoi dans ta messagerie.', 'Review the recipient and confirm sending in your messaging app.')}</p>
+        </div>}
+        {message?.status === 'approved' && !message.expiryReminder && message.channel === 'whatsapp' && !message.deliveryId && <div className="space-y-3 rounded-lg border border-cyan-300 p-4">
           <h4 className="font-semibold">{t('Confirmer l’envoi WhatsApp', 'Confirm WhatsApp sending')}</h4>
           <p className="break-words text-sm">{t('Expéditeur validé', 'Approved sender')} : {message.whatsappSender ? `${message.whatsappSender.name} · ${message.whatsappSender.phoneNumber}` : '—'}</p>
           <p className="break-words text-sm">{t('Destinataire', 'Recipient')} : {d.account.owner.name} · {d.account.owner.phone || '—'}</p>

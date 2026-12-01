@@ -12,7 +12,7 @@ export type DecisionRegistration = {
   id:number; name:string; createdAt:string; ageDays:number;
   owner:{name:string; email:string|null; phone:string|null};
   activity:{orders:number; orders7:number; activeDays7:number; firstOrderAt:string|null; lastOrderAt:string|null; daysSinceLastOrder:number|null};
-  subscription:{planName:string|null; status:string|null; endDate:string|null; source:string; paidAccess:boolean; hasCommercialPayment:boolean; lastPaymentAt:string|null};
+  subscription:{reminderKind?:'trial_ending'|'renewal_due';planName:string|null; status:string|null; endDate:string|null; source:string; paidAccess:boolean; hasCommercialPayment:boolean; lastPaymentAt:string|null};
   followUp:{status:FollowUpStatus; reason:FollowUpReason};
 };
 export type DecisionOverview = {

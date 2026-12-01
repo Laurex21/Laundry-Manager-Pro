@@ -54,16 +54,17 @@ export async function platformContactDirectory(db: SaasExecutor, options: { days
   try { days = decisionDays(options.days); } catch { throw new PlatformContactError('CONTACT_INVALID_INPUT', 400); }
   const search = (options.search ?? '').trim().toLocaleLowerCase().slice(0, 120);
   const filter = options.filter ?? 'all', offset = options.offset ?? 0, limit = 20;
-  if (!['all', 'due', 'drafts', 'approved', 'support', 'subscription', 'tracked', 'do_not_contact'].includes(filter) || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
+  if (!['all', 'due', 'drafts', 'approved', 'support', 'subscription', 'expiring', 'tracked', 'do_not_contact'].includes(filter) || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000)
     throw new PlatformContactError('CONTACT_INVALID_INPUT', 400);
   const data = await snapshot(db, days, now);
   const visible = data.entries.filter(e => Date.parse(e.account.createdAt) >= Date.parse(data.start) || e.tracking.version > 0);
   const draft = (e: ContactEntry) => !!e.tracking.message && (e.tracking.message.status === 'draft' || e.messageStale);
   const approved = (e: ContactEntry) => e.tracking.message?.status === 'approved' && !e.tracking.message.deliveryId && !e.messageStale && !e.approvalBlocked;
   const counts = { all: visible.length, due: visible.filter(e => e.due).length, drafts: visible.filter(draft).length, approved: visible.filter(approved).length };
-  const rows = visible.filter(e => {
+  const rows = (filter === 'expiring' ? data.entries : visible).filter(e => {
     const matches = [e.account.name, e.account.owner.name, e.account.owner.email, e.account.owner.phone].some(v => v?.toLocaleLowerCase().includes(search));
     return matches && (filter === 'all' || filter === 'due' && e.due || filter === 'drafts' && draft(e) || filter === 'approved' && approved(e)
+      || filter === 'expiring' && !!e.account.subscription.reminderKind && !e.approvalBlocked
       || filter === 'tracked' && e.tracking.version > 0 || filter === 'do_not_contact' && e.tracking.status === 'do_not_contact'
       || filter === 'support' && e.account.followUp.status === 'support' && !e.approvalBlocked
       || filter === 'subscription' && ['subscription', 'renewal'].includes(e.account.followUp.status) && !e.approvalBlocked);
@@ -84,6 +85,10 @@ export async function platformContactDetail(db: SaasExecutor, organisationId: nu
     providerId: r.provider_id, errorCode: r.error_code, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
   }));
   return { ...current, suggestion: { fr: suggestedContactMessage(current.account, 'fr'), en: suggestedContactMessage(current.account, 'en') },
+    ...(current.account.subscription.reminderKind ? { reminderSuggestion: {
+      fr: suggestedContactMessage(current.account, 'fr', current.account.subscription.reminderKind),
+      en: suggestedContactMessage(current.account, 'en', current.account.subscription.reminderKind),
+    }} : {}),
     deliveries,
     history: { items: events.rows.map(r => ({ id: r.id, actorName: r.actor_name, createdAt: iso(r.created_at)!, data: r.data })), total, offset, limit: 20 } };
 }
@@ -114,6 +119,9 @@ export async function writePlatformContact(db: SaasExecutor, organisationId: num
     state.status = command.status; state.nextAction = command.nextAction; state.nextActionDate = command.nextActionDate;
   } else if (command.action === 'save_message') {
     if (command.contextFingerprint !== current.contextFingerprint) throw new PlatformContactError('CONTACT_CONTEXT_CHANGED');
+    const reason = command.expiryReminder ? current.account.subscription.reminderKind : current.account.followUp.reason;
+    if (!reason || command.expiryReminder && (command.channel === 'sms' || command.whatsappTemplate || current.approvalBlocked))
+      throw new PlatformContactError('CONTACT_CONTEXT_CHANGED');
     let sender: ContactMessage['whatsappSender'];
     if (command.whatsappSenderId && !command.whatsappTemplate) throw new PlatformContactError('CONTACT_TEMPLATE_REQUIRED', 400);
     if (command.whatsappTemplate) {
@@ -121,7 +129,8 @@ export async function writePlatformContact(db: SaasExecutor, organisationId: num
       try { sender = await verifyWhatsAppTemplate(command.whatsappTemplate, command.text, command.whatsappSenderId); }
       catch (error) { throw new PlatformContactError((error as Error).message.startsWith('CONTACT_') ? (error as Error).message : 'CONTACT_PROVIDER_UNAVAILABLE', 400); }
     }
-    state.message = { text: command.text, channel: command.channel, language: command.language, reason: current.account.followUp.reason,
+    state.message = { text: command.text, channel: command.channel, language: command.language, reason,
+      ...(command.expiryReminder ? { expiryReminder: true as const } : {}),
       contextFingerprint: current.contextFingerprint, status: 'draft', approvedAt: null, approvedBy: null,
       ...(command.whatsappTemplate ? { whatsappTemplate: command.whatsappTemplate, whatsappSender: sender } : {}) } satisfies ContactMessage;
   } else if (command.action === 'approve_message') {

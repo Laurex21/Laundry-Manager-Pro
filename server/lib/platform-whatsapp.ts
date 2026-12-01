@@ -1,3 +1,5 @@
+import { whatsappRecipient } from '../../shared/whatsapp-recipient';
+export { whatsappRecipient } from '../../shared/whatsapp-recipient';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { WhatsAppCatalog, WhatsAppTemplate, WhatsAppSender, DeliveryStatus } from '../../shared/platform-contact';
 import { whatsappTemplate } from '../../shared/platform-contact';
@@ -82,12 +84,7 @@ export async function verifyWhatsAppTemplate(template: WhatsAppTemplate, text: s
   if (renderWhatsAppTemplate(template) !== text) throw Error('CONTACT_TEMPLATE_INVALID');
   return sender;
 }
-export function whatsappRecipient(value: string | null | undefined): string {
-  const compact = (value ?? '').replace(/[\s().-]/g, '').replace(/^00/, '+');
-  // Never guess a country code or accept a list/URL/extension as a destination.
-  if (!/^\+[1-9]\d{7,14}$/.test(compact)) throw Error('CONTACT_RECIPIENT_INVALID');
-  return compact;
-}
+
 export type WhatsAppResult = { status: DeliveryStatus; providerId: string | null; errorCode: string | null };
 export async function sendWhatsAppTemplate(recipient: string, template: WhatsAppTemplate, deliveryId: string, sender: WhatsAppSender, request = fetch): Promise<WhatsAppResult> {
   const config = whatsappConfiguration();
