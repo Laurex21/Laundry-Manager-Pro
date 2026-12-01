@@ -11,7 +11,7 @@ import { StorefrontService } from "../server/lib/storefront-service";
 export async function storefrontFixture(options: { createShop?: boolean } = {}) {
   const pg = new PGlite();
   const database = drizzle(pg, { schema });
-  const before = Object.fromEntries(Object.entries(schema).filter(([name]) => !["storefronts", "storefrontServices", "storefrontRequests", "storefrontEvents"].includes(name)));
+  const before = Object.fromEntries(Object.entries(schema).filter(([name]) => !["storefronts", "storefrontServices", "storefrontRequests", "storefrontEvents", "agencyPushDevices", "agencyPushJobs"].includes(name)));
   for (const sql of await generateMigration(generateDrizzleJson({}), generateDrizzleJson(before))) await pg.exec(sql);
   // Exercise the actual additive migration against the existing application schema.
   await pg.exec(await readFile(new URL("../migrations/20261119_storefront_v1.sql", import.meta.url), "utf8"));

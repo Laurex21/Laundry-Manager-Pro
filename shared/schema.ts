@@ -8,7 +8,7 @@ import type { CartLine, PublicService, StorefrontQuote, WeightReference } from "
 import { DEFAULT_BRANDING, type StorefrontBranding } from "./storefront-branding";
 
 export * from "./models/auth";
-import { users } from "./models/auth";
+import { users, sessions } from "./models/auth";
 
 export const customers = pgTable("customers", {
   id: serial("id").primaryKey(),
@@ -1353,3 +1353,24 @@ export const storefrontEvents = pgTable("storefront_events", {
   actorId: varchar("actor_id").references(() => users.id), action: text("action").notNull(), version: integer("version").notNull(),
   note: text("note"), quote: jsonb("quote").$type<StorefrontQuote>(), createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [index("storefront_event_request").on(t.requestId, t.id)]);
+
+export const agencyPushDevices = pgTable("agency_push_devices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  endpoint: text("endpoint").notNull().unique(),
+  keys: jsonb("keys").notNull(),
+  sid: varchar("sid").notNull().references(() => sessions.sid, { onDelete: "cascade" }),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  siteId: integer("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+  organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull(),
+  silent: boolean("silent").notNull(),
+  lastTest: timestamp("last_test", { withTimezone: true }),
+}, t => [index("agency_push_site").on(t.siteId, t.organisationId).where(sql`enabled`)]);
+
+export const agencyPushJobs = pgTable("agency_push_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  deviceId: uuid("device_id").notNull().references(() => agencyPushDevices.id, { onDelete: "cascade" }),
+  requestId: uuid("request_id"),
+  due: timestamp("due", { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer("attempts").notNull().default(0),
+}, t => [index("agency_push_due").on(t.due), uniqueIndex("agency_push_device_request").on(t.deviceId, t.requestId)]);

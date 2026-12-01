@@ -6,6 +6,7 @@ import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-adm
 import { registerLaunchAdmin } from "./lib/consulting-launch";
 import { AmbassadorAccess } from './lib/ambassador-access';
 import { newTeamInvitation } from "@shared/team-invitation";
+import { configuredAgencyPush } from "./lib/agency-push";
 import { registerStorefrontRoutes } from "./lib/storefront-routes";
 import { StorefrontService } from "./lib/storefront-service";
 import { StorefrontError } from "./lib/storefront-pricing";
@@ -319,8 +320,11 @@ async function effectivePlanSlug(req: any, ownerId?: string): Promise<string> {
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
   await setupAuth(app);
   registerAuthRoutes(app);
+  const push = await configuredAgencyPush(db);
+  if (push) httpServer.once("close", push.start());
   registerStorefrontRoutes(app, {
-    service: new StorefrontService(db, refreshCustomerAnalyticsFromHistory), auth: isAuthenticated,
+    push,
+    service: new StorefrontService(db, refreshCustomerAnalyticsFromHistory, push), auth: isAuthenticated,
     enabled: () => process.env.XPRESSPRO_STOREFRONT_ENABLED === "true",
     limit: rateLimit({ name: "storefront", windowMs: 60_000, max: 90 }),
     actor: async req => {
