@@ -73,7 +73,7 @@ function AnalyticsContent() {
       </div>
 
       {view === "executive" && canAccess("reports") && (
-        <ComparisonFigures summaryOnly selection={{
+        <ComparisonFigures selection={{
           start: reportingPeriodStart(period, today), end: today, site: String(currentSite?.id ?? "all"),
           preset: period, granularity: "day",
         }} />
@@ -87,7 +87,7 @@ function AnalyticsContent() {
 }
 
 function ExecutiveDecisionCockpit({ period }: { period: string }) {
-  const { currentSite } = useAuth();
+  const { currentSite, canAccess } = useAuth();
   const [costBasis, setCostBasis] = useState("included");
   const [fixedCategories,setFixedCategories] = useState("loyer,rent,salaire,salary,salaires");
   const [variableCategories,setVariableCategories] = useState("eau,water,electricite,électricité,electricity,transport,carburant,fuel,produits,products,fournitures,supplies");
@@ -148,9 +148,9 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
             <p className="mt-2 max-w-2xl text-sm text-slate-300">{t("decision_summary_subtitle")}</p>
           </div>
           <div className="rounded-lg border border-white/10 bg-white/5 p-4">
-            <p className="text-xs uppercase tracking-wide text-slate-400">{t("decision_cash_balance")}</p>
-            <p className={`mt-1 text-3xl font-bold ${Number(m.profit) >= 0 ? "text-emerald-300" : "text-red-300"}`}>{money(m.profit)}</p>
-            <p className="mt-1 text-sm text-slate-300">{t("report_balance_share")}: {pct(m.marginPct)}</p>
+            <p className="text-xs uppercase tracking-wide text-slate-400">{t("report_balance_share")}</p>
+            <p className="mt-1 text-3xl font-bold">{pct(m.marginPct)}</p>
+            {!canAccess("reports") && <p className="mt-1 text-sm text-slate-300">{t("decision_cash_balance")} · {money(m.profit)}</p>}
           </div>
         </div>
       </section>
@@ -186,7 +186,7 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
       <section aria-labelledby="management-metrics-title">
         <h2 id="management-metrics-title" className="sr-only">{t("management_metrics")}</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <DecisionMetric icon={<Banknote />} label={t("business_evolution_revenue")} value={money(m.revenue)} delta={delta(m.revenueDeltaPct)} help={t("kpi_help_revenue")} coverage={coverageLabel(m.revenueCoverage)} />
+          {!canAccess("reports") && <DecisionMetric icon={<Banknote />} label={t("business_evolution_revenue")} value={money(m.revenue)} delta={delta(m.revenueDeltaPct)} help={t("kpi_help_revenue")} coverage={coverageLabel(m.revenueCoverage)} />}
           <DecisionMetric icon={<Wallet />} label={t("report_collection_rate")} value={pct(m.collectionRate)} tone={m.collectionRate != null && Number(m.collectionRate) < 90 ? "warning" : "good"} help={t("kpi_help_collection")} coverage={coverageLabel(m.collectionCoverage)} />
           <DecisionMetric icon={<Activity />} label={t("orders_received")} value={Number(m.orders || 0).toLocaleString()} delta={delta(m.orderDeltaPct)} help={t("kpi_help_orders")} coverage={coverageLabel(m.orderCoverage)} />
           <DecisionMetric icon={<Clock3 />} label={t("on_time_delivery_rate")} value={pct(m.onTimeDeliveryRate)} tone={m.onTimeDeliveryRate != null && Number(m.onTimeDeliveryRate) < 90 ? "warning" : "good"} help={t("kpi_help_on_time")} coverage={coverageLabel(m.onTimeCoverage)} />
@@ -202,8 +202,7 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <DecisionModule title={t("report_cost_analysis")} icon={<Banknote />} items={[
-          [t("business_evolution_revenue"), money(m.revenue)],
-          [t("total_expenses_label"), money(m.expenses)],
+          ...(!canAccess("reports") ? [[t("total_expenses_label"), money(m.expenses)] as [string, string]] : []),
           [t("profit_after_product_costs", "Résultat après coûts produits"), money(m.profitAfterProductCosts)],
           [t("margin_after_product_costs", "Marge après coûts produits"), pct(m.marginAfterProductCostsPct)],
           [t("contribution_margin"), pct(m.contributionMarginRatio)],

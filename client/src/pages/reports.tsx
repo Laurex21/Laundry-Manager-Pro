@@ -15,12 +15,10 @@ import {
   DollarSign,
   TrendingUp,
   TrendingDown,
-  ShoppingBag,
   Download,
   CalendarIcon,
   AlertTriangle,
   ArrowDownRight,
-  ArrowUpRight,
   Activity,
   CheckCircle2,
   MapPin,
@@ -176,7 +174,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
 
   const alerts = useMemo(() => {
     if (!perfData) return [];
-    const result: { type: "warning" | "danger" | "success"; message: string }[] = [];
+    const result: { type: "warning" | "danger"; message: string }[] = [];
 
     if (perfData.prev30Expenses > 0) {
       const expChange = ((perfData.last30Expenses - perfData.prev30Expenses) / perfData.prev30Expenses) * 100;
@@ -192,15 +190,8 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       }
     }
 
-    const change = perfData.last30Profit - perfData.prev30Profit;
-    if (change !== 0) {
-      result.push({ type: change > 0 ? "success" : "warning", message: t("report_balance_change", {
-        amount: (change > 0 ? "+" : "") + money(change),
-      }) });
-    }
-
     return result;
-  }, [perfData, t, money]);
+  }, [perfData, t]);
 
   function handleDownloadReport() {
     if (!data) return;
@@ -325,15 +316,15 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       </div>
 
       {validDates && (isError ? <p role="alert">{t("decision_load_error")}</p> : isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-32 rounded-xl" />
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid gap-3 sm:grid-cols-3">
           <MetricCard
-            title={t("business_evolution_revenue")}
+            title={t("report_collections")}
             value={`${money(data?.totalRevenue ?? 0)}`}
             icon={DollarSign}
             iconColor="text-emerald-600 dark:text-emerald-400"
@@ -341,7 +332,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
             testId="card-metric-revenue"
           />
           <MetricCard
-            title={t("total_expenses_label")}
+            title={t("report_recorded_expenses")}
             value={`${money(data?.totalExpenses ?? 0)}`}
             icon={TrendingDown}
             iconColor="text-red-600 dark:text-red-400"
@@ -349,20 +340,13 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
             testId="card-metric-expenses"
           />
           <MetricCard
-            title={t("business_evolution_profit")}
+            title={t("report_period_balance")}
+            description={t("business_evolution_profit")}
             value={`${money(data?.netProfit ?? 0)}`}
             icon={TrendingUp}
             iconColor="text-primary"
             iconBg="bg-primary/10"
             testId="card-metric-profit"
-          />
-          <MetricCard
-            title={t("number_of_orders")}
-            value={String(data?.totalOrders ?? 0)}
-            icon={ShoppingBag}
-            iconColor="text-violet-600 dark:text-violet-400"
-            iconBg="bg-violet-100 dark:bg-violet-900/30"
-            testId="card-metric-orders"
           />
         </div>
       ))}
@@ -495,21 +479,17 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                         <div key={idx} className={cn(
                           "flex items-center gap-3 px-3 py-2.5 rounded-md",
                           alert.type === "warning" ? "bg-amber-50 dark:bg-amber-900/20" :
-                          alert.type === "danger" ? "bg-red-50 dark:bg-red-900/20" :
-                          "bg-emerald-50 dark:bg-emerald-900/20"
+                          "bg-red-50 dark:bg-red-900/20"
                         )} data-testid={`card-alert-${idx}`}>
                           {alert.type === "warning" ? (
                             <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                          ) : alert.type === "danger" ? (
-                            <ArrowDownRight className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
                           ) : (
-                            <ArrowUpRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <ArrowDownRight className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
                           )}
                           <p className={cn(
                             "text-sm",
                             alert.type === "warning" ? "text-amber-700 dark:text-amber-300" :
-                            alert.type === "danger" ? "text-red-700 dark:text-red-300" :
-                            "text-emerald-700 dark:text-emerald-300"
+                            "text-red-700 dark:text-red-300"
                           )} data-testid={`text-alert-${idx}`}>
                             {alert.message}
                           </p>
@@ -616,6 +596,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
         <Card data-testid="card-service-distribution-chart">
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-semibold">{t("service_distribution")}</CardTitle>
+            {data && validDates && <p className="text-sm text-muted-foreground" data-testid="card-metric-orders">{t("number_of_orders")} · {data.totalOrders}</p>}
           </CardHeader>
           <CardContent>
             {isLoading ? (
@@ -790,6 +771,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
 function MetricCard({
   title,
   value,
+  description,
   icon: Icon,
   iconColor,
   iconBg,
@@ -797,6 +779,7 @@ function MetricCard({
 }: {
   title: string;
   value: string;
+  description?: string;
   icon: React.ElementType;
   iconColor: string;
   iconBg: string;
@@ -811,6 +794,7 @@ function MetricCard({
             <p className="mt-1 break-words font-mono text-xl font-bold leading-tight sm:text-2xl" data-testid={`${testId}-value`}>
               {value}
             </p>
+            {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
           </div>
           <div className={cn("w-10 h-10 sm:w-11 sm:h-11 xl:w-12 xl:h-12 rounded-xl flex items-center justify-center flex-shrink-0", iconBg)}>
             <Icon className={cn("w-5 h-5 xl:w-6 xl:h-6", iconColor)} />

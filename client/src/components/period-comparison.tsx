@@ -36,7 +36,7 @@ export function PeriodComparison({ search }: { search: string }) {
   </div>;
 }
 
-export function ComparisonFigures({ selection, summaryOnly = false }: { selection: ReportSelection; summaryOnly?: boolean }) {
+export function ComparisonFigures({ selection }: { selection: ReportSelection }) {
   const { t, i18n } = useTranslation();
   const { currentSite } = useAuth();
   const money = useReportMoney();
@@ -52,34 +52,48 @@ export function ComparisonFigures({ selection, summaryOnly = false }: { selectio
   const signed = (amount: number) => (amount > 0 ? "+" : "") + money(amount);
   const revenueChange = data.last30Revenue - data.prev30Revenue;
   const expenseChange = data.last30Expenses - data.prev30Expenses;
-  const driver = Math.abs(revenueChange) - Math.abs(expenseChange);
+  const balanceChange = data.last30Profit - data.prev30Profit;
+  const days = 1 + (Date.parse(selection.end) - Date.parse(selection.start)) / 86_400_000;
   const rows = [
-    { name: t("business_evolution_revenue"), previous: data.prev30Revenue, current: data.last30Revenue },
-    { name: t("total_expenses_label"), previous: data.prev30Expenses, current: data.last30Expenses },
-    { name: t("business_evolution_profit"), previous: data.prev30Profit, current: data.last30Profit },
+    { name: t("report_collections"), previous: data.prev30Revenue, current: data.last30Revenue },
+    { name: t("report_recorded_expenses"), previous: data.prev30Expenses, current: data.last30Expenses },
+    { name: t("report_period_balance"), previous: data.prev30Profit, current: data.last30Profit },
   ];
-  return <>
-    <section className="rounded-xl border bg-card p-4 sm:p-6">
-      <h2 className="font-medium">{t("balance_variation")}</h2>
-      <p className="mt-1 text-3xl font-bold tabular-nums" data-testid="balance-change">{signed(data.last30Profit - data.prev30Profit)}</p>
-      {driver !== 0 && <p className="mt-2">{t(driver > 0 ? "comparison_income_driver" : "comparison_cost_driver")}</p>}
-      <dl className="mt-4 grid gap-3 border-t pt-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted-foreground">{t("comparison_previous")}</dt><dd>{range(previousReportingDays(selection.start, selection.end))}</dd></div>
-        <div><dt className="text-muted-foreground">{t("comparison_selected")}</dt><dd>{range(selection)}</dd></div>
+  const headline = balanceChange > 0 ? "comparison_up" : balanceChange < 0 ? "comparison_down" : "comparison_flat";
+
+  return <section className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-6">
+    <div>
+      <p className="text-sm text-muted-foreground">{range(selection)}</p>
+      <h2 className="mt-1 text-xl font-semibold sm:text-2xl" data-testid="balance-change">
+        {t(headline, { amount: money(Math.abs(balanceChange)) })}
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">{t("comparison_previous_days", { count: days })} · {range(previousReportingDays(selection.start, selection.end))}</p>
+    </div>
+    <div className="border-y py-3">
+      <h3 className="text-sm font-medium">{t("comparison_drivers")}</h3>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+        {[{ label: t("report_collections"), change: revenueChange }, { label: t("report_recorded_expenses"), change: expenseChange }].map(({ label, change }) =>
+          <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 sm:block">
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="font-semibold tabular-nums">{signed(change)}</dd>
+          </div>)}
       </dl>
-      {summaryOnly && <Button asChild variant="outline" className="mt-3"><Link href={reportLink("/analytics", selection)}>{t("analyse_report_period")}</Link></Button>}
-    </section>
-    {!summaryOnly && <div className="grid gap-3 lg:grid-cols-3">{rows.map(row =>
-      <section key={row.name} className="min-w-0 rounded-xl border bg-card p-4">
-        <h2 className="font-semibold">{row.name}</h2>
-        <dl className="mt-3 space-y-2 text-sm">{[
-          [t("comparison_previous"), money(row.previous)],
-          [t("comparison_selected"), money(row.current)],
-          [t("comparison_change"), signed(row.current - row.previous)],
-        ].map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-2">
-          <dt className="text-muted-foreground">{label}</dt><dd className="font-medium tabular-nums">{value}</dd>
-        </div>)}</dl>
-      </section>
-    )}</div>}
-  </>;
+    </div>
+    <details key={reportLink("/analytics", selection)}>
+      <summary className="w-fit cursor-pointer py-2 font-medium text-primary">{t("comparison_detail")}</summary>
+      <table className="mt-2 w-full table-fixed text-sm">
+        <caption className="sr-only">{t("report_comparison")}</caption>
+        <thead><tr>
+          <td />
+          <th scope="col" className="px-1 py-2 text-right">{t("comparison_previous")}</th>
+          <th scope="col" className="px-1 py-2 text-right">{t("comparison_selected")}</th>
+        </tr></thead>
+        <tbody>{rows.map(row => <tr className="border-t" key={row.name}>
+          <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
+          <td className="break-words px-1 text-right tabular-nums">{money(row.previous)}</td>
+          <td className="break-words px-1 text-right tabular-nums">{money(row.current)}</td>
+        </tr>)}</tbody>
+      </table>
+    </details>
+  </section>;
 }
