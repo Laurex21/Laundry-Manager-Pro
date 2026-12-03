@@ -1,5 +1,8 @@
 export const decisionTranslations = {
   "fr": {
+    "report_filters_done": "Terminé",
+    "comparison_previous_week": "Semaine précédente",
+    "comparison_selected_week": "Semaine sélectionnée",
     "report_collections": "Encaissements",
     "report_recorded_expenses": "Dépenses saisies",
     "report_period_balance": "Solde de la période",
@@ -68,6 +71,9 @@ export const decisionTranslations = {
     "decision_year": "Année"
   },
   "en": {
+    "report_filters_done": "Done",
+    "comparison_previous_week": "Previous week",
+    "comparison_selected_week": "Selected week",
     "report_collections": "Collections",
     "report_recorded_expenses": "Recorded expenses",
     "report_period_balance": "Period balance",
@@ -136,6 +142,9 @@ export const decisionTranslations = {
     "decision_year": "Year"
   },
   "pt": {
+    "report_filters_done": "Concluído",
+    "comparison_previous_week": "Semana anterior",
+    "comparison_selected_week": "Semana selecionada",
     "report_collections": "Recebimentos",
     "report_recorded_expenses": "Despesas registadas",
     "report_period_balance": "Saldo do período",
