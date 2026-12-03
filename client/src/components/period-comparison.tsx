@@ -67,7 +67,7 @@ export function ComparisonFigures({ selection, summaryOnly = false }: { selectio
         <div><dt className="text-muted-foreground">{t("comparison_previous")}</dt><dd>{range(previousReportingDays(selection.start, selection.end))}</dd></div>
         <div><dt className="text-muted-foreground">{t("comparison_selected")}</dt><dd>{range(selection)}</dd></div>
       </dl>
-      {summaryOnly && <Button asChild variant="link" className="mt-2 px-0"><Link href={reportLink("/analytics", selection)}>{t("analyse_report_period")}</Link></Button>}
+      {summaryOnly && <Button asChild variant="outline" className="mt-3"><Link href={reportLink("/analytics", selection)}>{t("analyse_report_period")}</Link></Button>}
     </section>
     {!summaryOnly && <div className="grid gap-3 lg:grid-cols-3">{rows.map(row =>
       <section key={row.name} className="min-w-0 rounded-xl border bg-card p-4">
