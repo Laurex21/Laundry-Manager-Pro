@@ -36,7 +36,7 @@ export function PeriodComparison({ search }: { search: string }) {
   </div>;
 }
 
-function ComparisonFigures({ selection }: { selection: ReportSelection }) {
+export function ComparisonFigures({ selection, summaryOnly = false }: { selection: ReportSelection; summaryOnly?: boolean }) {
   const { t, i18n } = useTranslation();
   const { currentSite } = useAuth();
   const money = useReportMoney();
@@ -67,8 +67,9 @@ function ComparisonFigures({ selection }: { selection: ReportSelection }) {
         <div><dt className="text-muted-foreground">{t("comparison_previous")}</dt><dd>{range(previousReportingDays(selection.start, selection.end))}</dd></div>
         <div><dt className="text-muted-foreground">{t("comparison_selected")}</dt><dd>{range(selection)}</dd></div>
       </dl>
+      {summaryOnly && <Button asChild variant="link" className="mt-2 px-0"><Link href={reportLink("/analytics", selection)}>{t("analyse_report_period")}</Link></Button>}
     </section>
-    <div className="grid gap-3 lg:grid-cols-3">{rows.map(row =>
+    {!summaryOnly && <div className="grid gap-3 lg:grid-cols-3">{rows.map(row =>
       <section key={row.name} className="min-w-0 rounded-xl border bg-card p-4">
         <h2 className="font-semibold">{row.name}</h2>
         <dl className="mt-3 space-y-2 text-sm">{[
@@ -79,6 +80,6 @@ function ComparisonFigures({ selection }: { selection: ReportSelection }) {
           <dt className="text-muted-foreground">{label}</dt><dd className="font-medium tabular-nums">{value}</dd>
         </div>)}</dl>
       </section>
-    )}</div>
+    )}</div>}
   </>;
 }
