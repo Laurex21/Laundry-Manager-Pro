@@ -3,6 +3,9 @@ import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
 import { teamAssignment } from "@shared/team-access";
 import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
+import { registerConsultingPromosAdmin } from "./lib/consulting-promos";
+import { courseMode } from "./lib/consulting-course-payments";
+import { salesSameOrigin } from "./lib/sales-portal-routes";
 import { registerLaunchAdmin } from "./lib/consulting-launch";
 import { AmbassadorAccess } from './lib/ambassador-access';
 import { newTeamInvitation } from "@shared/team-invitation";
@@ -337,8 +340,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
   registerCashbookRoutes(app, { db: pool, auth: isAuthenticated, siteIds: orgScopedSites, role: effectiveSiteRole });
   registerConsultingPurchasesAdmin(app, requirePlatformAdmin, pool);
+  const consultingMode = courseMode();
+  if (consultingMode) {
+    app.use("/api/platform-admin/consulting-promos", requirePlatformAdmin,
+      rateLimit({ name: "consulting-promo-admin", windowMs: 60_000, max: 40, key: req => req.session.userId, keyOnly: true }));
+    registerConsultingPromosAdmin(app, requirePlatformAdmin, pool, consultingMode, salesSameOrigin);
+  }
   registerLaunchAdmin(app, requirePlatformAdmin, pool);
-  registerConsultingPilot(app, isAuthenticated, pool);
+  registerConsultingPilot(app, isAuthenticated, pool, undefined,
+    rateLimit({ name: "consulting-promo-quote", windowMs: 60_000, max: 20, key: req => req.session.userId, keyOnly: true }));
   registerTrainingRoutes(app, isAuthenticated, undefined, requirePlatformAdmin, async req => !!(await new AmbassadorAccess().principal((req.session as any).userId)));
   registerCustomerFollowUpRoutes(app,isAuthenticated,new CustomerFollowUps(pool),effectivePlanSlug);
   registerSaasRoutes(app);

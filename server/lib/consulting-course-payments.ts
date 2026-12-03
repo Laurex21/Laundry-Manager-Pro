@@ -2,6 +2,8 @@ import { buildPaymentConversion, samePaymentAmount, type PaymentConversion } fro
 import { advisoryOffers, coachingPrice, coursePrice } from "../../shared/consulting-offers";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import { consultingQuote, ConsultingPromoError } from "./consulting-promos";
+import { consultingCheckoutInput } from "../../shared/consulting-promos";
 
 import { PAWAPAY_ENDPOINTS, saasEnvironment, type SaasMode } from "./saas-environment";
 
@@ -42,8 +44,8 @@ function provider(mode: SaasMode) {
 const openStatus = "PENDING";
 export { coursePrice };
 
-type Attempt = { payment_conversion: PaymentConversion | null; amount_xaf: number; checkout_id: string; status: string; checkout_code: string | null; redirect_url: string | null; lastAttemptFailed?: boolean };
-const paymentFields = "payment_conversion, amount_xaf, checkout_id, status, checkout_code, redirect_url";
+type Attempt = { payment_conversion: PaymentConversion | null; amount_xaf: number; original_amount_xaf: number; discount_xaf: number; promo_code: string | null; checkout_id: string; status: string; checkout_code: string | null; redirect_url: string | null; lastAttemptFailed?: boolean };
+const paymentFields = "payment_conversion, amount_xaf, COALESCE(original_amount_xaf,amount_xaf) AS original_amount_xaf, discount_xaf, promo_code, checkout_id, status, checkout_code, redirect_url";
 type DB = Pick<Pool, "query">;
 type Amount = { country?: string; currency?: string; amount?: string };
 type Checkout = {
@@ -123,22 +125,37 @@ export async function refreshAttempt(db: DB, attempt: Attempt, mode: SaasMode, p
   return { ...updated, lastAttemptFailed: updated.status === openStatus && data.deposit?.status === "FAILED" };
 }
 
-export async function startAttempt(db: DB, user: string, mode: SaasMode, product: ConsultingProduct = "course") {
+export async function startAttempt(db: DB, user: string, mode: SaasMode, product: ConsultingProduct = "course", input: unknown = {}) {
+  const options = consultingCheckoutInput.parse(input);
   const { origin } = provider(mode);
   const table = attemptsTable(mode, product);
   let attempt = await latestAttempt(db, user, mode, product);
   let created = false;
   if (!attempt || !["PENDING", "COMPLETED"].includes(attempt.status)) {
-    const price = offers[product].price;
-    const quote = await buildPaymentConversion(price, await call(mode, "active-conf"));
-    const inserted = await db.query<Attempt>(`INSERT INTO ${table}(checkout_id,learner_id,status,amount_xaf,payment_conversion)
-      VALUES ($1,$2,'PENDING',$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING ${paymentFields}`,
-      [randomUUID(), user, price, JSON.stringify(quote)]);
+    const discount = await consultingQuote(db, mode, product, options.promoCode);
+    if (options.expectedAmount !== undefined && options.expectedAmount !== discount.totalAmount)
+      throw new ConsultingPromoError("PRICE_CHANGED", "Le montant a changé. Vérifiez à nouveau le récapitulatif avant de payer.", 409);
+    const quote = await buildPaymentConversion(discount.totalAmount, await call(mode, "active-conf"));
+    const values: unknown[] = [randomUUID(), user, discount.totalAmount, JSON.stringify(quote), discount.originalAmount, discount.discountAmount, discount.code];
+    // Recheck activation after the network quote. The shared row lock serializes
+    // reservation against deactivation; already-issued checkout prices stay fixed.
+    const source = discount.code
+      ? `SELECT $1::uuid,$2::varchar,'PENDING',$3::integer,$4::jsonb,$5::integer,$6::integer,$7::varchar FROM consulting_promos
+         WHERE environment=$8 AND code=$7::varchar AND active AND $9=ANY(products) FOR SHARE`
+      : "VALUES ($1,$2,'PENDING',$3,$4::jsonb,$5,$6,$7)";
+    if (discount.code) values.push(mode,product);
+    const inserted = await db.query<Attempt>(`INSERT INTO ${table}(checkout_id,learner_id,status,amount_xaf,payment_conversion,original_amount_xaf,discount_xaf,promo_code)
+      ${source} ON CONFLICT DO NOTHING RETURNING ${paymentFields}`, values);
     created = !!inserted.rows.length;
     attempt = inserted.rows[0] ?? await latestAttempt(db,user,mode,product);
+    if (!created && (!attempt || !["PENDING","COMPLETED"].includes(attempt.status)))
+      throw new ConsultingPromoError("PROMO_UNAVAILABLE", "Ce code vient d’être désactivé. Vérifiez votre récapitulatif.", 409);
   }
   if (!attempt) throw Error("No course attempt");
   if (attempt.status !== openStatus) return attempt;
+  if ((options.promoCode ?? null) !== attempt.promo_code ||
+      (options.expectedAmount !== undefined && options.expectedAmount !== attempt.amount_xaf))
+    throw new ConsultingPromoError("CHECKOUT_PENDING", "Un paiement est déjà en cours avec un autre tarif. Actualisez la page pour le reprendre ou attendez son expiration.", 409);
   if (!created) {
     const current = await refreshAttempt(db,attempt,mode,product);
     if (current.status !== openStatus || current.redirect_url) return current;

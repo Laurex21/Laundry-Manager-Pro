@@ -59,6 +59,7 @@ test("live course uses its own verified purchases, links and single-use access g
     const migration = readFileSync("migrations/20261130_consulting_international_live.sql","utf8");
     await pg.exec(migration);
     await pg.exec(migration);
+    await pg.exec(readFileSync("migrations/20261203_consulting_promos.sql","utf8"));
     await pg.exec("UPDATE users SET email=id || '@example.test'");
     let creates = 0;
     let quotes = 0;

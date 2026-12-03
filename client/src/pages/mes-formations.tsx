@@ -3,7 +3,9 @@ import { advisoryOffers, coachingDescription } from "@shared/consulting-offers";
 import "@/components/consulting-offers.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { ConsultingQuote } from "@shared/consulting-promos";
+import { consultingErrorMessage } from "@/lib/consulting-errors";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -15,6 +17,7 @@ type Course = {
   title: string;
   amount: number;
   checkoutAmount: number;
+  promo: ConsultingQuote | null;
   status: "UNPAID" | "PENDING" | "FAILED" | "CANCELLED" | "EXPIRED" | "COMPLETED";
   verificationDelayed: boolean;
   lastAttemptFailed: boolean;
@@ -44,6 +47,8 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
   const { user } = useAuth();
   const cache = useQueryClient();
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [promoCode, setPromoCode] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<ConsultingQuote | null>(null);
   const queryKey = [api, user?.id];
   const course = useQuery<Course>({
     queryKey,
@@ -54,7 +59,9 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
     refetchInterval: q => q.state.data?.status === "PENDING" ? 15000 : false,
   });
   const payment = useMutation({
-    mutationFn: async () => (await apiRequest("POST", api + "/checkout")).json(),
+    mutationFn: async () => (await apiRequest("POST", api + "/checkout", {
+      ...(activePromo?.code ? {promoCode:activePromo.code} : {}), expectedAmount:totalAmount,
+    })).json(),
     onSuccess: async result => {
       if (result.redirectUrl) window.location.assign(result.redirectUrl);
       else {
@@ -62,8 +69,16 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
         await cache.invalidateQueries({ queryKey });
       }
     },
+    onError: () => {void course.refetch();},
   });
+  const promo = useMutation({
+    mutationFn: async () => (await apiRequest("POST", api + "/quote", {promoCode:promoCode.trim()})).json() as Promise<ConsultingQuote>,
+    onSuccess: quote => {setAppliedPromo(quote);setPromoCode(quote.code ?? "");payment.reset();},
+  });
+  useEffect(() => {setPromoCode("");setAppliedPromo(null);setReviewOpen(false);promo.reset();payment.reset();}, [user?.id, product]);
   const data = course.data;
+  const activePromo = data?.status === "PENDING" ? data.promo : appliedPromo;
+  const totalAmount = activePromo?.totalAmount ?? data?.checkoutAmount;
   const sandbox = data?.mode === "sandbox";
   const lessonCount = data?.themes?.reduce((sum, theme) => sum + theme.lessons.length, 0);
   const description = advisory ? advisory.description : coaching ? "Après confirmation du paiement, contactez Xpress Consulting pour convenir d’un rendez-vous."
@@ -91,7 +106,7 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
       {data.verificationDelayed && <p role="status">La vérification auprès de pawaPay reprend dans quelques instants.</p>}
       {data.status !== "COMPLETED" && <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
         <DialogTrigger asChild><Button>{data.status === "PENDING" ? (sandbox ? "Reprendre le paiement de test" : "Reprendre le paiement") : advisory ? advisory.action : coaching ? "Acheter l’accompagnement" : "Acheter la formation"}</Button></DialogTrigger>
-        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-md">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Récapitulatif de votre achat</DialogTitle>
             <DialogDescription>Paiement unique par Mobile Money{sandbox && " · pawaPay Sandbox"}</DialogDescription>
@@ -100,15 +115,25 @@ function ConsultingPurchase({ product }: { product: "coaching" | "course" | keyo
             <p className="font-semibold">{data.title}</p>
             <p>{coaching ? "Un mois d’accompagnement · Budget et préparation du projet" : description}</p>
           </div>
+          {data.status !== "PENDING" && <div className="space-y-2 rounded-lg border bg-slate-50 p-3">
+            <label htmlFor="consulting-promo-code" className="text-sm font-medium">Code promo (facultatif)</label>
+            <div className="flex gap-2"><input id="consulting-promo-code" className="min-w-0 flex-1 rounded-md border bg-white px-3 py-2 text-sm" placeholder="Votre code promo" maxLength={32} autoCapitalize="characters" value={promoCode} disabled={promo.isPending || payment.isPending} onChange={e=>{setPromoCode(e.target.value.toUpperCase());setAppliedPromo(null);promo.reset();payment.reset();}}/>
+              <Button variant="outline" disabled={!promoCode.trim() || promo.isPending || payment.isPending || !!appliedPromo} onClick={()=>promo.mutate()}>{promo.isPending ? "Vérification…" : "Appliquer"}</Button></div>
+            {promo.isError && <p role="alert" className="text-sm text-red-700">{consultingErrorMessage(promo.error)}</p>}
+            {appliedPromo && <p role="status" className="text-sm text-emerald-700">Code {appliedPromo.code} appliqué : −{formatPrice(appliedPromo.discountAmount)}.</p>}
+            {promoCode && <button type="button" className="text-sm underline" disabled={promo.isPending || payment.isPending} onClick={()=>{setPromoCode("");setAppliedPromo(null);promo.reset();payment.reset();}}>Retirer le code</button>}
+          </div>}
+          {activePromo && <div className="space-y-1 text-sm"><div className="flex justify-between gap-3"><span>Tarif initial</span><span>{formatPrice(activePromo.originalAmount)}</span></div>
+            <div className="flex justify-between gap-3 text-emerald-700"><span>Réduction · {activePromo.code}</span><span>−{formatPrice(activePromo.discountAmount)}</span></div></div>}
           <div className="flex items-center justify-between gap-3 border-t pt-3">
-            <span>Total à payer</span><strong>{formatPrice(data.checkoutAmount)}</strong>
+            <span>Total à payer</span><strong>{formatPrice(totalAmount ?? data.checkoutAmount)}</strong>
           </div>
           <p>Sur la page Mobile Money, choisissez le pays de votre portefeuille. Le montant dans la devise proposée s’affiche avant votre confirmation.</p>
-          {data.checkoutAmount !== data.amount && <p>Ce lien conserve le tarif proposé lors de sa création.</p>}
+          {data.status === "PENDING" && <p className="text-sm text-muted-foreground">Ce lien conserve le tarif et le code promo de sa création. Pour utiliser un autre code, attendez l’expiration du paiement en cours.</p>}
           <p className="text-sm text-muted-foreground">{sandbox ? "Vous allez ouvrir la page de test Mobile Money. Aucun débit réel." : advisory ? advisory.next : coaching ? "Validez votre paiement sur votre téléphone pour accéder au contact de rendez-vous." : "Validez votre paiement sur votre téléphone. Retrouvez ensuite vos 57 leçons ici."}</p>
-          {payment.isError && <p role="alert">La page de paiement est indisponible. Réessayez dans quelques instants.</p>}
+          {payment.isError && <p role="alert" className="text-sm text-red-700">{consultingErrorMessage(payment.error)}</p>}
           <DialogFooter>
-            <Button disabled={payment.isPending} onClick={() => payment.mutate()}>
+            <Button disabled={payment.isPending || promo.isPending || (data.status !== "PENDING" && !!promoCode.trim() && !appliedPromo)} onClick={() => payment.mutate()}>
               {payment.isPending ? "Ouverture…" : "Continuer vers Mobile Money"}
             </Button>
           </DialogFooter>
