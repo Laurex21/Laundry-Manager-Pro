@@ -321,6 +321,7 @@ const makeReports = (siteId?: number | null, period?: DemoPeriod) => {
   const services = servicesForSite(siteId);
 
   return {
+    hasFinancialData: payments.length > 0 || expenses.length > 0,
     totalRevenue: revenue,
     totalExpenses: expenseTotal,
     netProfit: revenue - expenseTotal,
@@ -349,6 +350,7 @@ const makePerformance = (siteId: number | null, period: DemoPeriod) => {
   const current = makeReports(siteId, period);
   const previous = makeReports(siteId, previousReportingDays(period.start, period.end));
   return {
+    hasCurrentData: current.hasFinancialData, hasPreviousData: previous.hasFinancialData,
     currentMonthRevenue: current.totalRevenue, currentMonthExpenses: current.totalExpenses, currentMonthProfit: current.netProfit,
     last30Revenue: current.totalRevenue, prev30Revenue: previous.totalRevenue,
     last30Expenses: current.totalExpenses, prev30Expenses: previous.totalExpenses,
@@ -525,7 +527,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
         const start = iso(cursor) < period.start ? period.start : iso(cursor);
         const end = iso(addDays(next, -1)) > period.end ? period.end : iso(addDays(next, -1));
         const report = makeReports(scope, { start, end });
-        items.push({ period: iso(cursor), customersServed: report.topCustomers.length,
+        items.push({ period: iso(cursor), hasFinancialData: report.hasFinancialData, customersServed: report.topCustomers.length,
           newCustomers: [...firstVisits.values()].filter(day => day >= start && day <= end).length,
           revenue: report.totalRevenue, expenses: report.totalExpenses, profit: report.netProfit });
         cursor = next;

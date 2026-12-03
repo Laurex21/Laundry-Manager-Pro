@@ -1,3 +1,4 @@
+import { BusinessEvolutionChart, type EvolutionRow } from "@/components/business-evolution-chart";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
 import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
@@ -58,7 +59,6 @@ import {
   Legend,
   BarChart,
   Bar,
-  ComposedChart,
 } from "recharts";
 
 const CHART_COLORS = [
@@ -84,6 +84,8 @@ type ReportData = {
 };
 
 type PerformanceData = {
+  hasCurrentData?: boolean;
+  hasPreviousData?: boolean;
   currentMonthRevenue: number;
   currentMonthExpenses: number;
   currentMonthProfit: number;
@@ -96,13 +98,7 @@ type PerformanceData = {
   monthlyComparison: { month: string; income: number; expenses: number }[];
 };
 
-type EvolutionMetric = "customersServed" | "newCustomers" | "revenue" | "expenses" | "profit";
-type EvolutionRow = { period: string; customersServed: number; newCustomers: number; revenue: number; expenses: number; profit: number };
 type EvolutionData = { start: string; end: string; granularity: "day" | "week" | "month"; items: EvolutionRow[] };
-const EVOLUTION_COLORS: Record<EvolutionMetric, string> = {
-  customersServed: "#0d9488", newCustomers: "#3971d8", revenue: "#082d5b", expenses: "#d98b21", profit: "#c95e62",
-};
-
 export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const { t, i18n } = useTranslation();
   const { allSites, currentSite, canAccess, hasFeature } = useAuth();
@@ -127,10 +123,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
     navigate(reportLink(path, { ...selection, ...changes }), { replace: true });
   const dateFrom = useMemo(() => new Date(selection.start + "T00:00:00"), [selection.start]);
   const dateTo = useMemo(() => new Date(selection.end + "T00:00:00"), [selection.end]);
-  const [visibleMetrics, setVisibleMetrics] = useState<Record<EvolutionMetric, boolean>>({
-    customersServed: true, newCustomers: true, revenue: true, expenses: true, profit: true,
-  });
-
   const [editingFilters, setEditingFilters] = useState(false);
   const selectedSiteName = effectiveSite === "all" ? t("all_sites") :
     [currentSite, ...allSites].find(site => site && String(site.id) === effectiveSite)?.name;
@@ -160,24 +152,15 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
 
   const showHistoricalCharts = validDates && (!evolutionRangeValid || evolution.isError);
   const evolutionRows = evolution.data?.items ?? [];
-  const evolutionMetrics: { key: EvolutionMetric; label: string; kind: "money" | "count" }[] = [
-    { key: "customersServed", label: t("business_evolution_customers_served"), kind: "count" },
-    { key: "newCustomers", label: t("business_evolution_new_customers"), kind: "count" },
-    { key: "revenue", label: t("business_evolution_revenue"), kind: "money" },
-    { key: "expenses", label: t("business_evolution_expenses"), kind: "money" },
-    { key: "profit", label: t("business_evolution_profit"), kind: "money" },
-  ];
-  const displayedEvolutionMetrics = evolutionMetrics.filter(metric => visibleMetrics[metric.key]);
   const periodLabel = (period: string) => {
     const date = new Date(`${period}T12:00:00Z`);
     if (granularity === "month") return format(date, "MMM yyyy", { locale: activeDateLocale });
     if (granularity === "week") return format(date, "d MMM", { locale: activeDateLocale });
     return format(date, "d MMM", { locale: activeDateLocale });
   };
-  const evolutionChartRows = evolutionRows.map(item => ({ ...item, label: periodLabel(item.period) }));
 
   const alerts = useMemo(() => {
-    if (!perfData) return [];
+    if (!perfData || perfData.hasCurrentData === false || perfData.hasPreviousData === false) return [];
     const result: { type: "warning" | "danger"; message: string }[] = [];
 
     if (perfData.prev30Expenses > 0) {
@@ -367,7 +350,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       <Card className="rounded-2xl border-primary/10 shadow-sm" data-testid="business-evolution">
         <CardHeader className="space-y-1">
           <CardTitle className="text-xl text-[#082D5B]">{t("business_evolution_title")}</CardTitle>
-          <p className="text-sm text-muted-foreground">{t("business_evolution_subtitle")}</p>
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="flex flex-wrap items-end gap-3">
@@ -384,71 +366,11 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
             <p className="pb-2 text-xs text-muted-foreground">{t("business_evolution_period_hint")}</p>
           </div>
 
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t("business_evolution_indicators")}>
-            {evolutionMetrics.map(metric => <button key={metric.key} type="button"
-              aria-pressed={visibleMetrics[metric.key]}
-              onClick={() => setVisibleMetrics(previous => ({ ...previous, [metric.key]: !previous[metric.key] }))}
-              className={cn("rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", visibleMetrics[metric.key] ? "border-primary/25 bg-primary/5 text-foreground" : "border-border text-muted-foreground")}
-              data-testid={`toggle-evolution-${metric.key}`}>
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: visibleMetrics[metric.key] ? EVOLUTION_COLORS[metric.key] : "#94a3b8" }} />
-              {metric.label}
-            </button>)}
-          </div>
-
           {!evolutionRangeValid && <p className="text-sm text-destructive" role="alert">{t("business_evolution_invalid_range")}</p>}
           {evolution.error && <p className="text-sm text-destructive" role="alert">{t("business_evolution_load_error")}</p>}
           {evolution.isLoading && <Skeleton className="h-72 w-full rounded-xl" />}
           {!evolution.isLoading && !evolution.error && evolutionRangeValid && (
-            <>
-              <div data-testid="business-evolution-chart">
-                {evolutionMetrics.some(metric => visibleMetrics[metric.key]) && <div className="min-w-0 rounded-xl border border-border p-3 sm:p-4">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-muted-foreground">
-                    <span>{t("business_evolution_finances_chart")}</span>
-                    <span>{t("business_evolution_clients_chart")}</span>
-                  </div>
-                  {evolutionChartRows.length > 0 ? <ResponsiveContainer width="100%" height={280}>
-                    <ComposedChart data={evolutionChartRows} barSize={Math.min(24, Math.max(8, 360 / evolutionChartRows.length))} barGap={2} margin={{ top: 8, right: 0, left: 0, bottom: 8 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} interval="preserveStartEnd" minTickGap={24} />
-                      <YAxis yAxisId="money" tick={{ fontSize: 10 }} width={56} tickFormatter={value => Number(value).toLocaleString(i18n.language)} hide={!visibleMetrics.revenue && !visibleMetrics.expenses && !visibleMetrics.profit} />
-                      <YAxis yAxisId="count" orientation="right" domain={[0, "auto"]} allowDecimals={false} tick={{ fontSize: 10 }} width={30} hide={!visibleMetrics.customersServed && !visibleMetrics.newCustomers} />
-                      <Tooltip formatter={(value, name) => `${Number(value).toLocaleString(i18n.language)}${[t("business_evolution_revenue"), t("business_evolution_expenses"), t("business_evolution_profit")].includes(String(name)) ? ` ${symbol}` : ""}`} />
-                      {visibleMetrics.revenue && <Bar yAxisId="money" dataKey="revenue" name={t("business_evolution_revenue")} fill={EVOLUTION_COLORS.revenue} radius={[3, 3, 0, 0]} />}
-                      {visibleMetrics.expenses && <Bar yAxisId="money" dataKey="expenses" name={t("business_evolution_expenses")} fill={EVOLUTION_COLORS.expenses} radius={[3, 3, 0, 0]} />}
-                      {visibleMetrics.profit && <Line yAxisId="money" dataKey="profit" name={t("business_evolution_profit")} stroke={EVOLUTION_COLORS.profit} strokeWidth={2} dot={evolutionChartRows.length <= 3} connectNulls={false} />}
-                      {visibleMetrics.customersServed && <Line yAxisId="count" dataKey="customersServed" name={t("business_evolution_customers_served")} stroke={EVOLUTION_COLORS.customersServed} strokeWidth={2} dot={evolutionChartRows.length <= 3} connectNulls={false} />}
-                      {visibleMetrics.newCustomers && <Line yAxisId="count" dataKey="newCustomers" name={t("business_evolution_new_customers")} stroke={EVOLUTION_COLORS.newCustomers} strokeWidth={2} dot={evolutionChartRows.length <= 3} connectNulls={false} />}
-                    </ComposedChart>
-                  </ResponsiveContainer> : <p className="py-12 text-center text-sm text-muted-foreground">{t("business_evolution_empty")}</p>}
-                </div>}
-                {!evolutionMetrics.some(metric => visibleMetrics[metric.key]) && <p className="rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">{t("business_evolution_select_indicator")}</p>}
-              </div>
-              <p className="text-xs text-muted-foreground">{t("business_evolution_definition")}</p>
-              {displayedEvolutionMetrics.length > 0 && <div
-                className="relative isolate max-h-[440px] w-full overflow-auto rounded-xl border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                role="region" aria-label={t("business_evolution_title")} tabIndex={0}
-                data-testid="business-evolution-table">
-                <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: 140 + displayedEvolutionMetrics.length * 145 }}>
-                  <caption className="sr-only">{t("business_evolution_title")}</caption>
-                  <thead><tr>
-                    <th scope="col" className="sticky left-0 top-0 z-30 w-[140px] border-b border-r border-white/15 bg-[#082D5B] px-4 py-3 text-left font-semibold text-white">{t("period")}</th>
-                    {displayedEvolutionMetrics.map(metric => <th scope="col" key={metric.key} className="sticky top-0 z-20 border-b border-white/15 bg-[#082D5B] px-4 py-3 text-right align-middle font-semibold leading-snug text-white">
-                      {metric.label}{metric.kind === "money" && <span className="mt-1 block text-xs font-normal text-white/75">{symbol}</span>}
-                    </th>)}
-                  </tr></thead>
-                  <tbody>
-                    {evolutionRows.map((item, index) => <tr key={item.period} className={index % 2 ? "bg-muted/30" : "bg-background"}>
-                      <th scope="row" className={cn("sticky left-0 z-10 border-b border-r border-border px-4 py-3 text-left font-medium whitespace-nowrap", index % 2 ? "bg-muted" : "bg-background")}>{periodLabel(item.period)}</th>
-                      {displayedEvolutionMetrics.map(metric => <td key={metric.key} className={cn("border-b border-border px-4 py-3 text-right tabular-nums whitespace-nowrap", metric.key === "profit" && (Number(item.profit) < 0 ? "font-semibold text-destructive" : "font-semibold"))}>
-                        {Number(item[metric.key]).toLocaleString(i18n.language)}
-                      </td>)}
-                    </tr>)}
-                    {evolutionRows.length === 0 && <tr><td className="px-4 py-10 text-center text-muted-foreground" colSpan={displayedEvolutionMetrics.length + 1}>{t("business_evolution_empty")}</td></tr>}
-                  </tbody>
-                </table>
-              </div>}
-
-            </>
+            <BusinessEvolutionChart rows={evolutionRows} symbol={symbol} periodLabel={periodLabel} />
           )}
         </CardContent>
       </Card>
@@ -479,7 +401,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                     {alerts.length === 0 ? (
                       <div className="flex items-center gap-3 px-3 py-2.5 rounded-md bg-muted/40" data-testid="card-alert-0">
                         <CheckCircle2 className="w-4 h-4 text-muted-foreground shrink-0" />
-                        <p className="text-sm text-muted-foreground" data-testid="text-no-alerts">{t("no_alerts")}</p>
+                        <p className="text-sm text-muted-foreground" data-testid="text-no-alerts">{t(perfData.hasCurrentData === false || perfData.hasPreviousData === false ? "comparison_unavailable" : "no_alerts")}</p>
                       </div>
                     ) : (
                       alerts.map((alert, idx) => (

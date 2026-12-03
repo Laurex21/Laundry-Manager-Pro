@@ -3,6 +3,7 @@ import { formatReportingDay, reportingWeekStart } from "./reporting-date";
 export type EvolutionGranularity = "day" | "week" | "month";
 export type EvolutionRow = {
   period: string;
+  hasFinancialData: boolean;
   customersServed: number;
   newCustomers: number;
   revenue: number;
@@ -37,7 +38,7 @@ export function aggregateBusinessEvolution(input: {
   const row = (period: string) => {
     let value = rows.get(period);
     if (!value) {
-      value = { period, customersServed: 0, newCustomers: 0, revenue: 0, expenses: 0, profit: 0 };
+      value = { period, hasFinancialData: false, customersServed: 0, newCustomers: 0, revenue: 0, expenses: 0, profit: 0 };
       rows.set(period, value);
     }
     return value;
@@ -63,14 +64,20 @@ export function aggregateBusinessEvolution(input: {
   }
   for (const item of input.paymentRows) {
     const period = bucket(item.date);
-    if (period) row(period).revenue += Number(item.amount);
+    if (!period) continue;
+    const current = row(period);
+    current.hasFinancialData = true;
+    current.revenue += Number(item.amount);
   }
   for (const item of input.expenseRows) {
     const period = bucket(item.date);
-    if (period) row(period).expenses += Number(item.amount);
+    if (!period) continue;
+    const current = row(period);
+    current.hasFinancialData = true;
+    current.expenses += Number(item.amount);
   }
   // Include zero-activity periods so an empty week/month remains visible.
-  const cursor = new Date(`${input.startDay}T12:00:00Z`);
+  const cursor = new Date(`${evolutionPeriod(input.startDay, input.granularity)}T12:00:00Z`);
   const end = new Date(`${input.endDay}T12:00:00Z`);
   while (cursor <= end) {
     row(evolutionPeriod(cursor.toISOString().slice(0, 10), input.granularity));

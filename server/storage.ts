@@ -110,6 +110,7 @@ export interface IStorage {
   getStats(): Promise<{ totalOrders: number; totalRevenue: number; pendingOrders: number; activeCustomers: number }>;
 
   getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date, timeZone?: string): Promise<{
+    hasCurrentData: boolean; hasPreviousData: boolean;
     currentMonthRevenue: number; currentMonthExpenses: number; currentMonthProfit: number;
     last30Revenue: number; prev30Revenue: number; last30Expenses: number; prev30Expenses: number;
     last30Profit: number; prev30Profit: number;
@@ -907,31 +908,9 @@ export class DatabaseStorage implements IStorage {
     console.warn("[backfill] Disabled: automatic tenant data reassignment is unsafe in multi-tenant production.");
   }
 
-  private async sumPaymentsInRange(start: Date, end: Date): Promise<number> {
-    const [result] = await db.select({ total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
-      .from(payments)
-      .innerJoin(orders, eq(payments.orderId, orders.id))
-      .where(and(
-        ne(payments.method, "Client Credit"),
-        sql`${payments.date} IS NOT NULL`,
-        sql`${payments.date} >= ${start}`,
-        sql`${payments.date} <= ${end}`,
-        ne(orders.status, "cancelled")
-      ));
-    return Number(result?.total || 0);
-  }
-
-  private async sumExpensesInRange(start: Date, end: Date): Promise<number> {
-    const [result] = await db.select({ total: sql<string>`COALESCE(SUM(${expenditures.amount}), 0)` })
-      .from(expenditures)
-      .where(and(sql`${expenditures.date} IS NOT NULL`, sql`${expenditures.date} >= ${start}`, sql`${expenditures.date} <= ${end}`));
-    return Number(result?.total || 0);
-  }
-
-  private async sumPaymentsInRangeBySite(start: Date, end: Date, siteId: number | number[] | null): Promise<number> {
+  private async recordedPayments(start: Date, end: Date, siteId: number | number[] | null): Promise<number | null> {
     const siteWhere = this.siteWhere(orders.siteId, siteId);
-    if (!siteWhere) return this.sumPaymentsInRange(start, end);
-    const [result] = await db.select({ total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
+    const [result] = await db.select({ total: sql<string | null>`SUM(${payments.amount})` })
       .from(payments)
       .innerJoin(orders, eq(payments.orderId, orders.id))
       .where(and(
@@ -942,13 +921,12 @@ export class DatabaseStorage implements IStorage {
         siteWhere,
         ne(orders.status, "cancelled")
       ));
-    return Number(result?.total || 0);
+    return result?.total == null ? null : Number(result.total);
   }
 
-  private async sumExpensesInRangeBySite(start: Date, end: Date, siteId: number | number[] | null): Promise<number> {
+  private async recordedExpenses(start: Date, end: Date, siteId: number | number[] | null): Promise<number | null> {
     const siteWhere = this.siteWhere(expenditures.siteId, siteId);
-    if (!siteWhere) return this.sumExpensesInRange(start, end);
-    const [result] = await db.select({ total: sql<string>`COALESCE(SUM(${expenditures.amount}), 0)` })
+    const [result] = await db.select({ total: sql<string | null>`SUM(${expenditures.amount})` })
       .from(expenditures)
       .where(and(
         sql`${expenditures.date} IS NOT NULL`,
@@ -956,7 +934,15 @@ export class DatabaseStorage implements IStorage {
         sql`${expenditures.date} <= ${end}`,
         siteWhere
       ));
-    return Number(result?.total || 0);
+    return result?.total == null ? null : Number(result.total);
+  }
+
+  private async sumPaymentsInRangeBySite(start: Date, end: Date, siteId: number | number[] | null): Promise<number> {
+    return (await this.recordedPayments(start, end, siteId)) ?? 0;
+  }
+
+  private async sumExpensesInRangeBySite(start: Date, end: Date, siteId: number | number[] | null): Promise<number> {
+    return (await this.recordedExpenses(start, end, siteId)) ?? 0;
   }
 
   async getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date, timeZone = "UTC") {
@@ -967,13 +953,19 @@ export class DatabaseStorage implements IStorage {
     const lastDay = reportingDateString(selectedEnd, timeZone);
     const { start: previousStart, end: previousEnd } = previousReportingPeriod(firstDay, lastDay, timeZone);
 
-    const currentMonthRevenue = await this.sumPaymentsInRangeBySite(selectedStart, selectedEnd, siteId);
-    const currentMonthExpenses = await this.sumExpensesInRangeBySite(selectedStart, selectedEnd, siteId);
+    const [receipts, expenses, previousReceipts, previousExpenses] = await Promise.all([
+      this.recordedPayments(selectedStart, selectedEnd, siteId),
+      this.recordedExpenses(selectedStart, selectedEnd, siteId),
+      this.recordedPayments(previousStart, previousEnd, siteId),
+      this.recordedExpenses(previousStart, previousEnd, siteId),
+    ]);
+    const currentMonthRevenue = receipts ?? 0;
+    const currentMonthExpenses = expenses ?? 0;
     const currentMonthProfit = currentMonthRevenue - currentMonthExpenses;
     const last30Revenue = currentMonthRevenue;
-    const prev30Revenue = await this.sumPaymentsInRangeBySite(previousStart, previousEnd, siteId);
     const last30Expenses = currentMonthExpenses;
-    const prev30Expenses = await this.sumExpensesInRangeBySite(previousStart, previousEnd, siteId);
+    const prev30Revenue = previousReceipts ?? 0;
+    const prev30Expenses = previousExpenses ?? 0;
 
     const monthlyComparison: { month: string; income: number; expenses: number }[] = [];
     for (let month = firstDay.slice(0, 7); month <= lastDay.slice(0, 7);) {
@@ -990,6 +982,8 @@ export class DatabaseStorage implements IStorage {
     }
 
     return {
+      hasCurrentData: receipts !== null || expenses !== null,
+      hasPreviousData: previousReceipts !== null || previousExpenses !== null,
       currentMonthRevenue, currentMonthExpenses, currentMonthProfit,
       last30Revenue, prev30Revenue, last30Expenses, prev30Expenses,
       last30Profit: last30Revenue - last30Expenses,
