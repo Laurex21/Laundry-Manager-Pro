@@ -4,6 +4,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
+    "test:consulting-promos": "node --import tsx --test server/lib/consulting-promos.integration.test.ts client/src/lib/consulting-promos.test.tsx",
     "dev:agency-push": "vite build && node --import tsx scripts/preview-agency-push.ts",
     "test:agency-push": "node --import tsx server/lib/agency-push.integration.test.ts && node server/lib/agency-push-worker.test.mjs",
     "dev:storefront": "node --import tsx scripts/dev-storefront.ts",

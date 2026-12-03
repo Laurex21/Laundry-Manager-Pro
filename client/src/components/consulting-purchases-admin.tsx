@@ -9,6 +9,7 @@ type Purchase = {
   checkout_id: string; email: string | null; product: keyof typeof consultingProductNames;
   status: keyof typeof consultingStatuses; created_at: string; confirmed_at: string | null;
   amount_xaf: number; settlement: { country: string; currency: string; amount: string } | null;
+  original_amount_xaf: number; discount_xaf: number; promo_code: string | null;
 };
 const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 const date = (value: string) => new Date(value).toLocaleString("fr-FR");
@@ -47,7 +48,8 @@ export function ConsultingPurchasesAdmin() {
           <p className="break-all text-xs text-slate-600">Réf. {p.checkout_id}</p></div>
         <div><strong>{consultingStatuses[p.status]}</strong><p className="text-sm">Créé le {date(p.created_at)}</p>
           {p.confirmed_at && <p className="text-sm">Confirmé le {date(p.confirmed_at)}</p>}</div>
-        <div><p>Tarif · {number.format(p.amount_xaf)} FCFA</p>{p.settlement && <p className="font-medium">
+        <div>{p.promo_code && <><p>Tarif initial · {number.format(p.original_amount_xaf)} FCFA</p><p className="text-emerald-700">Code {p.promo_code} · −{number.format(p.discount_xaf)} FCFA</p></>}
+          <p>{p.promo_code ? "Après réduction" : "Tarif"} · {number.format(p.amount_xaf)} FCFA</p>{p.settlement && <p className="font-medium">
           Payé · {number.format(Number(p.settlement.amount))} {p.settlement.currency} ({p.settlement.country})</p>}</div>
       </article>)}</div>}
     {(page > 1 || query.data?.hasNext) && <nav aria-label="Pages des achats" className="flex items-center gap-3">

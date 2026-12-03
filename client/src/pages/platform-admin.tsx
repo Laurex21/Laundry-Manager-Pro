@@ -1,5 +1,6 @@
 import { AdminTeamAccess } from "@/components/admin-team-access";
 import { ConsultingPurchasesAdmin } from "@/components/consulting-purchases-admin";
+import { ConsultingPromosAdmin } from "@/components/consulting-promos-admin";
 import { LaunchProjectAdmin } from "@/components/launch-project-admin";
 import PromoDirectory from "@/components/promo-directory";
 import AdminOrganisationCapacity from '@/components/admin-organisation-capacity';
@@ -624,6 +625,7 @@ function AdminDashboard() {
             <TabsTrigger value="acquisition">Acquisition</TabsTrigger>
             <TabsTrigger value="user-access">{adminText("User access")}</TabsTrigger>
             <TabsTrigger value="consulting-purchases">Achats Xpress Consulting</TabsTrigger>
+            <TabsTrigger value="consulting-promos">Codes promo formations</TabsTrigger>
             <TabsTrigger value="launch-projects">Plans de lancement</TabsTrigger>
             <TabsTrigger value="sales">{adminText("Ambassadors")}</TabsTrigger>
             <TabsTrigger value="security" className="gap-2"><ShieldCheck className="h-4 w-4" />{adminText('Security')}</TabsTrigger>
@@ -656,6 +658,7 @@ function AdminDashboard() {
 
           <TabsContent value="acquisition" className="mt-5"><AcquisitionReport /></TabsContent>
           <TabsContent value="consulting-purchases" className="mt-5"><ConsultingPurchasesAdmin /></TabsContent>
+          <TabsContent value="consulting-promos" className="mt-5"><ConsultingPromosAdmin /></TabsContent>
           <TabsContent value="launch-projects" className="mt-5"><LaunchProjectAdmin /></TabsContent>
           <TabsContent value="sales" className="mt-5"><SalesDirectory /><div className="mt-6"><PromoDirectory /></div></TabsContent>
           <TabsContent value="security" className="mt-5">

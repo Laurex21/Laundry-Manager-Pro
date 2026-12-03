@@ -8,11 +8,14 @@ import { attemptsTable, courseMode, coursePrice, latestAttempt, refreshAttempt, 
 
 import { deferredSaasOrganisations, saasIdentityDeferred } from "./saas-deferred";
 import { collectionPilotConfigured, pilotOrganisationAllowed } from "./saas-pilot";
+import { consultingQuote, consultingError } from "./consulting-promos";
+import { consultingCheckoutInput } from "../../shared/consulting-promos";
 
 const modules = themes.flatMap(theme => theme.lessons);
 const api = "/api/consulting-pilot";
 
-export function registerConsultingPilot(app: Express, auth: RequestHandler, db: Pick<Pool, "query">, document = configuredCourseDocument()) {
+export function registerConsultingPilot(app: Express, auth: RequestHandler, db: Pick<Pool, "query">, document = configuredCourseDocument(),
+  quoteLimit: RequestHandler = (_req, _res, next) => next()) {
   const mode = courseMode();
   if (!mode) return;
   const videos = mode === "live" ? "consulting_course_live_videos" : "consulting_pilot_videos";
@@ -56,18 +59,26 @@ export function registerConsultingPilot(app: Express, auth: RequestHandler, db: 
           ? { title:"Accompagnement standard", contact:paid ? consultingWhatsApp : null }
           : { title:"Formation complète aux métiers du pressing", materialAvailable:!!document && paid, themes, modules };
         res.json({ ...details, mode, amount, checkoutAmount:attempt?.status === "PENDING" ? attempt.amount_xaf : amount,
+          promo: attempt && ["PENDING","COMPLETED"].includes(attempt.status) && attempt.promo_code
+            ? {code:attempt.promo_code,originalAmount:attempt.original_amount_xaf,discountAmount:attempt.discount_xaf,totalAmount:attempt.amount_xaf} : null,
           status:attempt?.status ?? "UNPAID", lastAttemptFailed:attempt?.lastAttemptFailed === true, verificationDelayed });
       } catch { res.sendStatus(503); }
     });
-    app.post(route + "/checkout", async (req, res) => {
+    app.post(route + "/quote", quoteLimit, async (req, res) => {
+      try {
+        const input = consultingCheckoutInput.pick({promoCode:true}).parse(req.body ?? {});
+        res.json(await consultingQuote(db, mode, product, input.promoCode));
+      } catch (error) { consultingError(error, res); }
+    });
+    app.post(route + "/checkout", quoteLimit, async (req, res) => {
       try {
         if (product === "course" && mode === "live") {
           const available = await db.query("SELECT count(*)::int AS total FROM consulting_course_live_videos WHERE module_id=ANY($1::text[])", [modules.map(item => item.id)]);
           if (available.rows[0]?.total !== modules.length) { res.sendStatus(503); return; }
         }
-        const attempt = await startAttempt(db, (req.session as { userId?: string }).userId!, mode, product);
+        const attempt = await startAttempt(db, (req.session as { userId?: string }).userId!, mode, product, req.body ?? {});
         res.json({status:attempt.status, redirectUrl:attempt.status === "PENDING" ? attempt.redirect_url : null});
-      } catch { res.sendStatus(503); }
+      } catch (error) { consultingError(error, res); }
     });
   }
   registerLaunchProject(app, db);
