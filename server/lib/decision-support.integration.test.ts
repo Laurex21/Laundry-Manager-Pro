@@ -19,7 +19,7 @@ assert.equal(stockForecast(1000,60,30).suggestedQuantity,0);
 const db=new PGlite();
 try {
  await db.exec(`CREATE TABLE orders(id int,site_id int,entry_date timestamp,created_at timestamp,status text,total_amount numeric,discount_amount numeric,pickup_date timestamp,delivered_at timestamp);
- CREATE TABLE payments(order_id int,amount numeric,date timestamp);
+ CREATE TABLE payments(order_id int,amount numeric,date timestamp,method text default 'Cash');
  CREATE TABLE expenditures(site_id int,amount numeric,category text,date timestamp);
  CREATE TABLE employees(id int,name text,site_id int);
  CREATE TABLE employee_activities(employee_id int,site_id int,order_id int,action_type text,weight_kg numeric,action_date timestamp);

@@ -35,7 +35,7 @@ assert.doesNotMatch(storage, /from\(expenditures\)[\s\S]{0,200}SUM\(\$\{payments
 assert.match(storage, /const paymentWhere = orderSiteWhere/);
 assert.match(storage, /formatReportingDay\(payment\.date, timeZone\)/);
 assert.doesNotMatch(storage, /activity\.actionType === "payment_collected"\) stat\.totalPaymentsCollected \+=/);
-assert.match(storage, /if \(activity\.actionType !== "payment_collected"\) stat\.totalRevenueHandled \+=/);
+assert.doesNotMatch(storage, /stat\.totalRevenueHandled \+= Number\(activity\.amount/);
 assert.match(storage, /stat\.totalPaymentsCollected \+= amount;/);
 assert.match(storage, /stat\.totalRevenueHandled \+= amount;/);
 assert.doesNotMatch(storage, /paymentsByOrder/);

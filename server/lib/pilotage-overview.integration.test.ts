@@ -5,7 +5,7 @@ const db=new PGlite();
 await db.exec(`
 CREATE TABLE sites(id int primary key,name text,organisation_id int);
 CREATE TABLE orders(id int primary key,site_id int,status text,pickup_date timestamp,entry_date timestamp,delivered_at timestamp,total_amount numeric);
-CREATE TABLE payments(order_id int,amount numeric,date timestamp);
+CREATE TABLE payments(order_id int,amount numeric,date timestamp,method text default 'Cash');
 CREATE TABLE employees(id int,site_id int,status text);
 CREATE TABLE employee_attendance(employee_id int,site_id int,work_date timestamp,check_in_at timestamp,check_out_at timestamp);
 CREATE TABLE machines(site_id int,status text);
