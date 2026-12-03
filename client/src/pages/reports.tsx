@@ -823,6 +823,8 @@ function DatePickerButton({
   testId: string;
   locale: Locale;
 }) {
+  const { t } = useTranslation();
+  const formattedDate = format(date, "PP", { locale });
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -830,14 +832,21 @@ function DatePickerButton({
           variant="outline"
           className="justify-start text-left font-normal min-w-[160px]"
           data-testid={testId}
+          aria-label={`${label} ${formattedDate}`}
         >
           <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
-          {format(date, "MMM d, yyyy", { locale })}
+          {formattedDate}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
         <Calendar
           mode="single"
+          locale={locale}
+          defaultMonth={date}
+          labels={{
+            labelPrevious: () => t("previous_month"),
+            labelNext: () => t("next_month"),
+          }}
           selected={date}
           onSelect={(d) => {
             if (d) onSelect(d);
