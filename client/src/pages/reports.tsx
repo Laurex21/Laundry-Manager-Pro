@@ -12,9 +12,6 @@ import { useAuth } from "@/hooks/use-auth";
 import { format, startOfMonth, differenceInCalendarMonths, eachMonthOfInterval, type Locale } from "date-fns";
 import { enUS, fr, pt } from "date-fns/locale";
 import {
-  DollarSign,
-  TrendingUp,
-  TrendingDown,
   Download,
   CalendarIcon,
   AlertTriangle,
@@ -133,6 +130,13 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const [visibleMetrics, setVisibleMetrics] = useState<Record<EvolutionMetric, boolean>>({
     customersServed: true, newCustomers: true, revenue: true, expenses: true, profit: true,
   });
+
+  const [editingFilters, setEditingFilters] = useState(false);
+  const selectedSiteName = effectiveSite === "all" ? t("all_sites") :
+    [currentSite, ...allSites].find(site => site && String(site.id) === effectiveSite)?.name;
+  const periodLabelMobile = preset
+    ? t(preset === "week" ? "report_last_seven_days" : `period_${preset}`)
+    : [dateFrom, dateTo].map(date => format(date, "PP", { locale: activeDateLocale })).join(" – ");
 
   const queryParams = selection;
   const validDates = selection.start <= selection.end;
@@ -263,99 +267,102 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const monthChartBottomMargin = formattedMonthlyComparison.length > 4 ? 36 : 12;
 
   return (
-    <div className="min-w-0 space-y-8 page-fade-in" data-testid="reports-page-redesign">
-      <div className={`${embedded ? "flex justify-end" : "rounded-2xl border border-primary/10 bg-card p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-4 justify-between"}`}>
-        {!embedded && <div>
+    <div className="min-w-0 space-y-3 sm:space-y-8 page-fade-in" data-testid="reports-page-redesign">
+      {!embedded && <div className="rounded-2xl border border-primary/10 bg-card p-5 shadow-sm">
           <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary"><Activity className="h-4 w-4" aria-hidden="true" />{t("reports")}</div>
           <h1 className="text-2xl font-display font-bold text-[#082D5B] sm:text-3xl" data-testid="text-reports-title">
             {t("reports_analytics")}
           </h1>
           <p className="text-muted-foreground mt-1">{t("reports_subtitle")}</p>
-        </div>}
-        <Button
-          onClick={handleDownloadReport}
-          disabled={!data || isLoading}
-          className="shadow-lg shadow-primary/25"
-          data-testid="button-download-report"
-        >
-          <Download className="w-4 h-4 mr-2" />
-          {t("report_period_download")}
-        </Button>
-      </div>
+      </div>}
 
-      <div className="flex flex-col items-start gap-3 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-end" data-testid="card-date-filter">
-        <ReportingPeriodFilter value={preset} onChange={selectPeriod} />
-            <label className="space-y-1 text-sm font-medium">
-              <span className="block text-muted-foreground">{t("business_evolution_site")}</span>
-              <select value={siteChoice} onChange={event => updateSelection({ site: event.target.value })}
-                className="h-10 max-w-64 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_site")}
-                data-testid="select-evolution-site">
-                <option value="current">{currentSite?.name || t("all_sites")}</option>
-                {currentSite && allSites.length > 1 && <option value="all">{t("all_sites")}</option>}
-                {allSites.length > 1 && allSites.filter(site => site.id !== currentSite?.id).map((site: any) => <option key={site.id} value={String(site.id)}>{site.name}</option>)}
-              </select>
-            </label>
-        <span className="text-sm font-medium text-muted-foreground">{t("date_range")}</span>
-        <div className="flex items-center gap-2 flex-wrap">
-          <DatePickerButton
-            date={dateFrom}
-            onSelect={date => updateSelection({ start: format(date, "yyyy-MM-dd"), preset: null })}
-            label={t("from")}
-            testId="button-date-from"
-            locale={activeDateLocale}
-          />
-          <span className="text-muted-foreground text-sm">{t("to")}</span>
-          <DatePickerButton
-            date={dateTo}
-            onSelect={date => updateSelection({ end: format(date, "yyyy-MM-dd"), preset: null })}
-            label={t("to")}
-            testId="button-date-to"
-            locale={activeDateLocale}
-          />
+      <div className="rounded-xl border border-primary/10 bg-card px-3 shadow-sm sm:rounded-2xl sm:p-4" data-testid="card-date-filter">
+        <div className="flex items-center justify-between gap-2 sm:hidden">
+          <p className="min-w-0 break-words py-2 text-sm" data-testid="mobile-filter-summary">
+            <strong>{selectedSiteName}</strong> · {periodLabelMobile}
+          </p>
+          <Button type="button" variant="ghost" className="min-h-11 shrink-0 px-2 text-primary"
+            aria-expanded={editingFilters} aria-controls="report-filter-controls"
+            onClick={() => setEditingFilters(open => !open)}>
+            {t(editingFilters ? "report_filters_done" : "edit")}
+          </Button>
+        </div>
+        <div id="report-filter-controls" className={cn("flex-col items-start gap-3 pb-3 sm:flex sm:flex-row sm:flex-wrap sm:items-end sm:pb-0", editingFilters ? "flex" : "hidden")}>
+          <ReportingPeriodFilter value={preset} onChange={selectPeriod} />
+          <label className="space-y-1 text-sm font-medium">
+            <span className="block text-muted-foreground">{t("business_evolution_site")}</span>
+            <select value={siteChoice} onChange={event => updateSelection({ site: event.target.value })}
+              className="h-10 max-w-64 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_site")}
+              data-testid="select-evolution-site">
+              <option value="current">{currentSite?.name || t("all_sites")}</option>
+              {currentSite && allSites.length > 1 && <option value="all">{t("all_sites")}</option>}
+              {allSites.length > 1 && allSites.filter(site => site.id !== currentSite?.id).map((site: any) => <option key={site.id} value={String(site.id)}>{site.name}</option>)}
+            </select>
+          </label>
+          <span className="text-sm font-medium text-muted-foreground">{t("date_range")}</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <DatePickerButton
+              date={dateFrom}
+              onSelect={date => updateSelection({ start: format(date, "yyyy-MM-dd"), preset: null })}
+              label={t("from")}
+              testId="button-date-from"
+              locale={activeDateLocale}
+            />
+            <span className="text-muted-foreground text-sm">{t("to")}</span>
+            <DatePickerButton
+              date={dateTo}
+              onSelect={date => updateSelection({ end: format(date, "yyyy-MM-dd"), preset: null })}
+              label={t("to")}
+              testId="button-date-to"
+              locale={activeDateLocale}
+            />
+          </div>
         </div>
       </div>
 
       {validDates && (isError ? <p role="alert">{t("decision_load_error")}</p> : isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-32 rounded-xl" />
-          ))}
-        </div>
+        <Skeleton className="h-40 rounded-xl" />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <MetricCard
-            title={t("report_collections")}
-            value={`${money(data?.totalRevenue ?? 0)}`}
-            icon={DollarSign}
-            iconColor="text-emerald-600 dark:text-emerald-400"
-            iconBg="bg-emerald-100 dark:bg-emerald-900/30"
-            testId="card-metric-revenue"
-          />
-          <MetricCard
-            title={t("report_recorded_expenses")}
-            value={`${money(data?.totalExpenses ?? 0)}`}
-            icon={TrendingDown}
-            iconColor="text-red-600 dark:text-red-400"
-            iconBg="bg-red-100 dark:bg-red-900/30"
-            testId="card-metric-expenses"
-          />
-          <MetricCard
-            title={t("report_period_balance")}
-            description={t("business_evolution_profit")}
-            value={`${money(data?.netProfit ?? 0)}`}
-            icon={TrendingUp}
-            iconColor="text-primary"
-            iconBg="bg-primary/10"
-            testId="card-metric-profit"
-          />
-        </div>
+        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-5" aria-label={t("report_period_balance")}>
+          <div className="grid gap-3 sm:grid-cols-3 sm:items-center">
+            <div className="min-w-0" data-testid="card-metric-profit">
+              <h2 className="text-sm font-medium">{t("report_period_balance")}</h2>
+              <p className="my-1 break-words text-3xl font-bold leading-tight tabular-nums" data-testid="card-metric-profit-value">{money(data?.netProfit ?? 0)}</p>
+              <p className="text-xs text-muted-foreground">{t("business_evolution_profit")}</p>
+            </div>
+            <dl className="space-y-2 border-t pt-3 text-sm sm:col-span-2 sm:grid sm:grid-cols-2 sm:gap-4 sm:space-y-0 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+              {[
+                { id: "revenue", label: t("report_collections"), value: data?.totalRevenue },
+                { id: "expenses", label: t("report_recorded_expenses"), value: data?.totalExpenses },
+              ].map(({ id, label, value }) => (
+                <div key={id} className="flex flex-wrap items-baseline justify-between gap-x-2 sm:block" data-testid={`card-metric-${id}`}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="ml-auto break-words text-right font-semibold tabular-nums sm:text-left sm:text-xl" data-testid={`card-metric-${id}-value`}>{money(value ?? 0)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
       ))}
 
-      {validDates && canAccess("analytics") && hasFeature("analytics") && (
-        <Button asChild variant="outline">
-          <Link href={reportLink("/analytics", scopedSelection)} data-testid="analyse-period">{t("analyse_report_period")}</Link>
+      <div className="flex items-center gap-2">
+        {validDates && canAccess("analytics") && hasFeature("analytics") && (
+          <Button asChild variant="outline" className="min-h-11 flex-1 sm:flex-none">
+            <Link href={reportLink("/analytics", scopedSelection)} data-testid="analyse-period">{t("analyse_report_period")}</Link>
+          </Button>
+        )}
+        <Button
+          onClick={handleDownloadReport}
+          disabled={!data || isLoading}
+          variant="outline"
+          className="min-h-11 shrink-0 px-3"
+          title={t("report_period_download")}
+          data-testid="button-download-report"
+        >
+          <Download aria-hidden="true" className="h-4 w-4" />
+          <span className="sr-only sm:not-sr-only">{t("report_period_download")}</span>
         </Button>
-      )}
+      </div>
 
       <Card className="rounded-2xl border-primary/10 shadow-sm" data-testid="business-evolution">
         <CardHeader className="space-y-1">
@@ -765,43 +772,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       </Card>
       <GarmentControlReport start={queryParams.start} end={queryParams.end} site={queryParams.site} validRange={evolutionRangeValid} />
     </div>
-  );
-}
-
-function MetricCard({
-  title,
-  value,
-  description,
-  icon: Icon,
-  iconColor,
-  iconBg,
-  testId,
-}: {
-  title: string;
-  value: string;
-  description?: string;
-  icon: React.ElementType;
-  iconColor: string;
-  iconBg: string;
-  testId: string;
-}) {
-  return (
-    <Card data-testid={testId}>
-      <CardContent className="p-4 sm:p-5 xl:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm text-muted-foreground font-medium">{title}</p>
-            <p className="mt-1 break-words font-mono text-xl font-bold leading-tight sm:text-2xl" data-testid={`${testId}-value`}>
-              {value}
-            </p>
-            {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
-          </div>
-          <div className={cn("w-10 h-10 sm:w-11 sm:h-11 xl:w-12 xl:h-12 rounded-xl flex items-center justify-center flex-shrink-0", iconBg)}>
-            <Icon className={cn("w-5 h-5 xl:w-6 xl:h-6", iconColor)} />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 

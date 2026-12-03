@@ -59,6 +59,8 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
     { name: t("report_recorded_expenses"), previous: data.prev30Expenses, current: data.last30Expenses },
     { name: t("report_period_balance"), previous: data.prev30Profit, current: data.last30Profit },
   ];
+  const previousLabel = t(selection.preset === "week" ? "comparison_previous_week" : "comparison_previous");
+  const selectedLabel = t(selection.preset === "week" ? "comparison_selected_week" : "comparison_selected");
   const headline = balanceChange > 0 ? "comparison_up" : balanceChange < 0 ? "comparison_down" : "comparison_flat";
 
   return <section className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-6">
@@ -81,12 +83,24 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
     </div>
     <details key={reportLink("/analytics", selection)}>
       <summary className="w-fit cursor-pointer py-2 font-medium text-primary">{t("comparison_detail")}</summary>
-      <table className="mt-2 w-full table-fixed text-sm">
+      <div className="divide-y sm:hidden">
+        {rows.map(row => <section key={row.name} className="py-3">
+          <h3 className="text-sm font-semibold">{row.name}</h3>
+          <dl className="mt-2 space-y-1 text-sm">
+            {[[previousLabel, money(row.previous)], [selectedLabel, money(row.current)]].map(([label, amount]) =>
+              <div key={label} className="flex flex-wrap justify-between gap-x-2">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="ml-auto text-right font-medium tabular-nums">{amount}</dd>
+              </div>)}
+          </dl>
+        </section>)}
+      </div>
+      <table className="mt-2 hidden w-full table-fixed text-sm sm:table">
         <caption className="sr-only">{t("report_comparison")}</caption>
         <thead><tr>
           <td />
-          <th scope="col" className="px-1 py-2 text-right">{t("comparison_previous")}</th>
-          <th scope="col" className="px-1 py-2 text-right">{t("comparison_selected")}</th>
+          <th scope="col" className="px-1 py-2 text-right">{previousLabel}</th>
+          <th scope="col" className="px-1 py-2 text-right">{selectedLabel}</th>
         </tr></thead>
         <tbody>{rows.map(row => <tr className="border-t" key={row.name}>
           <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
