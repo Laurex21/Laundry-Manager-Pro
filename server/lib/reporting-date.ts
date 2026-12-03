@@ -1,3 +1,6 @@
+import { previousReportingDays, shiftReportingDate } from "@shared/reporting-period";
+export { shiftReportingDate } from "@shared/reporting-period";
+
 type OrderReportingDateSource = {
   entryDate?: Date | string | null;
   orderDate?: Date | string | null;
@@ -59,16 +62,9 @@ export function reportingDateString(date: Date, requestedTimeZone: unknown): str
   }).format(date);
 }
 
-export function shiftReportingDate(date: string, days: number): string {
-  const match = ISO_DATE_ONLY.exec(date);
-  if (!match) return date;
-  const shifted = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
-  return shifted.toISOString().slice(0, 10);
-}
-
 export function previousReportingPeriod(firstDay: string, lastDay: string, timeZone: string) {
-  const dayCount = 1 + (Date.parse(lastDay) - Date.parse(firstDay)) / 86400000;
-  return reportingDateRange(shiftReportingDate(firstDay, -dayCount), shiftReportingDate(firstDay, -1), timeZone);
+  const previous = previousReportingDays(firstDay, lastDay);
+  return reportingDateRange(previous.start, previous.end, timeZone);
 }
 
 /** Monday of the reporting week containing an ISO date, independent of server TZ. */

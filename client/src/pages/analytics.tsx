@@ -1,3 +1,4 @@
+import { PeriodComparison } from "@/components/period-comparison";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
 import { apiRequest } from "@/lib/queryClient";
@@ -23,12 +24,16 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 
 export default function Analytics() {
   const { t } = useTranslation();
-  const { hasFeature } = useAuth();
+  const { hasFeature, canAccess } = useAuth();
+  const search = useSearch();
 
   if (!hasFeature("analytics")) {
     return <UpgradePrompt title={t("analytics_kpis")} description={t("analytics_upgrade_description")} requiredPlan="Pro" />;
   }
 
+  if (canAccess("reports") && new URLSearchParams(search).get("view") === "comparison") {
+    return <PeriodComparison search={search} />;
+  }
   return <AnalyticsContent />;
 }
 

@@ -2,6 +2,8 @@ import { useReportMoney } from "@/hooks/use-report-money";
 import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
 import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
 import { GarmentControlReport } from "@/components/garment-control-report";
+import { Link, useLocation, useSearch } from "wouter";
+import { readReportSelection, reportLink, performanceQueryKey, todayForReport, type ReportSelection } from "@/lib/report-selection";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -108,41 +110,43 @@ const EVOLUTION_COLORS: Record<EvolutionMetric, string> = {
 
 export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const { t, i18n } = useTranslation();
-  const { allSites, currentSite } = useAuth();
+  const { allSites, currentSite, canAccess, hasFeature } = useAuth();
   const { getSymbol } = useCurrency();
   const symbol = getSymbol().trim();
   const money = useReportMoney();
   const activeDateLocale = dateLocaleFor(i18n.language);
 
-  const [dateFrom, setDateFrom] = useState<Date>(startOfMonth(new Date()));
-  const [dateTo, setDateTo] = useState<Date>(new Date());
-  const [granularity, setGranularity] = useState<"day" | "week" | "month">("day");
-  const [siteChoice, setSiteChoice] = useState("current");
+  const today = todayForReport();
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const path = embedded ? "/pilotage" : "/reports";
+  const selection: ReportSelection = readReportSelection(search, today) ?? {
+    start: reportingPeriodStart("month", today), end: today, site: "current", preset: "month", granularity: "day",
+  };
+  const { preset, granularity } = selection;
+  const siteChoice = String(currentSite?.id) === selection.site || (!currentSite && selection.site === "all")
+    ? "current" : selection.site;
+  const effectiveSite = siteChoice === "current" ? String(currentSite?.id ?? "all") : siteChoice;
+  const scopedSelection = { ...selection, site: effectiveSite };
+  const updateSelection = (changes: Partial<ReportSelection>) =>
+    navigate(reportLink(path, { ...selection, ...changes }), { replace: true });
+  const dateFrom = useMemo(() => new Date(selection.start + "T00:00:00"), [selection.start]);
+  const dateTo = useMemo(() => new Date(selection.end + "T00:00:00"), [selection.end]);
   const [visibleMetrics, setVisibleMetrics] = useState<Record<EvolutionMetric, boolean>>({
     customersServed: true, newCustomers: true, revenue: true, expenses: true, profit: true,
   });
 
-  const queryParams = useMemo(() => {
-    const start = format(dateFrom, "yyyy-MM-dd");
-    const end = format(dateTo, "yyyy-MM-dd");
-    return { start, end, site: siteChoice };
-  }, [dateFrom, dateTo, siteChoice]);
-
-  const validDates = queryParams.start <= queryParams.end;
-  const today = format(new Date(), "yyyy-MM-dd");
-  const [preset, setPreset] = useState<ReportingPeriod | null>("month");
-  const selectPeriod = (period: ReportingPeriod) => {
-    setDateFrom(new Date(reportingPeriodStart(period, today) + "T00:00:00"));
-    setDateTo(new Date(today + "T00:00:00"));
-    setPreset(period);
-  };
+  const queryParams = selection;
+  const validDates = selection.start <= selection.end;
+  const selectPeriod = (period: ReportingPeriod) =>
+    updateSelection({ start: reportingPeriodStart(period, today), end: today, preset: period });
   const { data, isLoading, isError } = useQuery<ReportData>({
     queryKey: [`/api/reports?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`, currentSite?.id ?? "all"],
     enabled: validDates,
   });
 
   const { data: perfData, isLoading: perfLoading, isError: perfError } = useQuery<PerformanceData>({
-    queryKey: [`/api/reports/performance?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`, currentSite?.id ?? "all"],
+    queryKey: performanceQueryKey(selection, currentSite?.id),
     enabled: validDates,
   });
 
@@ -152,6 +156,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
     enabled: evolutionRangeValid,
   });
 
+  const showHistoricalCharts = validDates && (!evolutionRangeValid || evolution.isError);
   const evolutionRows = evolution.data?.items ?? [];
   const evolutionMetrics: { key: EvolutionMetric; label: string; kind: "money" | "count" }[] = [
     { key: "customersServed", label: t("business_evolution_customers_served"), kind: "count" },
@@ -291,7 +296,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
         <ReportingPeriodFilter value={preset} onChange={selectPeriod} />
             <label className="space-y-1 text-sm font-medium">
               <span className="block text-muted-foreground">{t("business_evolution_site")}</span>
-              <select value={siteChoice} onChange={event => setSiteChoice(event.target.value)}
+              <select value={siteChoice} onChange={event => updateSelection({ site: event.target.value })}
                 className="h-10 max-w-64 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_site")}
                 data-testid="select-evolution-site">
                 <option value="current">{currentSite?.name || t("all_sites")}</option>
@@ -303,7 +308,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
         <div className="flex items-center gap-2 flex-wrap">
           <DatePickerButton
             date={dateFrom}
-            onSelect={date => { setPreset(null); setDateFrom(date); }}
+            onSelect={date => updateSelection({ start: format(date, "yyyy-MM-dd"), preset: null })}
             label={t("from")}
             testId="button-date-from"
             locale={activeDateLocale}
@@ -311,7 +316,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
           <span className="text-muted-foreground text-sm">{t("to")}</span>
           <DatePickerButton
             date={dateTo}
-            onSelect={date => { setPreset(null); setDateTo(date); }}
+            onSelect={date => updateSelection({ end: format(date, "yyyy-MM-dd"), preset: null })}
             label={t("to")}
             testId="button-date-to"
             locale={activeDateLocale}
@@ -362,6 +367,12 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
         </div>
       ))}
 
+      {validDates && canAccess("analytics") && hasFeature("analytics") && (
+        <Button asChild variant="outline">
+          <Link href={reportLink("/analytics", scopedSelection)} data-testid="analyse-period">{t("analyse_report_period")}</Link>
+        </Button>
+      )}
+
       <Card className="rounded-2xl border-primary/10 shadow-sm" data-testid="business-evolution">
         <CardHeader className="space-y-1">
           <CardTitle className="text-xl text-[#082D5B]">{t("business_evolution_title")}</CardTitle>
@@ -371,7 +382,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1 text-sm font-medium">
               <span className="block text-muted-foreground">{t("business_evolution_granularity")}</span>
-              <select value={granularity} onChange={event => setGranularity(event.target.value as "day" | "week" | "month")}
+              <select value={granularity} onChange={event => updateSelection({ granularity: event.target.value as ReportSelection["granularity"] })}
                 className="h-10 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_granularity")}
                 data-testid="select-evolution-granularity">
                 <option value="day">{t("business_evolution_day")}</option>
@@ -509,7 +520,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                 </div>
               )}
 
-              <div>
+              {showHistoricalCharts && <div>
                 <h4 className="text-sm font-semibold mb-1">{t("income_vs_expenses")}</h4>
                 <p className="text-xs text-muted-foreground mb-3">{t("income_vs_expenses_subtitle")}</p>
                 <ResponsiveContainer width="100%" height={280}>
@@ -547,14 +558,14 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                     <Bar dataKey="expenses" fill="hsl(var(--destructive))" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+              </div>}
             </div>
           ) : null}
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="rounded-2xl border-primary/10 shadow-sm lg:col-span-2" data-testid="card-daily-revenue-chart">
+      <div className={cn("grid gap-6", showHistoricalCharts && "lg:grid-cols-3")}>
+        {showHistoricalCharts && <Card className="rounded-2xl border-primary/10 shadow-sm lg:col-span-2" data-testid="card-daily-revenue-chart">
           <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
             <CardTitle className="text-base font-semibold">{t("daily_revenue_trend")}</CardTitle>
           </CardHeader>
@@ -600,7 +611,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
               </ResponsiveContainer>
             )}
           </CardContent>
-        </Card>
+        </Card>}
 
         <Card data-testid="card-service-distribution-chart">
           <CardHeader className="pb-2">
