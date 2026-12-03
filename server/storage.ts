@@ -1,3 +1,4 @@
+import { decisionRange } from "./lib/decision-support";
 import { canDeliverGarments } from "@shared/garment-delivery";
 import { matchingInvitationCredential } from "@shared/team-invitation";
 import { authStorage } from "./replit_integrations/auth/storage";
@@ -34,7 +35,7 @@ import {
 } from "@shared/schema";
 import { users, type User } from "@shared/models/auth";
 import { eq, ne, desc, asc, sql, and, gte, lte, inArray, or, isNull } from "drizzle-orm";
-import { formatReportingDay, reportingDateRange, reportingDateString, reportingWeekStart, shiftReportingDate, validReportingTimeZone } from "./lib/reporting-date";
+import { previousReportingPeriod, formatReportingDay, reportingDateRange, reportingDateString, reportingWeekStart, shiftReportingDate, validReportingTimeZone } from "./lib/reporting-date";
 import { refreshCustomerAnalyticsFromHistory } from "./lib/temporal-intelligence";
 import { ensureOrderItemQuantitySupportsDecimals } from "./lib/order-item-quantity-schema";
 import { aggregateCustomerReportMetrics } from "./lib/customer-report-metrics";
@@ -108,7 +109,7 @@ export interface IStorage {
   getPublicStats(): Promise<{ totalOrders: number; totalCustomers: number; totalTransactions: number; totalLaundries: number; totalGarments: number; totalCountries: number }>;
   getStats(): Promise<{ totalOrders: number; totalRevenue: number; pendingOrders: number; activeCustomers: number }>;
 
-  getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date): Promise<{
+  getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date, timeZone?: string): Promise<{
     currentMonthRevenue: number; currentMonthExpenses: number; currentMonthProfit: number;
     last30Revenue: number; prev30Revenue: number; last30Expenses: number; prev30Expenses: number;
     last30Profit: number; prev30Profit: number;
@@ -164,10 +165,10 @@ export interface IStorage {
 
   getDashboardData(siteId?: number | number[] | null, allSites?: boolean, timeZone?: string): Promise<any>;
   getAnalyticsKpis(period: string, siteId: number | number[] | null): Promise<any>;
-  getWasteAlerts(siteId: number | number[] | null): Promise<any[]>;
+  getWasteAlerts(siteId: number | number[] | null, timeZone?: string): Promise<any[]>;
   getPerformanceScore(siteId: number | number[] | null): Promise<any>;
-  getAdvancedAnalytics(period: string, siteId: number | number[] | null, planSlug?: string): Promise<any>;
-  getCustomerBehaviorAnalytics(period: string, siteId: number | number[] | null): Promise<any>;
+  getAdvancedAnalytics(period: string, siteId: number | number[] | null, planSlug?: string, timeZone?: string): Promise<any>;
+  getCustomerBehaviorAnalytics(period: string, siteId: number | number[] | null, timeZone?: string): Promise<any>;
   getStorageOccupancyAlerts(siteId: number | number[] | null): Promise<any[]>;
 
   getSettings(userId: string, plan: string): Promise<BusinessSettings>;
@@ -538,17 +539,9 @@ export class DatabaseStorage implements IStorage {
     return delays.sort((a, b) => b.daysOverdue - a.daysOverdue);
   }
 
-  private analyticsStart(period: string): Date {
-    const now = new Date();
-    if (period === "day") return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (period === "week") return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-    if (period === "year") return new Date(now.getFullYear(), 0, 1);
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  }
-
-  private hourlyBuckets(rows: Date[]): { hour: number; count: number; intensity: string }[] {
+  private hourlyBuckets(hours: number[]): { hour: number; count: number; intensity: string }[] {
     const counts = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0, intensity: "muted" }));
-    for (const date of rows) counts[date.getHours()].count += 1;
+    for (const hour of hours) counts[hour].count += 1;
     const sorted = counts.map((row) => row.count).sort((a, b) => a - b);
     const percentile = (p: number) => sorted[Math.floor((sorted.length - 1) * p)] ?? 0;
     const p25 = percentile(0.25);
@@ -560,11 +553,11 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  private dayBuckets(rows: Date[]): { day: string; count: number; intensity: string }[] {
+  private dayBuckets(rows: Date[], timeZone: string): { day: string; count: number; intensity: string }[] {
     const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     const counts = names.map((day) => ({ day, count: 0, intensity: "muted" }));
     for (const date of rows) {
-      const index = (date.getDay() + 6) % 7;
+      const index = (new Date(reportingDateString(date, timeZone)).getUTCDay() + 6) % 7;
       counts[index].count += 1;
     }
     const sorted = counts.map((row) => row.count).sort((a, b) => a - b);
@@ -609,9 +602,9 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getCustomerBehaviorAnalytics(period: string, siteId: number | number[] | null) {
-    const start = this.analyticsStart(period);
+  async getCustomerBehaviorAnalytics(period: string, siteId: number | number[] | null, timeZone = "UTC") {
     const now = new Date();
+    const { start } = decisionRange(period, now, timeZone);
     const siteWhere = this.siteWhere(orders.siteId, siteId);
     const customerSiteWhere = this.siteWhere(customers.siteId, siteId);
     const orderRows = await db.select().from(orders)
@@ -669,15 +662,18 @@ export class DatabaseStorage implements IStorage {
         regularity: customer.visitCount >= 5 ? "Predictable" : customer.visitCount >= 3 ? "Fairly Regular" : "Irregular",
       }));
 
-    const morningDeposits = depositDates.filter((date) => date.getHours() >= 8 && date.getHours() < 11).length;
-    const eveningPickups = pickupDates.filter((date) => date.getHours() >= 17).length;
+    const hourFormat = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" });
+    const depositHours = depositDates.map(date => Number(hourFormat.format(date)));
+    const pickupHours = pickupDates.map(date => Number(hourFormat.format(date)));
+    const morningDeposits = depositHours.filter(hour => hour >= 8 && hour < 11).length;
+    const eveningPickups = pickupHours.filter(hour => hour >= 17).length;
     const averageReturnFrequency = average(scopedCustomers.map((customer) => Number(customer.avgDaysBetweenVisits || 0)).filter(Boolean));
 
     return {
       period,
-      depositActivityByHour: this.hourlyBuckets(depositDates),
-      pickupActivityByHour: this.hourlyBuckets(pickupDates),
-      activityByDayOfWeek: this.dayBuckets(depositDates),
+      depositActivityByHour: this.hourlyBuckets(depositHours),
+      pickupActivityByHour: this.hourlyBuckets(pickupHours),
+      activityByDayOfWeek: this.dayBuckets(depositDates, timeZone),
       customerCycles,
       churn: {
         atRiskCount: atRiskCustomers.length,
@@ -916,6 +912,7 @@ export class DatabaseStorage implements IStorage {
       .from(payments)
       .innerJoin(orders, eq(payments.orderId, orders.id))
       .where(and(
+        ne(payments.method, "Client Credit"),
         sql`${payments.date} IS NOT NULL`,
         sql`${payments.date} >= ${start}`,
         sql`${payments.date} <= ${end}`,
@@ -938,6 +935,7 @@ export class DatabaseStorage implements IStorage {
       .from(payments)
       .innerJoin(orders, eq(payments.orderId, orders.id))
       .where(and(
+        ne(payments.method, "Client Credit"),
         sql`${payments.date} IS NOT NULL`,
         sql`${payments.date} >= ${start}`,
         sql`${payments.date} <= ${end}`,
@@ -961,13 +959,13 @@ export class DatabaseStorage implements IStorage {
     return Number(result?.total || 0);
   }
 
-  async getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date) {
+  async getPerformanceData(siteId: number | number[] | null, startDate?: Date, endDate?: Date, timeZone = "UTC") {
     const now = new Date();
     const selectedStart = startDate ?? new Date(now.getFullYear(), now.getMonth(), 1);
     const selectedEnd = endDate ?? now;
-    const periodMs = Math.max(0, selectedEnd.getTime() - selectedStart.getTime());
-    const previousEnd = new Date(selectedStart.getTime() - 1);
-    const previousStart = new Date(previousEnd.getTime() - periodMs);
+    const firstDay = reportingDateString(selectedStart, timeZone);
+    const lastDay = reportingDateString(selectedEnd, timeZone);
+    const { start: previousStart, end: previousEnd } = previousReportingPeriod(firstDay, lastDay, timeZone);
 
     const currentMonthRevenue = await this.sumPaymentsInRangeBySite(selectedStart, selectedEnd, siteId);
     const currentMonthExpenses = await this.sumExpensesInRangeBySite(selectedStart, selectedEnd, siteId);
@@ -978,14 +976,16 @@ export class DatabaseStorage implements IStorage {
     const prev30Expenses = await this.sumExpensesInRangeBySite(previousStart, previousEnd, siteId);
 
     const monthlyComparison: { month: string; income: number; expenses: number }[] = [];
-    const comparisonStart = new Date(selectedStart.getFullYear(), selectedStart.getMonth(), 1);
-    const comparisonEnd = new Date(selectedEnd.getFullYear(), selectedEnd.getMonth(), 1);
-    for (let cursor = new Date(comparisonStart); cursor <= comparisonEnd; cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)) {
-      const periodMonthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
-      const periodMonthEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0, 23, 59, 59, 999);
-      const mStart = new Date(Math.max(periodMonthStart.getTime(), selectedStart.getTime()));
-      const mEnd = new Date(Math.min(periodMonthEnd.getTime(), selectedEnd.getTime()));
-      const monthLabel = periodMonthStart.toLocaleString("en-US", { month: "short", year: "2-digit" });
+    for (let month = firstDay.slice(0, 7); month <= lastDay.slice(0, 7);) {
+      const next = new Date(month + "-01T00:00:00Z");
+      next.setUTCMonth(next.getUTCMonth() + 1);
+      const nextMonth = next.toISOString().slice(0, 10);
+      const monthEnd = shiftReportingDate(nextMonth, -1);
+      const { start: mStart, end: mEnd } = reportingDateRange(
+        month + "-01" < firstDay ? firstDay : month + "-01", monthEnd > lastDay ? lastDay : monthEnd, timeZone,
+      );
+      const monthLabel = month;
+      month = nextMonth.slice(0, 7);
       monthlyComparison.push({ month: monthLabel, income: await this.sumPaymentsInRangeBySite(mStart, mEnd, siteId), expenses: await this.sumExpensesInRangeBySite(mStart, mEnd, siteId) });
     }
 
@@ -1010,8 +1010,8 @@ export class DatabaseStorage implements IStorage {
 
     const orderIds = reportOrders.map(o => o.id);
     const paymentWhere = orderSiteWhere
-      ? and(sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, orderSiteWhere, ne(orders.status, "cancelled"))
-      : and(sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, ne(orders.status, "cancelled"));
+      ? and(ne(payments.method, "Client Credit"), sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, orderSiteWhere, ne(orders.status, "cancelled"))
+      : and(ne(payments.method, "Client Credit"), sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, ne(orders.status, "cancelled"));
     const filteredPayments = await db.select({
       id: payments.id,
       orderId: payments.orderId,
@@ -1404,9 +1404,9 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async getWasteAlerts(siteId: number | number[] | null): Promise<any[]> {
+  async getWasteAlerts(siteId: number | number[] | null, timeZone = "UTC"): Promise<any[]> {
     const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const { start: monthStart } = decisionRange("month", now, timeZone);
     const monthExpenses = await this.sumExpensesInRangeBySite(monthStart, now, siteId);
     const monthRevenue = await this.sumPaymentsInRangeBySite(monthStart, now, siteId);
     const alerts: any[] = [];
@@ -1460,32 +1460,26 @@ export class DatabaseStorage implements IStorage {
     return { total, machineUsage: Math.round(machineUsage), costEfficiency: Math.round(costEfficiency), productivity: Math.round(productivity), wasteLevel: Math.round(wasteLevel), grade };
   }
 
-  async getAdvancedAnalytics(period: string, siteId: number | number[] | null, planSlug = "starter") {
+  async getAdvancedAnalytics(period: string, siteId: number | number[] | null, planSlug = "starter", timeZone = "UTC") {
     const now = new Date();
-    const start = period === "year"
-      ? new Date(now.getFullYear(), 0, 1)
-      : period === "week"
-        ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)
-        : period === "day"
-          ? new Date(now.getFullYear(), now.getMonth(), now.getDate())
-          : new Date(now.getFullYear(), now.getMonth(), 1);
-
+    const { start, startDay, endDay } = decisionRange(period, now, timeZone);
     const siteFilter = this.siteWhere(employeeActivities.siteId, siteId);
     const machineSiteFilter = this.siteWhere(machineUsage.siteId, siteId);
     const orderSiteFilter = this.siteWhere(orders.siteId, siteId);
     const scopedEmployees = await db.select().from(employees).where(this.siteWhere(employees.siteId, siteId)).orderBy(employees.name);
-    const employeeMap = new Map(scopedEmployees.map((employee) => [employee.id, employee]));
 
-    const activityRows = await db.select().from(employeeActivities)
+
+    const activityRows = await db.select({ activity: employeeActivities, orderStatus: orders.status }).from(employeeActivities)
+      .leftJoin(orders, and(eq(employeeActivities.orderId, orders.id), eq(employeeActivities.siteId, orders.siteId)))
       .where(and(siteFilter, sql`${employeeActivities.actionDate} >= ${start}`, sql`${employeeActivities.actionDate} <= ${now}`));
     const paymentRows = await db.select().from(payments)
       .innerJoin(orders, eq(payments.orderId, orders.id))
-      .where(and(orderSiteFilter, sql`${payments.date} >= ${start}`, sql`${payments.date} <= ${now}`));
+      .where(and(orderSiteFilter, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit"), sql`${payments.date} >= ${start}`, sql`${payments.date} <= ${now}`));
     const machineRows = await db.select().from(machines).where(this.siteWhere(machines.siteId, siteId)).orderBy(machines.name);
     const usageRows = await db.select().from(machineUsage)
       .where(and(machineSiteFilter, sql`${machineUsage.usageDate} >= ${start}`, sql`${machineUsage.usageDate} <= ${now}`));
 
-    const days = Math.max(1, Math.ceil((now.getTime() - start.getTime()) / 86400000));
+    const days = 1 + (Date.parse(endDay) - Date.parse(startDay)) / 86400000;
     const employeeStats = new Map<number, any>();
     for (const employee of scopedEmployees) {
       employeeStats.set(employee.id, {
@@ -1506,20 +1500,31 @@ export class DatabaseStorage implements IStorage {
       });
     }
 
-    for (const activity of activityRows) {
+    const handledOrders = new Set<number>();
+    const employeeOrderWeights = new Map<number, Map<number, number>>();
+    for (const { activity, orderStatus } of activityRows) {
       const stat = employeeStats.get(activity.employeeId);
       if (!stat) continue;
       stat.activityCount += 1;
-      if (["order_created", "order_processed", "order_delivered"].includes(activity.actionType)) stat.totalOrdersHandled += 1;
+      if (activity.orderId != null && orderStatus && orderStatus !== "cancelled" &&
+          ["order_created", "order_processed", "order_delivered"].includes(activity.actionType)) {
+        handledOrders.add(activity.orderId);
+        const weights = employeeOrderWeights.get(activity.employeeId) ?? new Map<number, number>();
+        weights.set(activity.orderId, Math.max(weights.get(activity.orderId) ?? 0, Number(activity.weightKg || 0)));
+        employeeOrderWeights.set(activity.employeeId, weights);
+      }
       if (activity.actionType === "order_deleted") stat.deletions += 1;
       if (activity.actionType === "order_cancelled") stat.cancellations += 1;
       if (activity.actionType === "discount_applied") stat.discounts += Number(activity.amount || 0);
       if (activity.actionType === "payment_modified") stat.paymentModifications += 1;
-      if (activity.actionType !== "payment_collected") stat.totalRevenueHandled += Number(activity.amount || 0);
-      stat.totalWeightProcessed += Number(activity.weightKg || 0);
+    }
+    for (const [id, weights] of employeeOrderWeights) {
+      const stat = employeeStats.get(id);
+      stat.totalOrdersHandled = weights.size;
+      stat.totalWeightProcessed = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
     }
 
-    for (const paymentJoin of paymentRows as any[]) {
+    for (const paymentJoin of paymentRows) {
       const employeeId = paymentJoin.payments?.collectedByEmployeeId;
       const stat = employeeId ? employeeStats.get(employeeId) : null;
       if (stat) {
@@ -1533,8 +1538,8 @@ export class DatabaseStorage implements IStorage {
       ...stat,
       averageOrdersPerDay: stat.totalOrdersHandled / days,
       averageRevenuePerDay: stat.totalRevenueHandled / days,
-    }));
-    const topBy = (key: string) => [...employeesRanked].sort((a, b) => Number(b[key] || 0) - Number(a[key] || 0))[0] || null;
+    })).sort((a, b) => b.totalOrdersHandled - a.totalOrdersHandled || a.id - b.id);
+    const topBy = (key: string) => employeesRanked.filter(row => row[key] > 0).sort((a, b) => Number(b[key] || 0) - Number(a[key] || 0))[0] || null;
 
     const machineStats = machineRows.map((machine) => {
       const rows = usageRows.filter((usage) => usage.machineId === machine.id);
@@ -1578,7 +1583,7 @@ export class DatabaseStorage implements IStorage {
     for (const employee of employeesRanked) {
       if (employee.deletions >= 3) alerts.push({ type: "employee_risk", severity: "high", message: `${employee.name} has a high number of order deletions.` });
       if (employee.cancellations >= 5) alerts.push({ type: "employee_risk", severity: "medium", message: `${employee.name} has frequent order cancellations.` });
-      if (employee.discounts >= 100) alerts.push({ type: "employee_risk", severity: "medium", message: `${employee.name} applied unusual discounts.` });
+
       if (employee.paymentModifications >= 3) alerts.push({ type: "employee_risk", severity: "high", message: `${employee.name} has frequent payment modifications.` });
     }
     for (const machine of machineStats) {
@@ -1594,7 +1599,7 @@ export class DatabaseStorage implements IStorage {
     }).from(orderItems)
       .innerJoin(services, eq(orderItems.serviceId, services.id))
       .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(and(orderSiteFilter, sql`${orders.entryDate} >= ${start}`, sql`${orders.entryDate} <= ${now}`))
+      .where(and(orderSiteFilter, ne(orders.status, "cancelled"), sql`${orders.entryDate} >= ${start}`, sql`${orders.entryDate} <= ${now}`))
       .groupBy(services.name);
     const servicesRanked = serviceRows.map((row) => ({ name: row.name, revenue: Number(row.revenue || 0), quantity: Number(row.quantity || 0) }));
     const mostProfitableService = [...servicesRanked].sort((a, b) => b.revenue - a.revenue)[0] || null;
@@ -1629,8 +1634,8 @@ export class DatabaseStorage implements IStorage {
       serviceName: mostProfitableService.name,
     });
 
-    const orderCount = employeesRanked.reduce((sum, employee) => sum + employee.totalOrdersHandled, 0);
-    const revenue = await this.sumPaymentsInRangeBySite(start, now, siteId);
+    const orderCount = handledOrders.size;
+    const revenue = paymentRows.reduce((sum, row) => sum + Number(row.payments.amount), 0);
     return {
       period,
       planSlug,
@@ -1661,8 +1666,8 @@ export class DatabaseStorage implements IStorage {
       operationalInsights: {
         mostProfitableService,
         leastProfitableService,
-        averageOrderProcessingTimeHours: 0,
-        ordersDeliveredLate: 0,
+        averageOrderProcessingTimeHours: null,
+        ordersDeliveredLate: null,
       },
       alerts,
       recommendations,

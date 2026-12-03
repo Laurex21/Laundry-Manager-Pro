@@ -1,3 +1,6 @@
+import { useReportMoney } from "@/hooks/use-report-money";
+import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
+import { apiRequest } from "@/lib/queryClient";
 import { CustomerFollowUpList } from "@/components/customer-follow-up-notice";
 import { AccessNotice } from "@/components/access-notice";
 import { requireOk } from "@/lib/access-feedback";
@@ -5,7 +8,6 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/use-auth";
-import { useCurrency } from "@/hooks/use-currency";
 import { UpgradePrompt } from "@/components/upgrade-prompt";
 import { Link, useSearch } from "wouter";
 import { TrendingUp, TrendingDown, Target, AlertTriangle, CheckCircle, Sparkles, Users, Cog, Lightbulb, Wallet, ArrowRight, Banknote, Clock3, Gauge, Activity, ShieldCheck, CalendarRange, Building2, SlidersHorizontal, Radar, CircleAlert, LayoutDashboard, UserRoundSearch, Info, FlaskConical } from "lucide-react";
@@ -37,24 +39,15 @@ function AnalyticsContent() {
   const [view, setView] = useState<"executive" | "customers" | "operations" | "advanced">(requestedView === "customers" ? "customers" : "executive");
   useEffect(()=>{if(requestedView === "customers") setView("customers");},[requestedView]);
 
-  const periods = [
-    { key: "day", label: t("period_day") },
-    { key: "week", label: t("period_week") },
-    { key: "month", label: t("period_month") },
-    { key: "year", label: t("period_year") },
-  ];
+  const { currentSite } = useAuth();
 
   return (
     <div className="space-y-5 page-fade-in" data-testid="analytics-page-redesign">
       <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-primary/10 bg-card p-5 shadow-sm sm:flex-row sm:items-center">
         <h1 className="text-2xl font-display font-bold text-[#082D5B] sm:text-3xl" data-testid="text-analytics-title">{t("analytics_kpis")}</h1>
-        <div className="flex gap-1 rounded-xl border border-primary/10 bg-muted/30 p-1">
-          {periods.map(p => (
-            <Button key={p.key} variant={period === p.key ? "default" : "ghost"} size="sm" onClick={() => setPeriod(p.key)}
-              className={period === p.key ? "bg-primary text-white" : ""} data-testid={`button-period-${p.key}`}>
-              {p.label}
-            </Button>
-          ))}
+        <div className="space-y-1">
+          <p className="text-sm text-muted-foreground">{currentSite?.name || t("all_sites")}</p>
+          {view !== "operations" && <ReportingPeriodFilter value={period} onChange={setPeriod} />}
         </div>
       </div>
 
@@ -73,21 +66,21 @@ function AnalyticsContent() {
 
       {view === "executive" && <ExecutiveDecisionCockpit period={period} />}
       {view === "customers" && <div className="space-y-6"><CustomerCreditAnalyticsSection /><CustomerBehaviorSection period={period} /></div>}
-      {view === "operations" && <div className="space-y-6"><ProductionDelaysSection /><WasteSection /></div>}
+      {view === "operations" && <div className="space-y-6"><p className="text-sm text-muted-foreground">{t("report_operations_scope")}</p><ProductionDelaysSection /><WasteSection /></div>}
       {view === "advanced" && <AdvancedAnalyticsSection period={period} />}
     </div>
   );
 }
 
 function ExecutiveDecisionCockpit({ period }: { period: string }) {
+  const { currentSite } = useAuth();
   const [costBasis, setCostBasis] = useState("included");
   const [fixedCategories,setFixedCategories] = useState("loyer,rent,salaire,salary,salaires");
   const [variableCategories,setVariableCategories] = useState("eau,water,electricite,électricité,electricity,transport,carburant,fuel,produits,products,fournitures,supplies");
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const { data, isLoading, isError, error } = useQuery<any>({
-    queryKey: ["/api/analytics/decision-cockpit", period, costBasis, fixedCategories, variableCategories],
+    queryKey: ["/api/analytics/decision-cockpit", period, costBasis, fixedCategories, variableCategories, currentSite?.id ?? "all"],
     staleTime: 0, refetchOnWindowFocus: true, refetchInterval: 60_000,
     queryFn: async () => {
       const response = await fetch(`/api/analytics/decision-cockpit?period=${period}&costBasis=${costBasis}&fixedCategories=${encodeURIComponent(fixedCategories)}&variableCategories=${encodeURIComponent(variableCategories)}`, { credentials: "include", headers: {"X-Client-Timezone": Intl.DateTimeFormat().resolvedOptions().timeZone} });
@@ -98,10 +91,9 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
 
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-40 rounded-xl" /><Skeleton className="h-72 rounded-xl" /></div>;
   if (isError) return <AccessNotice error={error}/>;
-  if (!data?.metrics) return <Card><CardContent className="p-6 text-destructive" role="alert">{t("decision_cockpit_error")}</CardContent></Card>;
+  if (!data?.metrics || !data.range) return <Card><CardContent className="p-6 text-destructive" role="alert">{t("decision_cockpit_error")}</CardContent></Card>;
 
   const m = data.metrics;
-  const money = (value: unknown) => `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${symbol}`;
   const pct = (value: unknown) => value == null ? t("insufficient_data") : `${Number(value).toFixed(1)}%`;
   const delta = (value: unknown) => value == null ? undefined : Number(value);
   const coverageLabel = (value: number | boolean | null | undefined) => {
@@ -121,10 +113,12 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
     <div className="space-y-5" data-testid="section-executive-decision-cockpit">
       <section className="rounded-xl border bg-card p-4 space-y-2">
         <p className="text-sm">{t("decision_cash_note")}</p>
+        <details><summary className="cursor-pointer text-sm font-medium">{t("decision_cost_basis")}</summary>
         <label className="block text-sm">{t("decision_cost_basis")}<select className="ml-2 rounded border bg-background p-2" value={costBasis} onChange={e=>setCostBasis(e.target.value)}><option value="included">{t("decision_products_included")}</option><option value="separate">{t("decision_products_separate")}</option></select></label>
         <div className="grid gap-3 md:grid-cols-2"><label className="text-sm">{t("decision_cost_categories")}<input className="w-full rounded border bg-background p-2" maxLength={1000} defaultValue={fixedCategories} onBlur={e=>setFixedCategories(e.target.value)}/></label><label className="text-sm">{t("decision_variable_categories")}<input className="w-full rounded border bg-background p-2" maxLength={1000} defaultValue={variableCategories} onBlur={e=>setVariableCategories(e.target.value)}/></label></div>
         {!data.expenseCoverage && <p role="alert" className="text-sm text-amber-700">{t("decision_no_expenses")}</p>}
         {Number(m.unclassifiedCosts)>0 && <p role="alert" className="text-sm text-amber-700">{t("decision_unclassified_costs",{amount:money(m.unclassifiedCosts)})}</p>}
+        </details>
         <p className="text-xs text-muted-foreground">{data.range?.timeZone} · {new Date(data.range.start).toLocaleDateString(i18n.language)} – {new Date(data.range.end).toLocaleDateString(i18n.language)}</p>
       </section>
       <section aria-labelledby="decision-summary-title" className="overflow-hidden rounded-xl border bg-slate-950 text-white shadow-sm">
@@ -133,7 +127,7 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-300">{t("decision_cockpit")}</p>
               <Badge className={data.confidence?.level === "high" ? "bg-emerald-500 text-white" : data.confidence?.level === "partial" ? "bg-amber-400 text-slate-950" : "bg-red-500 text-white"}>
-                {t("data_confidence")}: {t(`confidence_${data.confidence?.level || "insufficient"}`)} · {data.confidence?.score || 0}%
+                {t("report_data_coverage")}: {t(`confidence_${data.confidence?.level || "insufficient"}`)} · {data.confidence?.score || 0}%
               </Badge>
             </div>
             <h2 id="decision-summary-title" className="mt-3 text-2xl font-bold font-display sm:text-3xl">{t("decision_summary_title")}</h2>
@@ -142,7 +136,7 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
           <div className="rounded-lg border border-white/10 bg-white/5 p-4">
             <p className="text-xs uppercase tracking-wide text-slate-400">{t("decision_cash_balance")}</p>
             <p className={`mt-1 text-3xl font-bold ${Number(m.profit) >= 0 ? "text-emerald-300" : "text-red-300"}`}>{money(m.profit)}</p>
-            <p className="mt-1 text-sm text-slate-300">{t("margin")}: {pct(m.marginPct)}</p>
+            <p className="mt-1 text-sm text-slate-300">{t("report_balance_share")}: {pct(m.marginPct)}</p>
           </div>
         </div>
       </section>
@@ -178,8 +172,8 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
       <section aria-labelledby="management-metrics-title">
         <h2 id="management-metrics-title" className="sr-only">{t("management_metrics")}</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <DecisionMetric icon={<Banknote />} label={t("revenue_collected")} value={money(m.revenue)} delta={delta(m.revenueDeltaPct)} help={t("kpi_help_revenue")} coverage={coverageLabel(m.revenueCoverage)} />
-          <DecisionMetric icon={<Wallet />} label={t("collection_rate")} value={pct(m.collectionRate)} tone={m.collectionRate != null && Number(m.collectionRate) < 90 ? "warning" : "good"} help={t("kpi_help_collection")} coverage={coverageLabel(m.collectionCoverage)} />
+          <DecisionMetric icon={<Banknote />} label={t("business_evolution_revenue")} value={money(m.revenue)} delta={delta(m.revenueDeltaPct)} help={t("kpi_help_revenue")} coverage={coverageLabel(m.revenueCoverage)} />
+          <DecisionMetric icon={<Wallet />} label={t("report_collection_rate")} value={pct(m.collectionRate)} tone={m.collectionRate != null && Number(m.collectionRate) < 90 ? "warning" : "good"} help={t("kpi_help_collection")} coverage={coverageLabel(m.collectionCoverage)} />
           <DecisionMetric icon={<Activity />} label={t("orders_received")} value={Number(m.orders || 0).toLocaleString()} delta={delta(m.orderDeltaPct)} help={t("kpi_help_orders")} coverage={coverageLabel(m.orderCoverage)} />
           <DecisionMetric icon={<Clock3 />} label={t("on_time_delivery_rate")} value={pct(m.onTimeDeliveryRate)} tone={m.onTimeDeliveryRate != null && Number(m.onTimeDeliveryRate) < 90 ? "warning" : "good"} help={t("kpi_help_on_time")} coverage={coverageLabel(m.onTimeCoverage)} />
           <DecisionMetric icon={<ShieldCheck />} label={t("first_time_success_rate")} value={pct(m.firstTimeSuccessRate)} tone={m.firstTimeSuccessRate != null && Number(m.firstTimeSuccessRate) < 95 ? "warning" : "good"} help={t("kpi_help_first_time")} coverage={coverageLabel(m.qualityCoverage)} />
@@ -193,10 +187,9 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
       <LaundryOperationsFlow stages={data.stages || []} />
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <DecisionModule title={t("profitability")} icon={<Banknote />} items={[
-          [t("total_revenue"), money(m.revenue)],
+        <DecisionModule title={t("report_cost_analysis")} icon={<Banknote />} items={[
+          [t("business_evolution_revenue"), money(m.revenue)],
           [t("total_expenses_label"), money(m.expenses)],
-          [t("product_consumption_cost", "Coût produits consommés"), money(m.productConsumptionCost)],
           [t("profit_after_product_costs", "Résultat après coûts produits"), money(m.profitAfterProductCosts)],
           [t("margin_after_product_costs", "Marge après coûts produits"), pct(m.marginAfterProductCostsPct)],
           [t("contribution_margin"), pct(m.contributionMarginRatio)],
@@ -296,10 +289,8 @@ function PredictiveIntelligence({
   confidence?: { level?: string; score?: number };
 }) {
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const alerts = intelligence?.alerts || [];
-  const formatMoney = (value: number) => `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${symbol}`;
   const formatEvidence = (alert: PredictiveAlert) => {
     switch (alert.code) {
       case "delivery_risk":
@@ -312,14 +303,14 @@ function PredictiveIntelligence({
         });
       case "collection_pressure":
         return t("predictive_evidence_collection", {
-          amount: formatMoney(alert.value),
+          amount: money(alert.value),
           ratio: alert.evidence.outstandingRatio,
         });
       case "margin_pressure":
         return t("predictive_evidence_margin", { ratio: alert.evidence.marginPct });
       case "discount_leakage":
         return t("predictive_evidence_discount", {
-          amount: formatMoney(alert.value),
+          amount: money(alert.value),
           ratio: alert.evidence.discountRatio,
         });
       case "machine_underload":
@@ -348,7 +339,7 @@ function PredictiveIntelligence({
         <div className="flex flex-wrap gap-2 text-xs">
           <Badge variant="secondary">{t("signals_evaluated", { count: intelligence?.signalsEvaluated || 0 })}</Badge>
           <Badge variant={confidence?.level === "high" ? "default" : "outline"}>
-            {t("data_confidence")}: {t(`confidence_${confidence?.level || "insufficient"}`)}
+            {t("report_data_coverage")}: {t(`confidence_${confidence?.level || "insufficient"}`)}
           </Badge>
         </div>
       </div>
@@ -447,8 +438,7 @@ function PhaseTwoDecisionTools({
 
 function DemandForecast({ forecast }: { forecast?: ForecastData }) {
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const days = forecast?.days || [];
   const hasForecast = forecast?.confidence !== "insufficient" && days.some((day) => day.orders != null);
   const projectedOrders = days.reduce((sum, day) => sum + Number(day.orders || 0), 0);
@@ -477,7 +467,7 @@ function DemandForecast({ forecast }: { forecast?: ForecastData }) {
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <CreditAnalyticsMetric label={t("projected_orders")} value={projectedOrders.toLocaleString()} />
-              <CreditAnalyticsMetric label={t("projected_order_value")} value={`${symbol}${projectedOrderValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`} />
+              <CreditAnalyticsMetric label={t("projected_order_value")} value={money(projectedOrderValue)} />
             </div>
             <div className="h-52" role="img" aria-label={t("forecast_chart_accessible", { count: projectedOrders })}>
               <ResponsiveContainer width="100%" height="100%">
@@ -502,8 +492,7 @@ function DemandForecast({ forecast }: { forecast?: ForecastData }) {
 
 function SiteBenchmarking({ sites }: { sites: SiteBenchmark[] }) {
   const { t } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const rankedSites = [...sites].sort((a, b) => Number(b.marginPct ?? -Infinity) - Number(a.marginPct ?? -Infinity));
 
   return (
@@ -527,7 +516,7 @@ function SiteBenchmarking({ sites }: { sites: SiteBenchmark[] }) {
                 <tr className="border-b text-left text-xs text-muted-foreground">
                   <th scope="col" className="pb-2 pr-3 font-medium">{t("site")}</th>
                   <th scope="col" className="pb-2 px-3 text-right font-medium">{t("orders")}</th>
-                  <th scope="col" className="pb-2 px-3 text-right font-medium">{t("margin")}</th>
+                  <th scope="col" className="pb-2 px-3 text-right font-medium">{t("report_balance_share")}</th>
                   <th scope="col" className="pb-2 px-3 text-right font-medium">{t("average_order_value")}</th>
                   <th scope="col" className="pb-2 pl-3 text-right font-medium">{t("completion_rate")}</th>
                 </tr>
@@ -541,7 +530,7 @@ function SiteBenchmarking({ sites }: { sites: SiteBenchmark[] }) {
                     </th>
                     <td className="px-3 py-3 text-right font-mono">{site.orders}</td>
                     <td className="px-3 py-3 text-right font-mono">{site.marginPct == null ? t("insufficient_data") : `${site.marginPct.toFixed(1)}%`}</td>
-                    <td className="px-3 py-3 text-right font-mono">{site.averageOrderValue == null ? t("insufficient_data") : `${symbol}${site.averageOrderValue.toLocaleString(undefined, { maximumFractionDigits: 0 })}`}</td>
+                    <td className="px-3 py-3 text-right font-mono">{site.averageOrderValue == null ? t("insufficient_data") : money(site.averageOrderValue)}</td>
                     <td className="py-3 pl-3 text-right font-mono">{site.completionRate == null ? t("insufficient_data") : `${site.completionRate.toFixed(1)}%`}</td>
                   </tr>
                 ))}
@@ -556,20 +545,18 @@ function SiteBenchmarking({ sites }: { sites: SiteBenchmark[] }) {
 
 function WhatIfSimulator({ metrics }: { metrics: ScenarioMetrics }) {
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const [priceChange, setPriceChange] = useState(0);
   const [volumeChange, setVolumeChange] = useState(0);
   const [costChange, setCostChange] = useState(0);
   const projectedRevenue = metrics.revenue * (1 + priceChange / 100) * (1 + volumeChange / 100);
   const fixedCosts = Number(metrics.fixedCosts || 0);
   const variableCosts = Number(metrics.variableCosts ?? Math.max(0, metrics.expenses - fixedCosts));
-  const projectedExpenses = fixedCosts + variableCosts * (1 + costChange / 100) * (1 + volumeChange / 100);
+  const projectedExpenses = metrics.expenses + variableCosts * ((1 + costChange / 100) * (1 + volumeChange / 100) - 1);
   const projectedProfit = projectedRevenue - projectedExpenses;
   const currentProfit = metrics.revenue - metrics.expenses;
   const profitDelta = projectedProfit - currentProfit;
   const projectedOrders = Math.max(0, Math.round(metrics.orders * (1 + volumeChange / 100)));
-  const money = (value: number) => `${value.toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${symbol}`;
 
   return (
     <Card className="shadow-sm" data-testid="card-what-if-simulator">
@@ -687,11 +674,11 @@ function DecisionModule({ title, icon, items }: { title: string; icon: React.Rea
 }
 
 function CustomerCreditAnalyticsSection() {
+  const { currentSite } = useAuth();
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const { data, isLoading, isError } = useQuery<any>({
-    queryKey: ["/api/analytics/credit-summary"],
+    queryKey: ["/api/analytics/credit-summary", currentSite?.id ?? "all"],
     queryFn: async () => {
       const response = await fetch("/api/analytics/credit-summary", { credentials: "include" });
       if (!response.ok) throw new Error("Unable to load customer credit analytics");
@@ -706,7 +693,6 @@ function CustomerCreditAnalyticsSection() {
   const used = Number(data?.totalEverUsed ?? 0);
   const clients = Number(data?.clientsWithCredit ?? 0);
   const utilization = credited > 0 ? Math.min(100, (used / credited) * 100) : 0;
-  const formatMoney = (value: number) => `${value.toLocaleString(i18n.language, { maximumFractionDigits: 2 })} ${symbol}`;
 
   return (
     <section aria-labelledby="customer-credit-analytics-title" data-testid="section-customer-credit-analytics">
@@ -739,10 +725,10 @@ function CustomerCreditAnalyticsSection() {
           ) : (
             <div className="space-y-5">
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <CreditAnalyticsMetric label={t("credit_outstanding_liability")} value={formatMoney(outstanding)} emphasis />
+                <CreditAnalyticsMetric label={t("credit_outstanding_liability")} value={money(outstanding)} emphasis />
                 <CreditAnalyticsMetric label={t("customers_with_credit_balance")} value={clients.toLocaleString()} />
-                <CreditAnalyticsMetric label={t("total_credited")} value={formatMoney(credited)} />
-                <CreditAnalyticsMetric label={t("total_used")} value={formatMoney(used)} />
+                <CreditAnalyticsMetric label={t("total_credited")} value={money(credited)} />
+                <CreditAnalyticsMetric label={t("total_used")} value={money(used)} />
               </div>
               <div className="rounded-lg border bg-muted/20 p-4">
                 <div className="mb-2 flex items-center justify-between gap-3 text-sm">
@@ -796,15 +782,13 @@ function riskLabel(score: number | null | undefined, t: ReturnType<typeof useTra
 
 function CustomerBehaviorSection({ period }: { period: string }) {
   const { t, i18n } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
-  const money = (value: unknown) => `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${symbol}`;
+  const money = useReportMoney();
   const churnRiskRef = useRef<HTMLDivElement>(null);
   const { currentSite } = useAuth();
   const { data, isLoading, isError, error } = useQuery<any>({
     queryKey: ["/api/analytics/customer-behavior", period, currentSite?.id ?? "all"],
     staleTime:0, refetchOnWindowFocus:true, refetchInterval:60_000,
-    queryFn: async () => { const res=await fetch(`/api/analytics/customer-behavior?period=${period}`, { credentials: "include" }); await requireOk(res); return res.json(); },
+    queryFn: async () => { const res=await apiRequest("GET", `/api/analytics/customer-behavior?period=${period}`); await requireOk(res); return res.json(); },
   });
 
   useEffect(() => {
@@ -1014,8 +998,9 @@ function getAlertRecommendation(alert: any, t: (key: string) => string): string 
 }
 
 function WasteAlerts() {
+  const { currentSite } = useAuth();
   const { t } = useTranslation();
-  const { data: alerts, error } = useQuery<any[]>({ queryKey: ["/api/analytics/waste"] });
+  const { data: alerts, error } = useQuery<any[]>({ queryKey: ["/api/analytics/waste", currentSite?.id ?? "all"] });
   if(error) return <AccessNotice error={error}/>;
 
   return (
@@ -1064,12 +1049,12 @@ function AdvancedAnalyticsSection({ period }: { period: string }) {
 }
 
 function AdvancedAnalytics({ period }: { period: string }) {
+  const { currentSite } = useAuth();
   const { t } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const money = useReportMoney();
   const { data, isLoading, error } = useQuery<any>({
-    queryKey: ["/api/analytics/advanced", period],
-    queryFn: () => fetch(`/api/analytics/advanced?period=${period}`, { credentials: "include" }).then(async r => {
+    queryKey: ["/api/analytics/advanced", period, currentSite?.id ?? "all"],
+    queryFn: () => apiRequest("GET", `/api/analytics/advanced?period=${period}`).then(async r => {
       await requireOk(r);
       return r.json();
     }),
@@ -1099,9 +1084,9 @@ function AdvancedAnalytics({ period }: { period: string }) {
         <CardContent className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard label={t("total_orders_handled", "Orders Handled")} value={summary.totalOrdersHandled || 0} />
-            <KpiCard label={t("payments_collected", "Payments Collected")} value={`${symbol}${Number(summary.totalPaymentsCollected || 0).toFixed(0)}`} />
+            <KpiCard label={t("report_staff_collections")} value={money(Number(summary.totalPaymentsCollected || 0))} />
             <KpiCard label={t("weight_processed", "Weight Processed")} value={`${Number(summary.totalWeightProcessed || 0).toFixed(1)} kg`} />
-            <KpiCard label={t("revenue_per_employee", "Revenue / Employee")} value={`${symbol}${Number(summary.revenuePerEmployee || 0).toFixed(0)}`} />
+            <KpiCard label={t("report_collections_per_employee")} value={money(Number(summary.revenuePerEmployee || 0))} />
           </div>
 
           <Tabs defaultValue="employees" className="space-y-4">
@@ -1124,7 +1109,7 @@ function AdvancedAnalytics({ period }: { period: string }) {
                   rows={(employee.employees || []).slice(0, 5).map((row: any) => ({
                     label: row.name,
                     value: `${row.totalOrdersHandled || 0} ${t("orders", "orders")}`,
-                    meta: `${symbol}${Number(row.totalRevenueHandled || 0).toFixed(0)}`,
+                    meta: money(Number(row.totalRevenueHandled || 0)),
                   }))}
                 />
               </div>
@@ -1150,10 +1135,7 @@ function AdvancedAnalytics({ period }: { period: string }) {
             <TabsContent value="operations" className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <InsightPanel icon={<Target className="w-4 h-4" />} title={t("operational_insights", "Operational Insights")} items={[
-                  [t("avg_processing_time", "Average Processing Time"), `${Number(operations.averageOrderProcessingTimeHours || 0).toFixed(1)}h`],
-                  [t("delayed_orders", "Delayed Orders"), operations.ordersDeliveredLate || 0],
                   [t("avg_orders_day", "Avg Orders / Day"), Number(summary.averageOrdersPerDay || 0).toFixed(1)],
-                  [t("weight_processed", "Weight Processed"), `${Number(summary.totalWeightProcessed || 0).toFixed(1)} kg`],
                 ]} />
                 <Card className="border-muted">
                   <CardHeader><CardTitle className="text-base">{t("what_should_owner_do", "What should the owner do next?")}</CardTitle></CardHeader>
@@ -1168,16 +1150,14 @@ function AdvancedAnalytics({ period }: { period: string }) {
             <TabsContent value="financial" className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <InsightPanel icon={<TrendingUp className="w-4 h-4" />} title={t("financial_intelligence", "Financial Intelligence")} items={[
-                  [t("revenue_forecast", "Revenue Forecast"), `${symbol}${(Number(summary.averageRevenuePerDay || 0) * 30).toFixed(0)}`],
-                  [t("revenue_per_employee", "Revenue / Employee"), `${symbol}${Number(summary.revenuePerEmployee || 0).toFixed(0)}`],
-                  [t("revenue_per_machine", "Revenue / Machine"), `${symbol}${Number(summary.revenuePerMachine || 0).toFixed(0)}`],
-                  [t("payments_collected", "Payments Collected"), `${symbol}${Number(summary.totalPaymentsCollected || 0).toFixed(0)}`],
+                  [t("report_daily_collections"), money(Number(summary.averageRevenuePerDay || 0))],
+                  [t("report_collections_per_machine"), money(Number(summary.revenuePerMachine || 0))],
                 ]} />
                 <InsightPanel icon={<Target className="w-4 h-4" />} title={t("service_profitability", "Service Profitability")} items={[
                   [t("most_profitable_service", "Most Profitable"), operations.mostProfitableService?.name],
                   [t("least_profitable_service", "Least Profitable"), operations.leastProfitableService?.name],
-                  [t("top_service_revenue", "Top Service Revenue"), `${symbol}${Number(operations.mostProfitableService?.revenue || 0).toFixed(0)}`],
-                  [t("lowest_service_revenue", "Lowest Service Revenue"), `${symbol}${Number(operations.leastProfitableService?.revenue || 0).toFixed(0)}`],
+                  [t("top_service_revenue", "Top Service Revenue"), operations.mostProfitableService ? money(operations.mostProfitableService.revenue) : t("insufficient_data")],
+                  [t("lowest_service_revenue", "Lowest Service Revenue"), operations.leastProfitableService ? money(operations.leastProfitableService.revenue) : t("insufficient_data")],
                 ]} />
               </div>
             </TabsContent>
@@ -1313,10 +1293,10 @@ function RankingPanel({ title, rows }: { title: string; rows: { label: string; v
 }
 
 function ProductionDelaysSection() {
+  const { currentSite } = useAuth();
   const { t } = useTranslation();
-  const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
-  const { data: delays, error } = useQuery<any[]>({ queryKey: ["/api/analytics/production-delays"] });
+  const money = useReportMoney();
+  const { data: delays, error } = useQuery<any[]>({ queryKey: ["/api/analytics/production-delays", currentSite?.id ?? "all"] });
   if(error) return <AccessNotice error={error}/>;
 
   if (!delays || delays.length === 0) return null;
@@ -1339,7 +1319,7 @@ function ProductionDelaysSection() {
               </div>
               <div className="text-right">
                 <Badge variant="destructive" className="text-xs">{order.daysOverdue}d {t("delays_overdue")}</Badge>
-                <p className="text-xs text-muted-foreground mt-1">{symbol}{Number(order.totalAmount).toFixed(2)}</p>
+                <p className="text-xs text-muted-foreground mt-1">{money(Number(order.totalAmount))}</p>
               </div>
             </div>
           ))}

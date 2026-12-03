@@ -47,7 +47,7 @@ import { registerRentabiliteRoutes } from "./lib/rentabilite-routes";
 import { insertBusinessSettingsSchema, insertEmployeeSchema, insertExpenditureSchema, insertMachineSchema, orderDrafts, orders, orderStatusHistory, sites } from "@shared/schema";
 import { decisionRange, employeePerformanceSql } from "./lib/decision-support";
 import { cashResult } from "../shared/decision-support";
-import { reportingDateRange, reportingDateString, validReportingTimeZone } from "./lib/reporting-date";
+import { previousReportingPeriod, shiftReportingDate, reportingDateRange, reportingDateString, validReportingTimeZone } from "./lib/reporting-date";
 import { getBusinessEvolution } from "./lib/business-evolution";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { registerMembershipRoutes } from "./lib/membership-routes";
@@ -1236,8 +1236,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       (end as string | undefined) ?? today,
       timeZone,
     );
-    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
-    const data = await storage.getPerformanceData(reportSites, startDate, endDate);
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime()) || startDate > endDate) return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
+    const data = await storage.getPerformanceData(reportSites, startDate, endDate, timeZone);
     res.json(data);
   });
 
@@ -1253,7 +1253,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       (end as string | undefined) ?? today,
       timeZone,
     );
-    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime()) || startDate > endDate) return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
     const data = await storage.getReportData(startDate, endDate, reportSites, timeZone);
     res.json(data);
   });
@@ -1310,7 +1310,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         pool.query('SELECT o.id, COALESCE(o.order_reference, o.order_number::text) AS "orderNumber", o.status, o.total_amount, c.name AS customer_name FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at, id)::int AS order_number FROM orders WHERE site_id=ANY($1::int[])) o JOIN customers c ON c.id = o.customer_id WHERE o.site_id = ANY($1::int[]) AND o.entry_date BETWEEN $2 AND $3 AND o.status <> \'cancelled\' ORDER BY o.entry_date DESC, o.id DESC LIMIT 5', args),
         pool.query('SELECT COUNT(*)::int AS count FROM customers WHERE site_id = ANY($1::int[]) AND created_at BETWEEN $2 AND $3', args),
         pool.query('SELECT id, name FROM customers WHERE site_id = ANY($1::int[]) AND created_at BETWEEN $2 AND $3 ORDER BY created_at DESC, id DESC LIMIT 5', args),
-        pool.query('SELECT COALESCE(SUM(p.amount), 0)::text AS amount FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.site_id = ANY($1::int[]) AND p.date BETWEEN $2 AND $3 AND o.status <> \'cancelled\'', args),
+        pool.query('SELECT COALESCE(SUM(p.amount), 0)::text AS amount FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.site_id = ANY($1::int[]) AND p.method IS DISTINCT FROM \'Client Credit\' AND p.date BETWEEN $2 AND $3 AND o.status <> \'cancelled\'', args),
         pool.query('SELECT COALESCE(SUM(amount), 0)::text AS amount FROM expenditures WHERE site_id = ANY($1::int[]) AND date BETWEEN $2 AND $3', args),
       ]);
       res.json({ date, ordersCount: orderCount.rows[0].count, recentOrders: orderList.rows, newCustomersCount: customerCount.rows[0].count, newCustomers: customerList.rows, collections: Number(collections.rows[0].amount), expenses: Number(expenses.rows[0].amount) });
@@ -1932,14 +1932,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     const now = new Date();
     const timeZone = reportingTimeZone(req);
-    const { start } = decisionRange(period, now, timeZone);
+    const { start, startDay, endDay } = decisionRange(period, now, timeZone);
     const costBasis = req.query.costBasis === "separate" ? "separate" : "included";
     const categories = (value: unknown, fallback: string[]) => typeof value === "string"
       ? value.slice(0,1000).split(",").map(x=>x.trim().toLowerCase()).filter(Boolean).slice(0,30) : fallback;
     const fixedCategories = categories(req.query.fixedCategories, ["loyer","rent","salaire","salary","salaires"]);
     const variableCategories = categories(req.query.variableCategories, ["eau","water","electricite","électricité","electricity","transport","carburant","fuel","produits","products","fournitures","supplies"]).filter(x=>!fixedCategories.includes(x));
-    const durationMs = Math.max(86400000, now.getTime() - start.getTime());
-    const previousStart = new Date(start.getTime() - durationMs);
+    const { start: previousStart } = previousReportingPeriod(startDay, endDay, timeZone);
 
     const organisationSiteIds = orgScopedSites(req);
     const [ordersResult, previousResult, machineResult, teamResult, qualityResult, forecastResult, benchmarkResult, inventoryCostResult] = await Promise.all([
@@ -1962,7 +1961,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
              AND (d.delivered_at AT TIME ZONE 'UTC' AT TIME ZONE $4)::date <= d.pickup_date::date)::int AS delivered_on_time,
            (SELECT COUNT(*) FROM orders live
              WHERE live.site_id = ANY($1::int[]) AND live.status NOT IN ('cancelled','delivered')
-               AND live.pickup_date IS NOT NULL AND live.pickup_date < $3)::int AS delayed_orders,
+               AND live.pickup_date IS NOT NULL AND live.pickup_date::date < ($3::timestamp AT TIME ZONE 'UTC' AT TIME ZONE $4)::date)::int AS delayed_orders,
            COALESCE(SUM(total_amount) FILTER (WHERE status <> 'cancelled'), 0)::text AS order_value,
            COALESCE(SUM(LEAST(paid, total_amount)) FILTER (WHERE status <> 'cancelled'), 0)::text AS collected_order_value,
            COALESCE(SUM(GREATEST(total_amount - paid, 0)) FILTER (WHERE status <> 'cancelled'), 0)::text AS period_outstanding,
@@ -1971,7 +1970,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
            ), 0), 0)) FROM orders live
              WHERE live.site_id = ANY($1::int[]) AND live.status <> 'cancelled'), 0)::text AS outstanding,
            COALESCE((SELECT SUM(p.amount) FROM payments p JOIN orders po ON po.id = p.order_id
-             WHERE po.site_id = ANY($1::int[]) AND p.date >= $2 AND p.date <= $3 AND po.status <> 'cancelled'), 0)::text AS revenue,
+             WHERE po.site_id = ANY($1::int[]) AND p.method IS DISTINCT FROM 'Client Credit' AND p.date >= $2 AND p.date <= $3 AND po.status <> 'cancelled'), 0)::text AS revenue,
            COALESCE((SELECT SUM(amount) FROM scoped_expenses), 0)::text AS expenses,
            COALESCE((SELECT SUM(amount) FROM scoped_expenses WHERE category=ANY($5::text[])), 0)::text AS fixed_costs,
            COALESCE((SELECT SUM(amount) FROM scoped_expenses WHERE category=ANY($6::text[])), 0)::text AS variable_costs,
@@ -1992,7 +1991,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       pool.query(
         `SELECT
            COALESCE((SELECT SUM(p.amount) FROM payments p JOIN orders o ON o.id = p.order_id
-             WHERE o.site_id = ANY($1::int[]) AND p.date >= $2 AND p.date < $3 AND o.status <> 'cancelled'), 0)::text AS revenue,
+             WHERE o.site_id = ANY($1::int[]) AND p.method IS DISTINCT FROM 'Client Credit' AND p.date >= $2 AND p.date < $3 AND o.status <> 'cancelled'), 0)::text AS revenue,
            COALESCE((SELECT SUM(e.amount) FROM expenditures e
              WHERE e.site_id = ANY($1::int[]) AND e.date >= $2 AND e.date < $3), 0)::text AS expenses,
            (SELECT COUNT(*) FROM orders o
@@ -2036,17 +2035,16 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       ),
       pool.query(
         `SELECT
-           (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $3)::date AS business_date,
+           (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $3)::date::text AS business_date,
            EXTRACT(ISODOW FROM (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $3))::int AS weekday,
            COUNT(*) FILTER (WHERE o.status <> 'cancelled')::int AS orders,
            COALESCE(SUM(o.total_amount) FILTER (WHERE o.status <> 'cancelled'), 0)::text AS order_value
          FROM orders o
          WHERE o.site_id = ANY($1::int[])
-           AND o.entry_date >= $2::timestamp - INTERVAL '56 days'
-           AND o.entry_date < $2::timestamp
+           AND o.status <> 'cancelled' AND o.entry_date >= $2 AND o.entry_date < $4
          GROUP BY (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $3)::date, EXTRACT(ISODOW FROM (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $3))
          ORDER BY business_date`,
-        [siteIds, now, timeZone],
+        [siteIds, reportingDateRange(shiftReportingDate(endDay, -56), endDay, timeZone).start, timeZone, reportingDateRange(endDay, endDay, timeZone).start],
       ),
       pool.query(
         `SELECT
@@ -2058,7 +2056,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
            COALESCE((SELECT SUM(p.amount)
              FROM payments p
              JOIN orders po ON po.id = p.order_id
-             WHERE po.site_id = s.id AND p.date >= $2 AND p.date <= $3 AND po.status <> 'cancelled'), 0)::text AS revenue,
+             WHERE po.site_id = s.id AND p.method IS DISTINCT FROM 'Client Credit' AND p.date >= $2 AND p.date <= $3 AND po.status <> 'cancelled'), 0)::text AS revenue,
            COALESCE((SELECT SUM(e.amount)
              FROM expenditures e
              WHERE e.site_id = s.id AND e.date >= $2 AND e.date <= $3), 0)::text AS expenses
@@ -2113,7 +2111,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const inProgressCostedCycles = number(inventoryCosts.in_progress_costed_cycles);
     const profitAfterProductCosts = cashResult(revenue, expenses, productConsumptionCost, costBasis);
     const marginAfterProductCostsPct = revenue > 0 && expenses > 0 ? (profitAfterProductCosts / revenue) * 100 : null;
-    const contribution = revenue - variableCosts;
+    const contribution = revenue - variableCosts - (costBasis === "separate" ? productConsumptionCost : 0);
     const contributionMarginRatio = revenue > 0 ? contribution / revenue : 0;
     const breakEvenRevenue = fixedCosts > 0 && contributionMarginRatio > 0 && number(current.unclassified_costs) === 0 ? fixedCosts / contributionMarginRatio : null;
     const totalOrders = number(current.total_orders);
@@ -2170,24 +2168,24 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     ];
     const confidenceScore = Math.round((coverageSignals.filter(Boolean).length / coverageSignals.length) * 100);
     const confidenceLevel = confidenceScore >= 80 ? "high" : confidenceScore >= 40 ? "partial" : "insufficient";
-    const forecastHistory = forecastResult.rows.map((row) => ({
-      date: String(row.business_date),
-      weekday: number(row.weekday),
-      orders: number(row.orders),
-      orderValue: number(row.order_value),
-    }));
-    const recentCutoff = new Date(now.getTime() - 14 * 86400000);
-    const earlierCutoff = new Date(now.getTime() - 28 * 86400000);
+    const observed = new Map(forecastResult.rows.map(row => [String(row.business_date), row]));
+    const forecastHistory: { date: string; weekday: number; orders: number; orderValue: number }[] = [];
+    for (let date = forecastResult.rows[0]?.business_date; date && date < endDay; date = shiftReportingDate(date, 1)) {
+      const row = observed.get(date);
+      forecastHistory.push({ date, weekday: new Date(date).getUTCDay() || 7, orders: number(row?.orders), orderValue: number(row?.order_value) });
+    }
+    const recentCutoff = shiftReportingDate(endDay, -14);
+    const earlierCutoff = shiftReportingDate(endDay, -28);
     const recentOrders = forecastHistory
-      .filter((row) => new Date(row.date) >= recentCutoff)
+      .filter((row) => row.date >= recentCutoff)
       .reduce((sum, row) => sum + row.orders, 0);
     const earlierOrders = forecastHistory
-      .filter((row) => new Date(row.date) >= earlierCutoff && new Date(row.date) < recentCutoff)
+      .filter((row) => row.date >= earlierCutoff && row.date < recentCutoff)
       .reduce((sum, row) => sum + row.orders, 0);
     const trendFactor = earlierOrders > 0 ? Math.min(1.3, Math.max(0.7, recentOrders / earlierOrders)) : 1;
     const forecast = Array.from({ length: 7 }, (_, index) => {
-      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + index + 1);
-      const weekday = date.getDay() === 0 ? 7 : date.getDay();
+      const date = new Date(shiftReportingDate(endDay, index + 1));
+      const weekday = date.getUTCDay() || 7;
       const comparable = forecastHistory.filter((row) => row.weekday === weekday);
       const predictedOrders = comparable.length
         ? Math.max(0, Math.round((comparable.reduce((sum, row) => sum + row.orders, 0) / comparable.length) * trendFactor))
@@ -2220,9 +2218,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     });
     const projectedOrders = forecast.reduce((sum, day) => sum + number(day.orders), 0);
     const forecastAverage = projectedOrders / Math.max(1, forecast.filter((day) => day.orders != null).length);
-    const historyActiveDays = forecastHistory.filter((row) => row.orders > 0);
-    const historicalDailyAverage = historyActiveDays.length
-      ? historyActiveDays.reduce((sum, row) => sum + row.orders, 0) / historyActiveDays.length
+    const historicalDailyAverage = forecastHistory.length
+      ? forecastHistory.reduce((sum, row) => sum + row.orders, 0) / forecastHistory.length
       : 0;
     const demandSpikeDays = forecast
       .filter((day) => day.orders != null && historicalDailyAverage > 0 && number(day.orders) >= historicalDailyAverage * 1.25)
@@ -2349,7 +2346,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         fixedCosts,
         unclassifiedCosts: number(current.unclassified_costs),
         variableCosts,
-        contributionMarginRatio: expenses > 0 && number(current.unclassified_costs) === 0 && contributionMarginRatio > 0 ? contributionMarginRatio * 100 : null,
+        contributionMarginRatio: expenses > 0 && number(current.unclassified_costs) === 0 && revenue > 0 ? contributionMarginRatio * 100 : null,
         breakEvenRevenue,
         machineCycles: number(machine.cycles),
         machineWeight: number(machine.weight),
@@ -2413,7 +2410,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get("/api/analytics/waste", isAuthenticated, async (req: any, res) => {
-    const alerts = await storage.getWasteAlerts(scopedSites(req));
+    const alerts = await storage.getWasteAlerts(scopedSites(req), reportingTimeZone(req));
     res.json(alerts);
   });
 
@@ -2429,13 +2426,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   // Starter sees only a scoped count; the detailed customer analysis remains premium.
   app.get("/api/analytics/customer-follow-up-summary", isAuthenticated, async (req: any, res) => {
-    const data = await storage.getCustomerBehaviorAnalytics("month", scopedSites(req));
+    const data = await storage.getCustomerBehaviorAnalytics("month", scopedSites(req), reportingTimeZone(req));
     res.json(customerFollowUpSummary(data));
   });
 
   app.get("/api/analytics/customer-behavior", isAuthenticated, async (req: any, res) => {
     const period = (req.query.period as string) || "month";
-    const data = await storage.getCustomerBehaviorAnalytics(period, scopedSites(req));
+    const data = await storage.getCustomerBehaviorAnalytics(period, scopedSites(req), reportingTimeZone(req));
     res.json(data);
   });
 
@@ -2450,7 +2447,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       return res.status(403).json({ message: "Business plan required for advanced analytics" });
     }
     const period = (req.query.period as string) || "month";
-    const data = await storage.getAdvancedAnalytics(period, scopedSites(req), planSlug);
+    const data = await storage.getAdvancedAnalytics(period, scopedSites(req), planSlug, reportingTimeZone(req));
     res.json(data);
   });
 

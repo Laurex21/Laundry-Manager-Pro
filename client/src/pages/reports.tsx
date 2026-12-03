@@ -1,10 +1,13 @@
+import { useReportMoney } from "@/hooks/use-report-money";
+import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
+import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
 import { GarmentControlReport } from "@/components/garment-control-report";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
 import { useAuth } from "@/hooks/use-auth";
-import { format, subDays, startOfMonth, endOfMonth, differenceInCalendarMonths, eachMonthOfInterval, type Locale } from "date-fns";
+import { format, startOfMonth, differenceInCalendarMonths, eachMonthOfInterval, type Locale } from "date-fns";
 import { enUS, fr, pt } from "date-fns/locale";
 import {
   DollarSign,
@@ -23,7 +26,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Calendar } from "@/components/ui/calendar";
-import { Badge } from "@/components/ui/badge";
 import {
   Popover,
   PopoverContent,
@@ -108,7 +110,8 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const { t, i18n } = useTranslation();
   const { allSites, currentSite } = useAuth();
   const { getSymbol } = useCurrency();
-  const symbol = getSymbol();
+  const symbol = getSymbol().trim();
+  const money = useReportMoney();
   const activeDateLocale = dateLocaleFor(i18n.language);
 
   const [dateFrom, setDateFrom] = useState<Date>(startOfMonth(new Date()));
@@ -125,17 +128,27 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
     return { start, end, site: siteChoice };
   }, [dateFrom, dateTo, siteChoice]);
 
-  const { data, isLoading } = useQuery<ReportData>({
-    queryKey: [`/api/reports?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`],
+  const validDates = queryParams.start <= queryParams.end;
+  const today = format(new Date(), "yyyy-MM-dd");
+  const [preset, setPreset] = useState<ReportingPeriod | null>("month");
+  const selectPeriod = (period: ReportingPeriod) => {
+    setDateFrom(new Date(reportingPeriodStart(period, today) + "T00:00:00"));
+    setDateTo(new Date(today + "T00:00:00"));
+    setPreset(period);
+  };
+  const { data, isLoading, isError } = useQuery<ReportData>({
+    queryKey: [`/api/reports?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`, currentSite?.id ?? "all"],
+    enabled: validDates,
   });
 
-  const { data: perfData, isLoading: perfLoading } = useQuery<PerformanceData>({
-    queryKey: [`/api/reports/performance?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`],
+  const { data: perfData, isLoading: perfLoading, isError: perfError } = useQuery<PerformanceData>({
+    queryKey: [`/api/reports/performance?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`, currentSite?.id ?? "all"],
+    enabled: validDates,
   });
 
-  const evolutionRangeValid = dateFrom <= dateTo && (dateTo.getTime() - dateFrom.getTime()) <= 366 * 86400000;
+  const evolutionRangeValid = validDates && Date.parse(queryParams.end) - Date.parse(queryParams.start) <= 366 * 86400000;
   const evolution = useQuery<EvolutionData>({
-    queryKey: [`/api/reports/business-evolution?start=${queryParams.start}&end=${queryParams.end}&granularity=${granularity}&site=${queryParams.site}`],
+    queryKey: [`/api/reports/business-evolution?start=${queryParams.start}&end=${queryParams.end}&granularity=${granularity}&site=${queryParams.site}`, currentSite?.id ?? "all"],
     enabled: evolutionRangeValid,
   });
 
@@ -165,8 +178,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       if (expChange > 5) {
         result.push({ type: "warning", message: t("alert_spending_increase", { percent: Math.round(expChange) }) });
       }
-    } else if (perfData.last30Expenses > 0) {
-      result.push({ type: "warning", message: t("alert_spending_increase", { percent: 100 }) });
     }
 
     if (perfData.prev30Revenue > 0) {
@@ -176,33 +187,31 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       }
     }
 
-    if (perfData.prev30Profit !== 0) {
-      const profitChange = perfData.prev30Profit !== 0
-        ? ((perfData.last30Profit - perfData.prev30Profit) / Math.abs(perfData.prev30Profit)) * 100
-        : 0;
-      if (profitChange > 5) {
-        result.push({ type: "success", message: t("notice_profit_growth", { percent: Math.round(profitChange) }) });
-      }
+    const change = perfData.last30Profit - perfData.prev30Profit;
+    if (change !== 0) {
+      result.push({ type: change > 0 ? "success" : "warning", message: t("report_balance_change", {
+        amount: (change > 0 ? "+" : "") + money(change),
+      }) });
     }
 
     return result;
-  }, [perfData, t]);
+  }, [perfData, t, money]);
 
   function handleDownloadReport() {
     if (!data) return;
     const lines: string[] = [];
-    lines.push(`XpressPro - ${t("monthly_report")}`);
+    lines.push(`XpressPro - ${t("report_period_title")}`);
     lines.push(`${t("period")}: ${format(dateFrom, "MMM d, yyyy", { locale: activeDateLocale })} - ${format(dateTo, "MMM d, yyyy", { locale: activeDateLocale })}`);
     lines.push("");
     lines.push(`--- ${t("summary")} ---`);
-    lines.push(`${t("total_revenue")}: ${symbol}${(data.totalRevenue ?? 0).toFixed(2)}`);
-    lines.push(`${t("total_expenses_label")}: ${symbol}${(data.totalExpenses ?? 0).toFixed(2)}`);
-    lines.push(`${t("net_profit")}: ${symbol}${(data.netProfit ?? 0).toFixed(2)}`);
+    lines.push(`${t("business_evolution_revenue")}: ${money(data.totalRevenue ?? 0)}`);
+    lines.push(`${t("total_expenses_label")}: ${money(data.totalExpenses ?? 0)}`);
+    lines.push(`${t("business_evolution_profit")}: ${money(data.netProfit ?? 0)}`);
     lines.push(`${t("number_of_orders")}: ${data.totalOrders}`);
     lines.push("");
     lines.push(`--- ${t("daily_revenue_trend")} ---`);
     for (const d of data.dailyRevenue) {
-      lines.push(`${d.date}: ${symbol}${(d.revenue ?? 0).toFixed(2)}`);
+      lines.push(`${d.date}: ${money(d.revenue ?? 0)}`);
     }
     lines.push("");
     lines.push(`--- ${t("service_distribution")} ---`);
@@ -211,15 +220,15 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
     }
     lines.push("");
     lines.push(`--- ${t("top_customers")} ---`);
-    lines.push(`${t("name")} | ${t("order_count")} | ${t("order_value")} | ${t("amount_collected")} | ${t("outstanding_balance")}`);
+    lines.push(`${t("name")} | ${t("order_count")} | ${t("order_value")} | ${t("amount_collected")} | ${t("report_cohort_due")}`);
     for (const c of data.topCustomers) {
-      lines.push(`${c.name} | ${c.orderCount} | ${symbol}${(c.orderValue ?? 0).toFixed(2)} | ${symbol}${(c.amountCollected ?? 0).toFixed(2)} | ${symbol}${(c.outstandingBalance ?? 0).toFixed(2)}`);
+      lines.push(`${c.name} | ${c.orderCount} | ${money(c.orderValue ?? 0)} | ${money(c.amountCollected ?? 0)} | ${money(c.outstandingBalance ?? 0)}`);
     }
     lines.push("");
     lines.push(`--- ${t("customers_by_area")} ---`);
-    lines.push(`${t("area")} | ${t("customers")} | ${t("order_count")} | ${t("order_value")} | ${t("amount_collected")} | ${t("outstanding_balance")}`);
+    lines.push(`${t("area")} | ${t("customers")} | ${t("order_count")} | ${t("order_value")} | ${t("amount_collected")} | ${t("report_cohort_due")}`);
     for (const area of data.customerAreas || []) {
-      lines.push(`${area.area} | ${area.customerCount} | ${area.orderCount} | ${symbol}${(area.orderValue ?? 0).toFixed(2)} | ${symbol}${(area.amountCollected ?? 0).toFixed(2)} | ${symbol}${(area.outstandingBalance ?? 0).toFixed(2)}`);
+      lines.push(`${area.area} | ${area.customerCount} | ${area.orderCount} | ${money(area.orderValue ?? 0)} | ${money(area.amountCollected ?? 0)} | ${money(area.outstandingBalance ?? 0)}`);
     }
 
     const blob = new Blob([lines.join("\n")], { type: "text/plain" });
@@ -274,16 +283,27 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
           data-testid="button-download-report"
         >
           <Download className="w-4 h-4 mr-2" />
-          {t("download_monthly_report")}
+          {t("report_period_download")}
         </Button>
       </div>
 
-      <div className="flex flex-col items-start gap-3 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:flex-row sm:items-center" data-testid="card-date-filter">
-        <span className="text-sm font-medium text-muted-foreground">{t("date_range")}:</span>
+      <div className="flex flex-col items-start gap-3 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-end" data-testid="card-date-filter">
+        <ReportingPeriodFilter value={preset} onChange={selectPeriod} />
+            <label className="space-y-1 text-sm font-medium">
+              <span className="block text-muted-foreground">{t("business_evolution_site")}</span>
+              <select value={siteChoice} onChange={event => setSiteChoice(event.target.value)}
+                className="h-10 max-w-64 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_site")}
+                data-testid="select-evolution-site">
+                <option value="current">{currentSite?.name || t("all_sites")}</option>
+                {currentSite && allSites.length > 1 && <option value="all">{t("all_sites")}</option>}
+                {allSites.length > 1 && allSites.filter(site => site.id !== currentSite?.id).map((site: any) => <option key={site.id} value={String(site.id)}>{site.name}</option>)}
+              </select>
+            </label>
+        <span className="text-sm font-medium text-muted-foreground">{t("date_range")}</span>
         <div className="flex items-center gap-2 flex-wrap">
           <DatePickerButton
             date={dateFrom}
-            onSelect={setDateFrom}
+            onSelect={date => { setPreset(null); setDateFrom(date); }}
             label={t("from")}
             testId="button-date-from"
             locale={activeDateLocale}
@@ -291,13 +311,56 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
           <span className="text-muted-foreground text-sm">{t("to")}</span>
           <DatePickerButton
             date={dateTo}
-            onSelect={setDateTo}
+            onSelect={date => { setPreset(null); setDateTo(date); }}
             label={t("to")}
             testId="button-date-to"
             locale={activeDateLocale}
           />
         </div>
       </div>
+
+      {validDates && (isError ? <p role="alert">{t("decision_load_error")}</p> : isLoading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-32 rounded-xl" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <MetricCard
+            title={t("business_evolution_revenue")}
+            value={`${money(data?.totalRevenue ?? 0)}`}
+            icon={DollarSign}
+            iconColor="text-emerald-600 dark:text-emerald-400"
+            iconBg="bg-emerald-100 dark:bg-emerald-900/30"
+            testId="card-metric-revenue"
+          />
+          <MetricCard
+            title={t("total_expenses_label")}
+            value={`${money(data?.totalExpenses ?? 0)}`}
+            icon={TrendingDown}
+            iconColor="text-red-600 dark:text-red-400"
+            iconBg="bg-red-100 dark:bg-red-900/30"
+            testId="card-metric-expenses"
+          />
+          <MetricCard
+            title={t("business_evolution_profit")}
+            value={`${money(data?.netProfit ?? 0)}`}
+            icon={TrendingUp}
+            iconColor="text-primary"
+            iconBg="bg-primary/10"
+            testId="card-metric-profit"
+          />
+          <MetricCard
+            title={t("number_of_orders")}
+            value={String(data?.totalOrders ?? 0)}
+            icon={ShoppingBag}
+            iconColor="text-violet-600 dark:text-violet-400"
+            iconBg="bg-violet-100 dark:bg-violet-900/30"
+            testId="card-metric-orders"
+          />
+        </div>
+      ))}
 
       <Card className="rounded-2xl border-primary/10 shadow-sm" data-testid="business-evolution">
         <CardHeader className="space-y-1">
@@ -314,16 +377,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                 <option value="day">{t("business_evolution_day")}</option>
                 <option value="week">{t("business_evolution_week")}</option>
                 <option value="month">{t("business_evolution_month")}</option>
-              </select>
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span className="block text-muted-foreground">{t("business_evolution_site")}</span>
-              <select value={siteChoice} onChange={event => setSiteChoice(event.target.value)}
-                className="h-10 max-w-64 rounded-md border border-input bg-background px-3" aria-label={t("business_evolution_site")}
-                data-testid="select-evolution-site">
-                <option value="current">{currentSite?.name || t("all_sites")}</option>
-                {allSites.length > 1 && <option value="all">{t("all_sites")}</option>}
-                {allSites.length > 1 && allSites.map((site: any) => <option key={site.id} value={String(site.id)}>{site.name}</option>)}
               </select>
             </label>
             <p className="pb-2 text-xs text-muted-foreground">{t("business_evolution_period_hint")}</p>
@@ -398,49 +451,6 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
         </CardContent>
       </Card>
 
-      {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
-            <Skeleton key={i} className="h-32 rounded-xl" />
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <MetricCard
-            title={t("total_revenue")}
-            value={`${symbol}${(data?.totalRevenue ?? 0).toFixed(2)}`}
-            icon={DollarSign}
-            iconColor="text-emerald-600 dark:text-emerald-400"
-            iconBg="bg-emerald-100 dark:bg-emerald-900/30"
-            testId="card-metric-revenue"
-          />
-          <MetricCard
-            title={t("total_expenses_label")}
-            value={`${symbol}${(data?.totalExpenses ?? 0).toFixed(2)}`}
-            icon={TrendingDown}
-            iconColor="text-red-600 dark:text-red-400"
-            iconBg="bg-red-100 dark:bg-red-900/30"
-            testId="card-metric-expenses"
-          />
-          <MetricCard
-            title={t("net_profit")}
-            value={`${symbol}${(data?.netProfit ?? 0).toFixed(2)}`}
-            icon={TrendingUp}
-            iconColor="text-primary"
-            iconBg="bg-primary/10"
-            testId="card-metric-profit"
-          />
-          <MetricCard
-            title={t("number_of_orders")}
-            value={String(data?.totalOrders ?? 0)}
-            icon={ShoppingBag}
-            iconColor="text-violet-600 dark:text-violet-400"
-            iconBg="bg-violet-100 dark:bg-violet-900/30"
-            testId="card-metric-orders"
-          />
-        </div>
-      )}
-
       <Card className="rounded-2xl border-primary/10 shadow-sm" data-testid="card-performance-monitor">
         <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
           <div>
@@ -450,42 +460,15 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">{t("performance_subtitle")}</p>
           </div>
-          {perfData && (
-            <Badge
-              variant={perfData.currentMonthProfit >= 0 ? "default" : "destructive"}
-              className="text-sm"
-              data-testid="badge-profitability-status"
-            >
-              {perfData.currentMonthProfit >= 0 ? t("status_profitable") : t("status_loss_making")}
-            </Badge>
-          )}
         </CardHeader>
         <CardContent>
-          {perfLoading ? (
+          {perfError ? <p role="alert">{t("decision_load_error")}</p> : perfLoading ? (
             <div className="space-y-4">
               <Skeleton className="h-8 w-48 rounded-md" />
               <Skeleton className="h-64 w-full rounded-lg" />
             </div>
           ) : perfData ? (
             <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                <div>
-                  <p className="text-sm text-muted-foreground">{t("selected_period_profit")}</p>
-                  <p
-                    className={cn(
-                      "text-3xl font-bold font-mono",
-                      perfData.currentMonthProfit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
-                    )}
-                    data-testid="text-current-month-profit"
-                  >
-                    {perfData.currentMonthProfit >= 0 ? "+" : ""}{symbol}{perfData.currentMonthProfit.toFixed(2)}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {t("revenue")}: {symbol}{perfData.currentMonthRevenue.toFixed(2)} &middot; {t("expenses")}: {symbol}{perfData.currentMonthExpenses.toFixed(2)}
-                  </p>
-                </div>
-              </div>
-
               {(alerts.length > 0 || (!perfLoading && perfData)) && (
                 <div>
                   <h4 className="text-sm font-semibold mb-2">{t("smart_trend_notifications")}</h4>
@@ -543,7 +526,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                       tickMargin={8}
                       className="fill-muted-foreground"
                     />
-                    <YAxis tick={{ fontSize: 12 }} className="fill-muted-foreground" tickFormatter={(v) => `${symbol}${v}`} />
+                    <YAxis tick={{ fontSize: 12 }} className="fill-muted-foreground" tickFormatter={(v) => money(v)} />
                     <Tooltip
                       contentStyle={{
                         backgroundColor: "hsl(var(--card))",
@@ -552,13 +535,13 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                         fontSize: "13px",
                       }}
                       formatter={(value: number, name: string) => [
-                        `${symbol}${value.toFixed(2)}`,
-                        name === "income" ? t("income") : t("expenses"),
+                        money(value),
+                        name === "income" ? t("business_evolution_revenue") : t("expenses"),
                       ]}
                     />
                     <Legend
                       wrapperStyle={{ fontSize: "12px" }}
-                      formatter={(value) => value === "income" ? t("income") : t("expenses")}
+                      formatter={(value) => value === "income" ? t("business_evolution_revenue") : t("expenses")}
                     />
                     <Bar dataKey="income" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="expenses" fill="hsl(var(--destructive))" radius={[4, 4, 0, 0]} />
@@ -594,7 +577,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                   <YAxis
                     tick={{ fontSize: 12 }}
                     className="fill-muted-foreground"
-                    tickFormatter={(v) => `${symbol}${v}`}
+                    tickFormatter={(v) => money(v)}
                   />
                   <Tooltip
                     contentStyle={{
@@ -603,7 +586,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                       borderRadius: "8px",
                       fontSize: "13px",
                     }}
-                    formatter={(value: number) => [`${symbol}${value.toFixed(2)}`, t("revenue")]}
+                    formatter={(value: number) => [money(value), t("business_evolution_revenue")]}
                   />
                   <Line
                     type="monotone"
@@ -698,7 +681,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                     <TableHead className="text-center">{t("order_count")}</TableHead>
                     <TableHead className="text-right">{t("order_value")}</TableHead>
                     <TableHead className="text-right">{t("amount_collected")}</TableHead>
-                    <TableHead className="text-right">{t("outstanding_balance")}</TableHead>
+                    <TableHead className="text-right">{t("report_cohort_due")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -711,13 +694,13 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                         {c.orderCount}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-customer-order-value-${idx}`}>
-                        {symbol}{c.orderValue.toFixed(2)}
+                        {money(c.orderValue)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-customer-collected-${idx}`}>
-                        {symbol}{c.amountCollected.toFixed(2)}
+                        {money(c.amountCollected)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-customer-balance-${idx}`}>
-                        {symbol}{c.outstandingBalance.toFixed(2)}
+                        {money(c.outstandingBalance)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -756,7 +739,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                     <TableHead className="text-center">{t("order_count")}</TableHead>
                     <TableHead className="text-right">{t("order_value")}</TableHead>
                     <TableHead className="text-right">{t("amount_collected")}</TableHead>
-                    <TableHead className="text-right">{t("outstanding_balance")}</TableHead>
+                    <TableHead className="text-right">{t("report_cohort_due")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -772,13 +755,13 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
                         {area.orderCount}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-area-order-value-${idx}`}>
-                        {symbol}{area.orderValue.toFixed(2)}
+                        {money(area.orderValue)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-area-collected-${idx}`}>
-                        {symbol}{area.amountCollected.toFixed(2)}
+                        {money(area.amountCollected)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap" data-testid={`text-area-balance-${idx}`}>
-                        {symbol}{area.outstandingBalance.toFixed(2)}
+                        {money(area.outstandingBalance)}
                       </TableCell>
                     </TableRow>
                   ))}

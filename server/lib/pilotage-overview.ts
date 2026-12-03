@@ -17,12 +17,12 @@ export const overviewSql = {
   trend: `WITH days AS (SELECT generate_series($2::date,$3::date,'1 day')::date AS day)
     SELECT day::text,
     (SELECT COUNT(*) FROM orders o WHERE o.site_id=ANY($1::int[]) AND o.status<>'cancelled' AND (o.entry_date AT TIME ZONE 'UTC' AT TIME ZONE $4)::date=d.day)::int AS orders,
-    (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.site_id=ANY($1::int[]) AND o.status<>'cancelled' AND (p.date AT TIME ZONE 'UTC' AT TIME ZONE $4)::date=d.day)::float8 AS collections
+    (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.site_id=ANY($1::int[]) AND p.method IS DISTINCT FROM 'Client Credit' AND o.status<>'cancelled' AND (p.date AT TIME ZONE 'UTC' AT TIME ZONE $4)::date=d.day)::float8 AS collections
     FROM days d ORDER BY day`,
   sites: `SELECT s.id,s.name,
     (SELECT COUNT(*) FROM orders o WHERE o.site_id=s.id AND o.status NOT IN ('cancelled','delivered'))::int AS pending,
     (SELECT COUNT(*) FROM orders o WHERE o.site_id=s.id AND o.status NOT IN ('cancelled','delivered') AND o.pickup_date::date<$4::date)::int AS overdue,
-    (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.site_id=s.id AND o.status<>'cancelled' AND p.date BETWEEN $2 AND $3)::float8 AS collections
+    (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.site_id=s.id AND p.method IS DISTINCT FROM 'Client Credit' AND o.status<>'cancelled' AND p.date BETWEEN $2 AND $3)::float8 AS collections
     FROM sites s WHERE s.id=ANY($1::int[]) ORDER BY s.name,s.id`,
   memberships: `WITH scoped AS (
     SELECT cs.*,sp.included_weight_kg,sp.included_pieces,sp.max_orders,

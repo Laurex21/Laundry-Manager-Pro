@@ -7,7 +7,7 @@ const analytics = readFileSync(join(root, "client/src/pages/analytics.tsx"), "ut
 const i18n = readFileSync(join(root, "client/src/lib/i18n.ts"), "utf8");
 
 assert.match(analytics, /function CustomerCreditAnalyticsSection/);
-assert.match(analytics, /queryKey: \["\/api\/analytics\/credit-summary"\]/);
+assert.match(analytics, /queryKey: \["\/api\/analytics\/credit-summary", currentSite\?\.id \?\? "all"\]/);
 assert.match(analytics, /data-testid="section-customer-credit-analytics"/);
 assert.match(analytics, /href="\/customers\?filter=credit"/);
 assert.match(analytics, /Button asChild/);

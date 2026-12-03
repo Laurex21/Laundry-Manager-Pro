@@ -1,9 +1,9 @@
-import { reportingDateString, reportingDateRange, shiftReportingDate } from "./reporting-date";
+import { reportingPeriodStart } from "@shared/reporting-period";
+import { reportingDateString, reportingDateRange } from "./reporting-date";
 
 export function decisionRange(period: string, now: Date, timeZone: string) {
   const today = reportingDateString(now, timeZone);
-  const startDay = period === "day" ? today : period === "week" ? shiftReportingDate(today, -6)
-    : period === "year" ? today.slice(0, 4) + "-01-01" : today.slice(0, 7) + "-01";
+  const startDay = reportingPeriodStart(period, today);
   return { ...reportingDateRange(startDay, today, timeZone), startDay, endDay: today, timeZone };
 }
 

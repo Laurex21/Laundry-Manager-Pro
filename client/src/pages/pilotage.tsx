@@ -2,7 +2,7 @@ import { Wallet as CashbookWallet } from "lucide-react";
 import { AccessNotice } from "@/components/access-notice";
 import { ApiResponseError, requireOk } from "@/lib/access-feedback";
 import { Overview360, type OverviewData } from "@/components/pilotage/overview-360";
-import { useCurrency } from "@/hooks/use-currency";
+import { useReportMoney } from "@/hooks/use-report-money";
 import { apiRequest } from "@/lib/queryClient";
 import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -32,7 +32,7 @@ type DailySummary = {
 function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
   const { t, i18n } = useTranslation();
   const { currentSite, canAccess } = useAuth();
-  const symbol = useCurrency(state => state.getSymbol());
+  const money = useReportMoney();
   const managerView = canAccess("reports");
   const { data, isLoading, isError, refetch, error } = useQuery<DailySummary>({
     queryKey: ["/api/pilotage/today", currentSite?.id ?? "all"],
@@ -55,7 +55,6 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
   const reports = reportsQuery.data || [];
   const openReturns = returns.filter((item) => !["rejected", "resolved"].includes(item.returnCase.status)).length;
   const reportsToReview = managerView ? reports.filter((item) => item.report.status === "submitted").length : 0;
-  const money = (value: number) => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 }).format(value) + " " + symbol;
   const overview = useQuery<OverviewData>({
     queryKey: ["/api/pilotage/overview", currentSite?.id ?? "all"],
     queryFn: () => apiRequest("GET", "/api/pilotage/overview").then(response=>response.json()),

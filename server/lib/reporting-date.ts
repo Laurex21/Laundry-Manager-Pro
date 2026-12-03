@@ -66,6 +66,11 @@ export function shiftReportingDate(date: string, days: number): string {
   return shifted.toISOString().slice(0, 10);
 }
 
+export function previousReportingPeriod(firstDay: string, lastDay: string, timeZone: string) {
+  const dayCount = 1 + (Date.parse(lastDay) - Date.parse(firstDay)) / 86400000;
+  return reportingDateRange(shiftReportingDate(firstDay, -dayCount), shiftReportingDate(firstDay, -1), timeZone);
+}
+
 /** Monday of the reporting week containing an ISO date, independent of server TZ. */
 export function reportingWeekStart(date: string): string {
   const match = ISO_DATE_ONLY.exec(date);

@@ -22,12 +22,15 @@ export function aggregateCustomerReportMetrics(input: {
   paymentsAppliedToPeriodOrders: PaymentInput[];
 }): { topCustomers: CustomerReportRow[]; customerAreas: CustomerAreaReportRow[] } {
   const customerById = new Map(input.customers.map((customer) => [customer.id, customer]));
-  const orderIds = new Set(input.periodOrders.map((order) => order.id));
+  const settled = new Map<number, number>();
+  for (const payment of input.paymentsAppliedToPeriodOrders) {
+    settled.set(payment.orderId, (settled.get(payment.orderId) ?? 0) + Number(payment.amount));
+  }
   const metrics = new Map<number, {
     orderCount: number;
     orderValue: number;
     amountCollected: number;
-    paymentsApplied: number;
+    outstandingBalance: number;
   }>();
 
   const getMetrics = (customerId: number) => {
@@ -35,7 +38,7 @@ export function aggregateCustomerReportMetrics(input: {
       orderCount: 0,
       orderValue: 0,
       amountCollected: 0,
-      paymentsApplied: 0,
+      outstandingBalance: 0,
     };
     metrics.set(customerId, existing);
     return existing;
@@ -45,16 +48,11 @@ export function aggregateCustomerReportMetrics(input: {
     const row = getMetrics(order.customerId);
     row.orderCount += 1;
     row.orderValue += Number(order.totalAmount);
+    row.outstandingBalance += Math.max(0, Number(order.totalAmount) - (settled.get(order.id) ?? 0));
   }
 
   for (const payment of input.paymentsReceivedInPeriod) {
     getMetrics(payment.customerId).amountCollected += Number(payment.amount);
-  }
-
-  for (const payment of input.paymentsAppliedToPeriodOrders) {
-    if (orderIds.has(payment.orderId)) {
-      getMetrics(payment.customerId).paymentsApplied += Number(payment.amount);
-    }
   }
 
   const customerRows = Array.from(metrics.entries()).map(([customerId, row]) => ({
@@ -63,7 +61,7 @@ export function aggregateCustomerReportMetrics(input: {
     orderCount: row.orderCount,
     orderValue: row.orderValue,
     amountCollected: row.amountCollected,
-    outstandingBalance: Math.max(0, row.orderValue - row.paymentsApplied),
+    outstandingBalance: row.outstandingBalance,
   }));
 
   const topCustomers = customerRows
