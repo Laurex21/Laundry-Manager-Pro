@@ -202,6 +202,8 @@ export const api = {
       path: '/api/reports/performance',
       responses: {
         200: z.object({
+          hasCurrentData: z.boolean().optional(),
+          hasPreviousData: z.boolean().optional(),
           currentMonthRevenue: z.number(),
           currentMonthExpenses: z.number(),
           currentMonthProfit: z.number(),

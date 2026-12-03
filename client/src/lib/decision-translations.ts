@@ -1,5 +1,11 @@
 export const decisionTranslations = {
   "fr": {
+    "chart_finances": "Finances",
+    "chart_no_data": "Aucune donnée",
+    "chart_view_data": "Voir les données",
+    "comparison_impact": "Effet sur le solde",
+    "comparison_unavailable": "Comparaison indisponible",
+    "comparison_missing_period": "Aucune donnée financière pour {{period}}.",
     "report_filters_done": "Terminé",
     "comparison_previous_week": "Semaine précédente",
     "comparison_selected_week": "Semaine sélectionnée",
@@ -71,6 +77,12 @@ export const decisionTranslations = {
     "decision_year": "Année"
   },
   "en": {
+    "chart_finances": "Finances",
+    "chart_no_data": "No data",
+    "chart_view_data": "View data",
+    "comparison_impact": "Effect on the balance",
+    "comparison_unavailable": "Comparison unavailable",
+    "comparison_missing_period": "No financial data for {{period}}.",
     "report_filters_done": "Done",
     "comparison_previous_week": "Previous week",
     "comparison_selected_week": "Selected week",
@@ -142,6 +154,12 @@ export const decisionTranslations = {
     "decision_year": "Year"
   },
   "pt": {
+    "chart_finances": "Finanças",
+    "chart_no_data": "Sem dados",
+    "chart_view_data": "Ver dados",
+    "comparison_impact": "Efeito no saldo",
+    "comparison_unavailable": "Comparação indisponível",
+    "comparison_missing_period": "Sem dados financeiros para {{period}}.",
     "report_filters_done": "Concluído",
     "comparison_previous_week": "Semana anterior",
     "comparison_selected_week": "Semana selecionada",

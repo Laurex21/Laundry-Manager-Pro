@@ -53,6 +53,13 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
   const revenueChange = data.last30Revenue - data.prev30Revenue;
   const expenseChange = data.last30Expenses - data.prev30Expenses;
   const balanceChange = data.last30Profit - data.prev30Profit;
+  const comparable = data.hasCurrentData !== false && data.hasPreviousData !== false;
+  const impacts = [
+    { key: "collections", label: t("report_collections"), value: revenueChange },
+    { key: "expenses", label: t("report_recorded_expenses"), value: -expenseChange || 0 },
+  ];
+  const scale = Math.max(...impacts.map(impact => Math.abs(impact.value)));
+  const periodValue = (amount: number, hasData?: boolean) => hasData === false ? t("chart_no_data") : money(amount);
   const days = 1 + (Date.parse(selection.end) - Date.parse(selection.start)) / 86_400_000;
   const rows = [
     { name: t("report_collections"), previous: data.prev30Revenue, current: data.last30Revenue },
@@ -67,19 +74,28 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
     <div>
       <p className="text-sm text-muted-foreground">{range(selection)}</p>
       <h2 className="mt-1 text-xl font-semibold sm:text-2xl" data-testid="balance-change">
-        {t(headline, { amount: money(Math.abs(balanceChange)) })}
+        {comparable ? t(headline, { amount: money(Math.abs(balanceChange)) }) : t("comparison_unavailable")}
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">{t("comparison_previous_days", { count: days })} · {range(previousReportingDays(selection.start, selection.end))}</p>
     </div>
-    <div className="border-y py-3">
-      <h3 className="text-sm font-medium">{t("comparison_drivers")}</h3>
-      <dl className="mt-2 grid gap-2 sm:grid-cols-2">
-        {[{ label: t("report_collections"), change: revenueChange }, { label: t("report_recorded_expenses"), change: expenseChange }].map(({ label, change }) =>
-          <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 sm:block">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="font-semibold tabular-nums">{signed(change)}</dd>
-          </div>)}
-      </dl>
+    <div className="border-y py-3" data-testid="balance-impacts">
+      <h3 className="font-semibold">{t("comparison_impact")}</h3>
+      {comparable ? <ul className="mt-3 space-y-3">
+        {impacts.map(({ key, label, value }) => <li key={key} data-testid={`impact-${key}`}>
+          <dl className="flex flex-wrap justify-between gap-x-2 text-sm">
+            <dt>{label}</dt><dd className="font-semibold tabular-nums">{signed(value)}</dd>
+          </dl>
+          <div aria-hidden="true" className="relative mt-1 h-3 rounded-sm bg-muted">
+            <span className="absolute inset-y-0 left-1/2 w-px bg-muted-foreground" />
+            {value !== 0 && <span data-testid="impact-bar" className={`absolute inset-y-0 rounded-sm ${value < 0 ? "right-1/2 bg-amber-700" : "left-1/2 bg-teal-700"}`}
+              style={{ width: `${Math.abs(value) * 50 / scale}%` }} />}
+          </div>
+        </li>)}
+        <li aria-hidden="true" className="text-center text-xs tabular-nums text-muted-foreground">0</li>
+      </ul> : <div className="mt-2 text-sm text-muted-foreground">
+        {data.hasPreviousData === false && <p>{t("comparison_missing_period", { period: range(previousReportingDays(selection.start, selection.end)) })}</p>}
+        {data.hasCurrentData === false && <p>{t("comparison_missing_period", { period: range(selection) })}</p>}
+      </div>}
     </div>
     <details key={reportLink("/analytics", selection)}>
       <summary className="w-fit cursor-pointer py-2 font-medium text-primary">{t("comparison_detail")}</summary>
@@ -87,7 +103,7 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
         {rows.map(row => <section key={row.name} className="py-3">
           <h3 className="text-sm font-semibold">{row.name}</h3>
           <dl className="mt-2 space-y-1 text-sm">
-            {[[previousLabel, money(row.previous)], [selectedLabel, money(row.current)]].map(([label, amount]) =>
+            {[[previousLabel, periodValue(row.previous, data.hasPreviousData)], [selectedLabel, periodValue(row.current, data.hasCurrentData)]].map(([label, amount]) =>
               <div key={label} className="flex flex-wrap justify-between gap-x-2">
                 <dt className="text-muted-foreground">{label}</dt>
                 <dd className="ml-auto text-right font-medium tabular-nums">{amount}</dd>
@@ -104,8 +120,8 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
         </tr></thead>
         <tbody>{rows.map(row => <tr className="border-t" key={row.name}>
           <th scope="row" className="py-2 text-left font-medium">{row.name}</th>
-          <td className="break-words px-1 text-right tabular-nums">{money(row.previous)}</td>
-          <td className="break-words px-1 text-right tabular-nums">{money(row.current)}</td>
+          <td className="break-words px-1 text-right tabular-nums">{periodValue(row.previous, data.hasPreviousData)}</td>
+          <td className="break-words px-1 text-right tabular-nums">{periodValue(row.current, data.hasCurrentData)}</td>
         </tr>)}</tbody>
       </table>
     </details>

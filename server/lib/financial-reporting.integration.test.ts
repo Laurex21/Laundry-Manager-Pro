@@ -61,6 +61,17 @@ try {
   assert.equal(empty.summary.totalRevenueHandled, 0);
   const twoMonths = reportingDateRange("2026-10-31", "2026-11-01", zone);
   assert.deepEqual((await storage.getPerformanceData([1], twoMonths.start, twoMonths.end, zone)).monthlyComparison.map(row => row.income), [300, 18000]);
+  assert.equal(performance.hasCurrentData, true);
+  assert.equal(performance.hasPreviousData, true);
+  const missing = await storage.getPerformanceData([], start, end, zone);
+  assert.equal(missing.hasCurrentData, false);
+  assert.equal(missing.hasPreviousData, false);
+  const zeroDay = reportingDateRange("2026-11-05", "2026-11-05", zone);
+  await pg.exec("INSERT INTO expenditures(site_id,amount,category,description,date) VALUES (1,0,'test','Zero','2026-11-05 09:00')");
+  const zero = await storage.getPerformanceData([1], zeroDay.start, zeroDay.end, zone);
+  assert.equal(zero.hasCurrentData, true);
+  assert.equal(zero.last30Expenses, 0);
+  assert.equal(zero.hasPreviousData, false);
   console.log("Financial reporting passed: collections, settlement, expenses, agency scope, staff, service value and local month boundary.");
 } finally {
   mock.timers.reset();
