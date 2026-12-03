@@ -1,5 +1,8 @@
 // Fixture data for demo mode. No real backend calls are made.
 
+import { previousReportingDays } from "@shared/reporting-period";
+import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
+
 const now = new Date();
 const d = (daysAgo: number) => new Date(now.getTime() - daysAgo * 86400000).toISOString();
 
@@ -297,17 +300,23 @@ const makeDashboard = (siteId?: number | null) => {
   };
 };
 
-// Deterministic daily revenue: sine wave only, no Math.random.
-const DAILY_REVENUE_OFFSETS = [0,4,8,10,8,4,0,-4,-6,-4,0,6,10,12,10,6,2,-2,-4,-2,2,8,12,14,12,8,4,0,-2,0];
-const DAILY_REVENUE = Array.from({ length: 30 }, (_, i) => ({
-  date: d(29 - i).slice(0, 10),
-  revenue: (80000 + Math.round(Math.sin(i / 4) * 30000) + DAILY_REVENUE_OFFSETS[i] * 1000),
-}));
+type DemoPeriod = { start: string; end: string };
 
-const makeReports = (siteId?: number | null) => {
-  const orders = ordersForSite(siteId).filter((order) => order.status !== "cancelled");
-  const expenses = expensesForSite(siteId);
-  const revenue = moneySum(orders);
+const makeReports = (siteId?: number | null, period?: DemoPeriod) => {
+  const localDay = (iso: string) => format(new Date(iso), "yyyy-MM-dd");
+  const inPeriod = (iso: string) => !period || (localDay(iso) >= period.start && localDay(iso) <= period.end);
+  const activeOrders = ordersForSite(siteId).filter(order => order.status !== "cancelled");
+  const orders = activeOrders.filter(order => inPeriod(order.entryDate));
+  const activeIds = new Set(activeOrders.map(order => order.id));
+  const allPayments = paymentsForSite(siteId).filter(payment => activeIds.has(payment.orderId));
+  const payments = allPayments.filter(payment => inPeriod(payment.createdAt));
+  const byDay = new Map<string, number>();
+  for (const payment of payments) {
+    const day = localDay(payment.createdAt);
+    byDay.set(day, (byDay.get(day) ?? 0) + Number(payment.amount));
+  }
+  const expenses = expensesForSite(siteId).filter(expense => inPeriod(expense.date));
+  const revenue = moneySum(payments);
   const expenseTotal = moneySum(expenses);
   const services = servicesForSite(siteId);
 
@@ -316,10 +325,7 @@ const makeReports = (siteId?: number | null) => {
     totalExpenses: expenseTotal,
     netProfit: revenue - expenseTotal,
     totalOrders: orders.length,
-    dailyRevenue: DAILY_REVENUE.map((day, index) => ({
-      ...day,
-      revenue: Math.round(day.revenue * (siteId === 1 ? 0.58 : siteId === 2 ? 0.42 : 1)),
-    })),
+    dailyRevenue: [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, revenue]) => ({ date, revenue })),
     serviceDistribution: services.map((service) => ({
       name: service.name,
       count: orders.filter((order) => order.items.some((item) => item.serviceId === service.id)).length,
@@ -327,46 +333,37 @@ const makeReports = (siteId?: number | null) => {
     topCustomers: customersForSite(siteId).map((customer) => {
       const customerOrders = orders.filter((order) => order.customerId === customer.id);
       const orderValue = moneySum(customerOrders);
+      const collected = (id: number) => moneySum(allPayments.filter(payment => payment.orderId === id));
       return {
         name: customer.name,
         orderCount: customerOrders.length,
         orderValue,
-        amountCollected: orderValue,
-        outstandingBalance: 0,
+        amountCollected: customerOrders.reduce((sum, order) => sum + collected(order.id), 0),
+        outstandingBalance: customerOrders.reduce((sum, order) => sum + Math.max(0, Number(order.totalAmount) - collected(order.id)), 0),
       };
     }).filter((customer) => customer.orderCount > 0),
   };
 };
 
-const makePerformance = (siteId?: number | null) => {
-  const reports = makeReports(siteId);
-  const revenue = reports.totalRevenue;
-  const expenses = reports.totalExpenses;
+const makePerformance = (siteId: number | null, period: DemoPeriod) => {
+  const current = makeReports(siteId, period);
+  const previous = makeReports(siteId, previousReportingDays(period.start, period.end));
   return {
-    currentMonthRevenue: revenue,
-    currentMonthExpenses: expenses,
-    currentMonthProfit: revenue - expenses,
-    last30Revenue: revenue,
-    prev30Revenue: Math.round(revenue * 0.86),
-    last30Expenses: expenses,
-    prev30Expenses: Math.round(expenses * 0.91),
-    last30Profit: revenue - expenses,
-    prev30Profit: Math.round((revenue - expenses) * 0.81),
-    monthlyComparison: [
-      { month: "Fev", income: Math.round(revenue * 0.74), expenses: Math.round(expenses * 0.78) },
-      { month: "Mar", income: Math.round(revenue * 0.83), expenses: Math.round(expenses * 0.84) },
-      { month: "Avr", income: Math.round(revenue * 0.86), expenses: Math.round(expenses * 0.91) },
-      { month: "Mai", income: revenue, expenses },
-    ],
+    currentMonthRevenue: current.totalRevenue, currentMonthExpenses: current.totalExpenses, currentMonthProfit: current.netProfit,
+    last30Revenue: current.totalRevenue, prev30Revenue: previous.totalRevenue,
+    last30Expenses: current.totalExpenses, prev30Expenses: previous.totalExpenses,
+    last30Profit: current.netProfit, prev30Profit: previous.netProfit,
+    monthlyComparison: [],
   };
 };
 
 const makeKpis = (siteId?: number | null) => {
   const reports = makeReports(siteId);
+  const orderValue = moneySum(ordersForSite(siteId).filter(order => order.status !== "cancelled"));
   return {
-    revenue: reports.totalRevenue,
+    revenue: orderValue,
     orders: reports.totalOrders,
-    avgOrderValue: reports.totalOrders ? Math.round(reports.totalRevenue / reports.totalOrders) : 0,
+    avgOrderValue: reports.totalOrders ? Math.round(orderValue / reports.totalOrders) : 0,
     repeatCustomers: reports.topCustomers.filter((customer) => customer.orderCount > 1).length,
     topService: reports.serviceDistribution.sort((a, b) => b.count - a.count)[0]?.name ?? "Lavage & Pliage",
     revenueGrowth: siteId === 2 ? 12.4 : 17.8,
@@ -503,8 +500,40 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   if (path === "/api/analytics/performance-score") return { score: 82, label: "Good" };
 
   // Reports
-  if (path === "/api/reports") return makeReports(selectedSiteId);
-  if (path === "/api/reports/performance") return makePerformance(selectedSiteId);
+  if (path === "/api/reports/garment-controls") return { items: [], total: 0, page: 1, pageSize: 50 };
+  if (["/api/reports", "/api/reports/performance", "/api/reports/business-evolution"].includes(path)) {
+    const params = new URLSearchParams(url.split("?")[1]);
+    const today = format(now, "yyyy-MM-dd");
+    const period = { start: params.get("start") ?? today.slice(0, 7) + "-01", end: params.get("end") ?? today };
+    const site = params.get("site");
+    const scope = !site || site === "current" ? selectedSiteId : site === "all" ? null : Number(site);
+    if (path === "/api/reports/business-evolution") {
+      const unit = params.get("granularity");
+      const first = parseISO(period.start);
+      const iso = (date: Date) => format(date, "yyyy-MM-dd");
+      const orders = ordersForSite(scope).filter(order => order.status !== "cancelled");
+      const firstVisits = new Map<number, string>();
+      for (const order of orders) {
+        const day = iso(parseISO(order.entryDate));
+        if (day < (firstVisits.get(order.customerId) ?? "9999")) firstVisits.set(order.customerId, day);
+      }
+      let cursor = unit === "week" ? startOfWeek(first, { weekStartsOn: 1 }) :
+        unit === "month" ? parseISO(period.start.slice(0, 7) + "-01") : first;
+      const items = [];
+      while (iso(cursor) <= period.end) {
+        const next = unit === "month" ? addMonths(cursor, 1) : addDays(cursor, unit === "week" ? 7 : 1);
+        const start = iso(cursor) < period.start ? period.start : iso(cursor);
+        const end = iso(addDays(next, -1)) > period.end ? period.end : iso(addDays(next, -1));
+        const report = makeReports(scope, { start, end });
+        items.push({ period: iso(cursor), customersServed: report.topCustomers.length,
+          newCustomers: [...firstVisits.values()].filter(day => day >= start && day <= end).length,
+          revenue: report.totalRevenue, expenses: report.totalExpenses, profit: report.netProfit });
+        cursor = next;
+      }
+      return { ...period, granularity: unit, items };
+    }
+    return path === "/api/reports" ? makeReports(scope, period) : makePerformance(scope, period);
+  }
 
   // Machines
   if (path === "/api/machines") return machinesForSite(selectedSiteId);

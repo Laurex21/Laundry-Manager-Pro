@@ -1,3 +1,6 @@
+import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
+import { todayForReport } from "@/lib/report-selection";
+import { ComparisonFigures, PeriodComparison } from "@/components/period-comparison";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
 import { apiRequest } from "@/lib/queryClient";
@@ -23,23 +26,28 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 
 export default function Analytics() {
   const { t } = useTranslation();
-  const { hasFeature } = useAuth();
+  const { hasFeature, canAccess } = useAuth();
+  const search = useSearch();
 
   if (!hasFeature("analytics")) {
     return <UpgradePrompt title={t("analytics_kpis")} description={t("analytics_upgrade_description")} requiredPlan="Pro" />;
   }
 
+  if (canAccess("reports") && new URLSearchParams(search).get("view") === "comparison") {
+    return <PeriodComparison search={search} />;
+  }
   return <AnalyticsContent />;
 }
 
 function AnalyticsContent() {
   const { t } = useTranslation();
-  const [period, setPeriod] = useState("month");
+  const [period, setPeriod] = useState<ReportingPeriod>("month");
   const requestedView=new URLSearchParams(useSearch()).get("view");
   const [view, setView] = useState<"executive" | "customers" | "operations" | "advanced">(requestedView === "customers" ? "customers" : "executive");
   useEffect(()=>{if(requestedView === "customers") setView("customers");},[requestedView]);
 
-  const { currentSite } = useAuth();
+  const { currentSite, canAccess } = useAuth();
+  const today = todayForReport();
 
   return (
     <div className="space-y-5 page-fade-in" data-testid="analytics-page-redesign">
@@ -64,6 +72,12 @@ function AnalyticsContent() {
         ))}
       </div>
 
+      {view === "executive" && canAccess("reports") && (
+        <ComparisonFigures summaryOnly selection={{
+          start: reportingPeriodStart(period, today), end: today, site: String(currentSite?.id ?? "all"),
+          preset: period, granularity: "day",
+        }} />
+      )}
       {view === "executive" && <ExecutiveDecisionCockpit period={period} />}
       {view === "customers" && <div className="space-y-6"><CustomerCreditAnalyticsSection /><CustomerBehaviorSection period={period} /></div>}
       {view === "operations" && <div className="space-y-6"><p className="text-sm text-muted-foreground">{t("report_operations_scope")}</p><ProductionDelaysSection /><WasteSection /></div>}

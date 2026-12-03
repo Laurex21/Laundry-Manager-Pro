@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { previousReportingDays } from "@shared/reporting-period";
 import {
   formatReportingDay,
   getOrderReportingDate,
@@ -9,6 +10,9 @@ import {
   reportingWeekStart,
   validReportingTimeZone,
 } from "./reporting-date";
+
+assert.deepEqual(previousReportingDays("2026-12-01", "2026-12-02"), { start: "2026-11-29", end: "2026-11-30" });
+assert.deepEqual(previousReportingDays("2024-03-01", "2024-03-01"), { start: "2024-02-29", end: "2024-02-29" });
 
 const mayStart = parseLocalDateParam("2026-05-01", new Date("2026-01-01"));
 const mayEnd = parseLocalDateParam("2026-05-31", new Date("2026-01-01"), true);
