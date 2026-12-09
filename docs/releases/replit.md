@@ -7,7 +7,7 @@ Les téléchargements Android et le cadrage nom/logo ont été validés sur Tecn
 La variable **de production** `NODE_OPTIONS` doit conserver :
 
 ```
---require=./scripts/replit-release-anchor.cjs --require=./scripts/replit-superadmin-release-anchor.cjs --require=./scripts/replit-starter-release-anchor.cjs --require=./scripts/replit-team-invitation-anchor.cjs --require=./scripts/replit-phone-login-anchor.cjs --require=./scripts/replit-multicountry-payments-anchor.cjs
+--require=./scripts/replit-release-anchor.cjs --require=./scripts/replit-superadmin-release-anchor.cjs --require=./scripts/replit-starter-release-anchor.cjs --require=./scripts/replit-team-invitation-anchor.cjs --require=./scripts/replit-phone-login-anchor.cjs --require=./scripts/replit-multicountry-payments-anchor.cjs --require=./scripts/replit-agency-receipt-anchor.cjs
 ```
 
 Ce réglage vit dans Publishing → Adjust settings → Production app secrets, hors du dépôt. Préserver les autres options Node existantes. Une ancienne version sans l’un de ces fichiers échoue avant de démarrer, même si elle possède d'anciens scripts de compilation. Ne pas retirer cette option pour contourner un échec de publication. Les ancres ne font aucun accès Git ou réseau au démarrage du serveur.
@@ -29,6 +29,12 @@ la publication si elle propose une migration storefront non validée.
 4. Vérifier `/build-manifest.json` en production : `commit` doit correspondre à la révision prévue et les versions de `receiptReleaseGuard`, `superadminReleaseGuard`, `starterBrandingReleaseGuard`, `teamInvitationReleaseGuard`, `phoneLoginReleaseGuard` et `multiCountryPaymentsReleaseGuard` doivent valoir `1`. Les journaux `Receipt release anchor active`, `Superadmin release anchor active` et `Starter branding release anchor active` confirment le chargement des protections au démarrage. Vérifier un PDF, l'arrêt de l'icône, le nom et le logo.
 
 Le contrôle accepte aussi les branches récentes qui contiennent les correctifs. Il ne valide pas automatiquement leurs autres changements. Pour revenir sur un autre problème, faire un nouveau commit de revert au-dessus de la version protégée ; ne pas republier un ancien instantané.
+
+## Protection de la facture par agence
+
+Le contrôle de compilation exige le commit fusionné `94fc29194616d4ee71bc56cee2a64920156b3e4f` (PR #136). Le test des invitations d’équipe exécuté par la compilation couvre la facture au premier essai et le retrait d’accès. Le manifeste doit déclarer `agencyReceiptReleaseGuard` en version 1 pour ce même seuil et pour le commit compilé. Le préchargement de production refuse un manifeste sans ce contrôle et journalise `Agency receipt release anchor active` au démarrage.
+
+Avant d’activer le réglage en production, exécuter `node --test scripts/agency-receipt-release.test.mjs`. Il utilise le vrai parent de la PR #136 dans un dossier temporaire et vérifie que Node bloque son démarrage avec la configuration de préchargement. Conserver ce réglage pour les futures publications.
 
 ## Faire évoluer les reçus
 

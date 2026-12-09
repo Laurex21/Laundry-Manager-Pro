@@ -4,6 +4,8 @@ import { execFileSync } from "child_process";
 import { rm, readFile, writeFile } from "fs/promises";
 // @ts-expect-error Dependency-free guard is also used by Node before installation.
 import { verifyReceiptRelease } from "../scripts/verify-receipt-release.mjs";
+// @ts-expect-error Dependency-free verifier shared with the release tests.
+import { verifyAgencyReceiptRelease } from "../scripts/verify-agency-receipt-release.mjs";
 // @ts-expect-error Release guard is shared with its Node test runner.
 import { verifySuperadminRelease } from "../scripts/verify-superadmin-release.mjs";
 
@@ -50,6 +52,7 @@ const allowlist = [
 ];
 
 async function buildAll() {
+  const agencyReceiptReleaseGuard = verifyAgencyReceiptRelease();
   const payments = verifyPaymentsRelease();
   const receiptReleaseGuard = verifyReceiptRelease();
   const superadminReleaseGuard = verifySuperadminRelease();
@@ -96,6 +99,7 @@ async function buildAll() {
       {
         commit,
         receiptReleaseGuard,
+        agencyReceiptReleaseGuard,
         superadminReleaseGuard,
         starterBrandingReleaseGuard,
         teamInvitationReleaseGuard,

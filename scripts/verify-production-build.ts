@@ -6,6 +6,8 @@ import starterAnchor from "./replit-starter-release-anchor.cjs";
 // @ts-expect-error Shared dependency-free runtime verifier.
 import invitationAnchor from "./replit-team-invitation-anchor.cjs";
 // @ts-expect-error Shared dependency-free runtime verifier.
+import agencyReceiptAnchor from "./replit-agency-receipt-anchor.cjs";
+// @ts-expect-error Shared dependency-free runtime verifier.
 import phoneLoginAnchor from "./replit-phone-login-anchor.cjs";
 
 // @ts-expect-error Shared dependency-free runtime verifier.
@@ -61,6 +63,7 @@ async function verifyProductionBuild() {
       manifest.superadminReleaseGuard.commit !== manifest.commit) {
     throw new Error("Production build verification failed: superadmin release guard is missing.");
   }
+  agencyReceiptAnchor.verifyAgencyReceiptManifest(manifest);
   starterAnchor.verifyStarterManifest(manifest);
   invitationAnchor.verifyInvitationManifest(manifest);
   phoneLoginAnchor.verifyPhoneLoginManifest(manifest);
