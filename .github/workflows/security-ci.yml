@@ -60,6 +60,7 @@ jobs:
       - run: npm run test:admin-capacity
       - run: npm run test:receipt-release
       - run: npm run verify:receipt-release
+      - run: node --test scripts/agency-receipt-release.test.mjs
       - run: npm run test:receipt-export
       - run: npm run test:order-access-feedback
       - run: npm run test:order-integrity
