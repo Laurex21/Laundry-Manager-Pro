@@ -615,10 +615,12 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
         .innerJoin(services, eq(subscriptionPlanServices.serviceId, services.id))
         .innerJoin(sites, eq(services.siteId, sites.id))
         .where(and(eq(subscriptionPlanServices.subscriptionPlanId, plan.id), eq(sites.organisationId, organisationId)));
-      const [subscriber] = await db.select({ value: count() }).from(customerSubscriptions).where(and(
-        eq(customerSubscriptions.organisationId, organisationId), eq(customerSubscriptions.subscriptionPlanId, plan.id),
-        eq(customerSubscriptions.status, "active"),
-      ));
+      const [subscriber] = await db.select({ value: count() }).from(customerSubscriptions)
+        .innerJoin(customers, eq(customers.id, customerSubscriptions.customerId)).where(and(
+          eq(customerSubscriptions.organisationId, organisationId), eq(customerSubscriptions.subscriptionPlanId, plan.id),
+          eq(customerSubscriptions.status, "active"),
+          ...(req.customTeamSite ? [eq(customers.siteId, req.customTeamSite)] : []),
+        ));
       return { ...plan, services: included, subscriberCount: subscriber.value };
     }));
     res.json(result);

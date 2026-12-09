@@ -882,7 +882,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
 
 function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: any) => void; correctionOrder?: any }) {
   const { t, i18n } = useTranslation();
-  const { isOwner, currentSite, allSites, planSlug, canWrite } = useAuth();
+  const { isOwner, currentSite, allSites, planSlug, canWrite, canAccess } = useAuth();
   const { mutate: createOrder, isPending: isOrderPending } = useCreateOrder();
   const { mutate: createCustomer, isPending: isCustomerPending } = useCreateCustomer();
   const { toast } = useToast();
@@ -890,6 +890,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   const { data: services } = useServices();
   const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({
     queryKey: ["/api/customer-subscription-summaries"],
+    enabled: canAccess("memberships"),
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -1081,7 +1082,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       if (!r.ok) throw new Error("Unable to load subscription");
       return r.json();
     },
-    enabled: !!watchedCustomerId,
+    enabled: !!watchedCustomerId && canWrite("memberships"),
     staleTime: 0,
     refetchOnMount: "always",
   });

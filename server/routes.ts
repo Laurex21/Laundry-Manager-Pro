@@ -334,7 +334,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const siteId = resolveWriteSiteId(req);
       if (!siteId) throw new StorefrontError(400, "Sélectionnez une agence pour ouvrir sa boutique.");
       const role = await effectiveSiteRole(req, siteId);
-      if (role !== "owner" && role !== "manager") throw new StorefrontError(403, "Accès réservé au propriétaire ou au responsable de cette agence.");
+      if (role !== "owner" && role !== "manager" && !(role === "custom" && (req as any).customTeamSite === siteId)) throw new StorefrontError(403, "Accès réservé au propriétaire ou au responsable de cette agence.");
       return { siteId, organisationId: Number((req as any).organisationId), userId: (req.session as any).userId };
     },
   });

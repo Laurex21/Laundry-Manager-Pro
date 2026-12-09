@@ -95,7 +95,7 @@ export default function CustomerDetail() {
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { userRole, hasFeature } = useAuth();
+  const { userRole, hasFeature, canAccess } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const symbol = getSymbol();
@@ -243,7 +243,7 @@ export default function CustomerDetail() {
           >
             <MessageCircle className="w-4 h-4 mr-1.5" /> WhatsApp
           </Button>
-          {hasFeature("analytics")&&<Button variant="outline" size="sm" asChild><Link href={`/customer-follow-ups/${customer.id}`}>{i18n.language.startsWith("fr")?"Suivi des relances":"Follow-up history"}</Link></Button>}
+          {canAccess("customerFollowUps") && hasFeature("analytics")&&<Button variant="outline" size="sm" asChild><Link href={`/customer-follow-ups/${customer.id}`}>{i18n.language.startsWith("fr")?"Suivi des relances":"Follow-up history"}</Link></Button>}
           <a href={callLink}>
             <Button variant="outline" size="sm" data-testid="button-call">
               <Phone className="w-4 h-4 mr-1.5" /> {t("call")}
@@ -520,7 +520,7 @@ export default function CustomerDetail() {
           </Card>
         </TabsContent>
         <TabsContent value="membership">
-          <CustomerMembershipTab customerId={customerId} />
+          {canAccess("memberships") && <CustomerMembershipTab customerId={customerId} />}
         </TabsContent>
         <TabsContent value="credit">
           <CustomerCreditTab customerId={customerId} />

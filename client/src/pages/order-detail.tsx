@@ -105,7 +105,7 @@ export default function OrderDetail() {
   const { getSymbol } = useCurrency();
   const symbol = getSymbol();
   const { toast } = useToast();
-  const { isOwner, userRole, user, hasFeature, canWrite, currentSite, allSites, planSlug } = useAuth();
+  const { isOwner, userRole, user, hasFeature, canAccess, canWrite, currentSite, allSites, planSlug } = useAuth();
   const { data: settings } = useQuery<any>({ queryKey: ["/api/settings", planSlug] });
   const { data: machines } = useQuery<any[]>({ queryKey: ["/api/machines"], enabled: !!user && hasFeature("machines") && !historicalSite(user, order?.siteId) });
   const isManager = userRole === "manager" || isOwner;
@@ -925,8 +925,13 @@ export default function OrderDetail() {
         </Card>
       </div>
 
-      {order.status === "delivered" && (
-        <PostDeliveryReturnPanel orderId={orderId} garments={order.garmentItems || []} isManager={isManager} />
+      {order.status === "delivered" && (userRole !== "custom" || canAccess("qualityOperations")) && (
+        <PostDeliveryReturnPanel
+          orderId={orderId}
+          garments={order.garmentItems || []}
+          isManager={isManager || (userRole === "custom" && canWrite("qualityOperations"))}
+          readOnly={userRole === "custom" && !canWrite("qualityOperations")}
+        />
       )}
 
       {order.statusHistory && order.statusHistory.length > 0 && (
