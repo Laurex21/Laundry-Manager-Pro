@@ -24,6 +24,7 @@ export function SaasNotice() {
   const fr=i18n.language.startsWith('fr');
   const banner=saas?businessTrialBanner(saas,now):null;
   const reminder = saas && isOwner ? subscriptionReminder(saas, now) : null;
+  if(user?.agencyAccessRevoked)return null;
   if((user as any)?.saasSuspended)return <div role="alert" className="m-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">{fr?'Votre accès est suspendu par l’abonnement de l’entreprise. Contactez le propriétaire.':'Your access is suspended by the business subscription. Contact the owner.'}</div>;
   if(!saas)return null;
   const archived=(user as any)?.currentSite && !saas.activeSiteIds.includes((user as any).currentSite.id);

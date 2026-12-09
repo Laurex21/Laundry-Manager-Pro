@@ -533,10 +533,21 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
   app.get("/api/orders/:id/subscriber-receipt", isAuthenticated, async (req: any, res) => {
     const organisationId = await organisationIdFor(req); const orderId = Number(req.params.id);
     if (!organisationId) return res.status(403).json({ message: "Organisation required" });
-    const siteId = selectedSiteId(req);
-    if (!siteId) return res.status(400).json({ message: "Select a specific site before opening a subscriber receipt" });
-    const [row] = await db.select({ order: orders, customer: customers, transaction: subscriptionTransactions, subscription: customerSubscriptions, plan: subscriptionPlans, card: membershipCards }).from(orders).innerJoin(sites, and(eq(orders.siteId, sites.id), eq(sites.organisationId, organisationId))).innerJoin(customers, eq(orders.customerId, customers.id)).innerJoin(subscriptionTransactions, eq(subscriptionTransactions.orderId, orders.id)).innerJoin(customerSubscriptions, and(eq(subscriptionTransactions.customerSubscriptionId, customerSubscriptions.id), eq(customerSubscriptions.organisationId, organisationId))).innerJoin(subscriptionPlans, and(eq(customerSubscriptions.subscriptionPlanId, subscriptionPlans.id), eq(subscriptionPlans.organisationId, organisationId))).leftJoin(membershipCards, eq(membershipCards.customerSubscriptionId, customerSubscriptions.id)).where(and(eq(orders.id, orderId), eq(orders.siteId, siteId))).limit(1);
-    if (!row) return res.status(404).json({ message: "No subscription coverage for this order; use the standard receipt" });
+    const [row] = await db.select({
+      siteId: sites.id, order: orders, customer: customers, transaction: subscriptionTransactions,
+      subscription: customerSubscriptions, plan: subscriptionPlans, card: membershipCards,
+    }).from(orders)
+      .innerJoin(sites, and(eq(orders.siteId, sites.id), eq(sites.organisationId, organisationId)))
+      .innerJoin(customers, eq(orders.customerId, customers.id))
+      .leftJoin(subscriptionTransactions, eq(subscriptionTransactions.orderId, orders.id))
+      .leftJoin(customerSubscriptions, and(eq(subscriptionTransactions.customerSubscriptionId, customerSubscriptions.id), eq(customerSubscriptions.organisationId, organisationId)))
+      .leftJoin(subscriptionPlans, and(eq(customerSubscriptions.subscriptionPlanId, subscriptionPlans.id), eq(subscriptionPlans.organisationId, organisationId)))
+      .leftJoin(membershipCards, eq(membershipCards.customerSubscriptionId, customerSubscriptions.id))
+      .where(and(eq(orders.id, orderId), inArray(sites.id, req.authorizedSiteIds))).limit(1);
+    if (!row) return res.status(403).json({ message: "Order unavailable" });
+    if (!row.transaction) return res.status(404).json({ message: "No subscription coverage for this order; use the standard receipt" });
+    if (!row.subscription || !row.plan) return res.status(403).json({ message: "Subscription unavailable" });
+    const { siteId } = row;
     const items = await db.select({ serviceName: services.name, quantity: orderItems.quantity, unitPrice: orderItems.priceAtOrder }).from(orderItems).innerJoin(services, eq(orderItems.serviceId, services.id)).innerJoin(sites, and(eq(services.siteId, sites.id), eq(sites.organisationId, organisationId))).where(eq(orderItems.orderId, orderId));
     const garments = await db.select({ itemName: garmentItems.itemName, quantity: garmentItems.quantity, color: garmentItems.color }).from(garmentItems).where(eq(garmentItems.orderId, orderId));
     const siteOrders = await db.select({ id: orders.id }).from(orders).where(eq(orders.siteId, siteId)).orderBy(asc(orders.createdAt), asc(orders.id));

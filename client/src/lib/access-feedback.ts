@@ -22,6 +22,7 @@ export function accessCopy(language: string) {
     premium: 'Ces analyses sont disponibles avec Pro et Business. Passez à une formule supérieure pour suivre vos clients à risque et vos délais de retrait.',
     owner: 'Contactez le propriétaire pour changer de formule ou de boutique.',
     forbidden: 'Votre rôle ne permet pas cette action. Contactez le propriétaire de la boutique.',
+    revoked: 'Vous n’avez plus accès à cette agence',
     suspended: 'Votre accès est suspendu par l’abonnement de l’entreprise. Contactez le propriétaire.',
     login: 'Votre session a expiré. Reconnectez-vous avant de réessayer.',
     invalid: 'Le changement demandé n’est pas valide. Vérifiez le statut et les informations de la commande.',
@@ -35,6 +36,7 @@ export function accessCopy(language: string) {
     active: 'Voltar a uma loja ativa', business: 'Conhecer o Business', plans: 'Ver Pro e Business',
     premium: 'Estas análises estão disponíveis com Pro e Business. Mude de plano para acompanhar clientes em risco e atrasos nas retiradas.',
     owner: 'Contacte o proprietário para mudar de plano ou de loja.', forbidden: 'O seu perfil não permite esta ação. Contacte o proprietário.',
+    revoked: 'Já não tem acesso a esta agência',
     suspended: 'O seu acesso foi suspenso pela assinatura da empresa. Contacte o proprietário.',
     login: 'A sua sessão expirou. Inicie sessão novamente.', invalid: 'A alteração não é válida. Verifique o estado e os dados do pedido.',
     missing: 'Este pedido não foi encontrado ou já não está acessível.', conflict: 'O pedido mudou. Atualize a página antes de tentar novamente.',
@@ -45,6 +47,7 @@ export function accessCopy(language: string) {
     active: 'Return to an active site', business: 'Discover Business', plans: 'View Pro and Business',
     premium: 'These analyses are available with Pro and Business. Upgrade to track at-risk customers and overdue pickups.',
     owner: 'Contact the owner to change plans or sites.', forbidden: 'Your role does not allow this action. Contact the site owner.',
+    revoked: 'You no longer have access to this agency',
     suspended: 'Your access is suspended by the business subscription. Contact the owner.',
     login: 'Your session has expired. Sign in again before retrying.', invalid: 'This change is invalid. Check the order status and details.',
     missing: 'This order was not found or is no longer accessible.', conflict: 'The order has changed. Refresh the page before retrying.',
@@ -52,10 +55,11 @@ export function accessCopy(language: string) {
     load: 'These analyses are temporarily unavailable. Please try again later.', updated: 'Status updated', error: 'Action unavailable', number: 'Order number',
   };
 }
-export function failureKind(error: unknown): 'historical' | 'premium' | 'suspended' | 'login' | 'forbidden' | 'invalid' | 'missing' | 'conflict' | 'failure' {
+export function failureKind(error: unknown): 'historical' | 'premium' | 'revoked' | 'suspended' | 'login' | 'forbidden' | 'invalid' | 'missing' | 'conflict' | 'failure' {
   if (!(error instanceof ApiResponseError)) return 'failure';
   if (error.status === 403 && error.code === 'SAAS_SITE_READ_ONLY') return 'historical';
   if (error.status === 403 && error.code === 'SAAS_FEATURE_REQUIRED') return 'premium';
+  if (error.status === 403 && error.code === 'AGENCY_ACCESS_REVOKED') return 'revoked';
   if (error.status === 403 && error.code === 'SAAS_STAFF_SUSPENDED') return 'suspended';
   return error.status === 401 ? 'login' : error.status === 403 ? 'forbidden' : error.status === 404 ? 'missing' : error.status === 409 ? 'conflict' : [400,422].includes(error.status) ? 'invalid' : 'failure';
 }

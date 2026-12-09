@@ -16,7 +16,7 @@ process.env.XPRESSPRO_AUTOMATIC_MAINTENANCE_SUSPENDED = "true";
 const pg = new PGlite();
 const testDb = drizzle(pg, { schema });
 const { db, pool } = await import("../db");
-for (const method of ["select", "insert", "update", "transaction"] as const) {
+for (const method of ["select", "insert", "update", "delete", "execute", "transaction"] as const) {
   Object.assign(db, { [method]: testDb[method].bind(testDb) });
 }
 const { storage } = await import("../storage");
@@ -189,6 +189,79 @@ try {
   assert.equal(customTeamRoute(orderOnly, "POST", "/api/orders", { advancePayment: "2,50" }), false);
   assert.equal(customTeamRoute(orderOnly, "PATCH", "/api/orders/2/status", { paymentStatus: "unpaid" }), false);
   assert.equal(customTeamRoute(null, "POST", "/api/payments", {}), false);
+  // The invoice and the open order share the authenticated reader's agency scope.
+  const fixtureQuery = (sql: string, values?: any[]) => pg.query(sql, values);
+  Object.assign(pool, { query: fixtureQuery, connect: async () => ({ query: fixtureQuery, release() {} }) });
+  await pg.query("UPDATE users SET organisation_id = 100, current_site_id = 11 WHERE id = $1", [scope.invitedBy]);
+  await testDb.insert(schema.legalAcceptances).values({ userId: scope.invitedBy, termsVersion, privacyVersion, cookieVersion, documentHash, source: "test" });
+  const [buyer] = await testDb.insert(schema.customers).values({ name: "Client démo", phone: "00000000", address: "", siteId: 10 }).returning();
+  const [covered, standard] = await testDb.insert(schema.orders).values([
+    { siteId: 10, customerId: buyer.id, orderReference: "DEV-ABONNE" },
+    { siteId: 10, customerId: buyer.id, orderReference: "DEV-STANDARD" },
+  ]).returning();
+  const [plan] = await testDb.insert(schema.subscriptionPlans).values({
+    organisationId: 100, name: "Formule démo", billingCycle: "monthly", durationDays: 30, recurringPrice: "100",
+  }).returning();
+  const [subscription] = await testDb.insert(schema.customerSubscriptions).values({
+    organisationId: 100, customerId: buyer.id, membershipNumber: "DEV-1", subscriptionPlanId: plan.id, startDate: "2026-12-01", expiryDate: "2026-12-31",
+  }).returning();
+  await testDb.insert(schema.subscriptionTransactions).values({ customerSubscriptionId: subscription.id, orderId: covered.id, amountCovered: "100" });
+
+  async function readRoute(session: { userId: string; currentSiteId: number | null }, path: string, id = covered.id) {
+    const route = app.router.stack.find((layer: any) => layer.route?.path === path && layer.route.methods.get).route;
+    const req = { session, path: path.replace(":id", String(id)), method: "GET", params: { id: String(id) }, query: { format: "a4" } };
+    let status = 200, body: any;
+    const res = { status(n: number) { status = n; return this; }, sendStatus(n: number) { status = n; }, json(v: any) { body = v; }, type() { return this; }, send(v: string) { body = v; } };
+    for (const layer of route.stack) {
+      let next = false;
+      await layer.handle(req, res, () => { next = true; });
+      if (!next) break;
+    }
+    return { status, body };
+  }
+  const receiptPath = "/api/orders/:id/subscriber-receipt";
+  const authPath = "/api/auth/user";
+  const orderPath = "/api/orders/:id";
+  const ownerSession = { userId: scope.invitedBy, currentSiteId: null as number | null };
+  for (const selected of [null, 11, 10]) {
+    ownerSession.currentSiteId = selected;
+    assert.equal((await readRoute(ownerSession, authPath)).body.currentSiteId, selected);
+    assert.equal((await readRoute(ownerSession, orderPath)).status, 200);
+    const invoice = await readRoute(ownerSession, receiptPath);
+    assert.equal(invoice.status, 200);
+    assert.match(invoice.body, /DEV-ABONNE/);
+    assert.equal((await readRoute(ownerSession, receiptPath, standard.id)).status, 404);
+    assert.equal(ownerSession.currentSiteId, selected);
+  }
+  assert.equal((await platform("patch", updatePath, memberParams, { role: "custom", accessProfile: reader })).status, 204);
+  assert.equal((await readRoute(session, receiptPath)).status, 200);
+  await storage.removeSiteMember(10, cash.id);
+  assert.equal((await readRoute(session, orderPath)).body.code, "AGENCY_ACCESS_REVOKED");
+  assert.equal((await readRoute(session, receiptPath)).status, 403);
+  const remaining = (await readRoute(session, authPath)).body;
+  assert.equal(remaining.agencyAccessRevoked, false);
+  assert.equal(remaining.currentSite.id, 11);
+  await storage.removeSiteMember(11, cash.id);
+  const revoked = (await readRoute(session, authPath)).body;
+  assert.equal(revoked.agencyAccessRevoked, true);
+  assert.equal(revoked.saasSuspended, false);
+  assert.equal(revoked.currentSite, null);
+  for (const path of [orderPath, receiptPath]) {
+    const denied = await readRoute(session, path);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.message, "Vous n’avez plus accès à cette agence");
+  }
+  // A removed employee also disappears from activeStaffIds on a billed organisation.
+  // The absence of the agency assignment must take precedence over that plan flag.
+  delete process.env.SAAS_DEFERRED_ORGANISATION_IDS;
+  process.env.SAAS_BUSINESS_LAUNCH_ENABLED = "true";
+  const withPlan = (await readRoute(session, authPath)).body;
+  assert.ok(withPlan.saas);
+  assert.ok(!withPlan.saas.activeStaffIds.includes(cash.id));
+  assert.equal(withPlan.agencyAccessRevoked, true);
+  assert.equal(withPlan.saasSuspended, false);
+  assert.equal((await readRoute(session, receiptPath)).body.code, "AGENCY_ACCESS_REVOKED");
+  console.log("First-request subscriber receipt, standard fallback, session agency and revoked staff verified.");
   const migrationSql = readFileSync(new URL("../../migrations/20261130_team_access_profiles.sql", import.meta.url), "utf8");
   await pg.exec(migrationSql);
   await pg.exec(migrationSql);
