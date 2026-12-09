@@ -162,13 +162,13 @@ export default function MembershipPlansPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
       setFieldError(null);
       setOpen(false);
-      toast({ title: editing ? "Plan updated" : "Plan created" });
+      toast({ title: editing ? t("membership_plan_updated") : t("membership_plan_created") });
     },
     onError: (e: Error) => {
       const error = friendlyError(e);
       setFieldError(error);
       toast({
-        title: "Could not save plan",
+        title: t("membership_could_not_save_plan"),
         description: error.field
           ? `${error.field}: ${error.message}`
           : error.message,
@@ -196,12 +196,12 @@ export default function MembershipPlansPage() {
       setPendingAction(null);
       toast({
         title:
-          variables.status === "active" ? "Plan restored" : "Plan archived",
+          variables.status === "active" ? t("membership_plan_restored") : t("membership_plan_archived"),
       });
     },
     onError: (e: Error) =>
       toast({
-        title: "Could not update plan",
+        title: t("membership_could_not_update_plan"),
         description: e.message,
         variant: "destructive",
       }),
@@ -212,11 +212,11 @@ export default function MembershipPlansPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
       setPendingAction(null);
-      toast({ title: "Plan deleted" });
+      toast({ title: t("membership_plan_deleted") });
     },
     onError: (e: Error) =>
       toast({
-        title: "Could not delete plan",
+        title: t("membership_could_not_delete_plan"),
         description: e.message,
         variant: "destructive",
       }),
@@ -418,7 +418,7 @@ export default function MembershipPlansPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={`Duplicate ${plan.name}`}
+                      aria-label={t("membership_duplicate_named", { name: plan.name })}
                       onClick={() => duplicate.mutate(plan.id)}
                     >
                       <Copy className="h-4 w-4" aria-hidden="true" />
@@ -428,7 +428,7 @@ export default function MembershipPlansPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`Actions for ${plan.name}`}
+                          aria-label={t("membership_actions_named", { name: plan.name })}
                         >
                           <MoreHorizontal
                             className="h-4 w-4"
@@ -439,8 +439,8 @@ export default function MembershipPlansPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>
                           {plan.subscriberCount > 0
-                            ? "Move active subscribers before archiving or deleting"
-                            : "Plan actions"}
+                            ? t("membership_transfer_before_archive")
+                            : t("membership_plan_actions")}
                         </DropdownMenuLabel>
                         {plan.status === "archived" ? (
                           <DropdownMenuItem
@@ -451,7 +451,7 @@ export default function MembershipPlansPage() {
                               })
                             }
                           >
-                            Restore to active
+                            {t("membership_restore_to_active")}
                           </DropdownMenuItem>
                         ) : (
                           <DropdownMenuItem
@@ -460,7 +460,7 @@ export default function MembershipPlansPage() {
                               setPendingAction({ plan, type: "archive" })
                             }
                           >
-                            Archive plan
+                            {t("membership_archive_plan")}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem
@@ -470,7 +470,7 @@ export default function MembershipPlansPage() {
                             setPendingAction({ plan, type: "delete" })
                           }
                         >
-                          Delete plan
+                          {t("membership_delete_plan")}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -483,7 +483,7 @@ export default function MembershipPlansPage() {
             <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>
-                  {editing ? "Edit Plan" : t("new_plan")}
+                  {editing ? t("membership_edit_plan") : t("new_plan")}
                 </DialogTitle>
               </DialogHeader>
               <form
@@ -494,10 +494,10 @@ export default function MembershipPlansPage() {
                 }}
               >
                 <section className="grid gap-4 sm:grid-cols-2">
-                  <h3 className="sm:col-span-2 font-semibold">1. General</h3>
+                  <h3 className="sm:col-span-2 font-semibold">{t("membership_1_general")}</h3>
                   {field("name", t("plan_name"))}
                   <div className="sm:col-span-2 space-y-1.5">
-                    <Label>Description</Label>
+                    <Label>{t("description")}</Label>
                     <Textarea
                       value={form.description}
                       onChange={(e) =>
@@ -507,7 +507,7 @@ export default function MembershipPlansPage() {
                   </div>
                 </section>
                 <section className="grid gap-4 sm:grid-cols-3">
-                  <h3 className="sm:col-span-3 font-semibold">2. Pricing</h3>
+                  <h3 className="sm:col-span-3 font-semibold">{t("membership_2_pricing")}</h3>
                   {field("recurringPrice", t("recurring_price"), "number")}
                   <div className="space-y-1.5">
                     <Label>{t("billing_cycle")}</Label>
@@ -540,19 +540,19 @@ export default function MembershipPlansPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  {field("durationDays", "Duration (days)", "number")}
+                  {field("durationDays", t("membership_duration_days"), "number")}
                   {field("activationFee", t("activation_fee"), "number")}
                 </section>
                 <section className="grid gap-4 sm:grid-cols-3">
                   <h3 className="sm:col-span-3 font-semibold">
-                    3. Usage Limits
+                    {t("membership_3_usage_limits")}
                   </h3>
                   {field("includedWeightKg", t("included_weight"), "number")}
                   {field("includedPieces", t("included_pieces"), "number")}
                   {field("maxOrders", t("max_orders"), "number")}
                 </section>
                 <section className="space-y-3">
-                  <h3 className="font-semibold">4. Included Services</h3>
+                  <h3 className="font-semibold">{t("membership_4_included_services")}</h3>
                   <div className="grid sm:grid-cols-2">
                     {services.map((s) => (
                       <label key={s.id} className="flex items-center gap-2 p-2">
@@ -575,12 +575,12 @@ export default function MembershipPlansPage() {
                   </div>
                 </section>
                 <section className="grid gap-3 sm:grid-cols-2">
-                  <h3 className="sm:col-span-2 font-semibold">5. Benefits</h3>
+                  <h3 className="sm:col-span-2 font-semibold">{t("membership_5_benefits")}</h3>
                   {toggle("pickupIncluded", t("pickup_included"))}
                   {toggle("deliveryIncluded", t("delivery_included"))}
                   {toggle("expressIncluded", t("express_included"))}
                   {toggle("priorityQueue", t("priority_queue"))}
-                  {field("discountPercentage", "Discount % (0–100)", "number", {
+                  {field("discountPercentage", t("membership_discount_0_100"), "number", {
                     min: 0,
                     max: 100,
                     step: "0.01",
@@ -588,10 +588,10 @@ export default function MembershipPlansPage() {
                 </section>
                 <section className="grid gap-4 sm:grid-cols-2">
                   <h3 className="sm:col-span-2 font-semibold">
-                    6. Overage Rules
+                    {t("membership_6_overage_rules")}
                   </h3>
                   {toggle("allowCarryForward", t("carry_forward"))}
-                  {field("carryForwardLimit", "Carry Forward Limit", "number")}
+                  {field("carryForwardLimit", t("membership_carry_forward_limit"), "number")}
                   {field("overagePricePerKg", t("overage_price_kg"), "number")}
                   {field(
                     "overagePricePerPiece",
@@ -601,7 +601,7 @@ export default function MembershipPlansPage() {
                 </section>
                 <section className="grid gap-4 sm:grid-cols-2">
                   <h3 className="sm:col-span-2 font-semibold">
-                    7. Renewal Settings
+                    {t("membership_7_renewal_settings")}
                   </h3>
                   {toggle("autoRenew", t("auto_renew"))}
                   {field("gracePeriodDays", t("grace_period"), "number")}
@@ -611,7 +611,7 @@ export default function MembershipPlansPage() {
                     "number",
                   )}
                   <div className="sm:col-span-2 space-y-1.5">
-                    <Label>Cancellation Policy</Label>
+                    <Label>{t("membership_cancellation_policy")}</Label>
                     <Textarea
                       value={form.cancellationPolicy}
                       onChange={(e) =>
@@ -626,7 +626,7 @@ export default function MembershipPlansPage() {
                     variant="outline"
                     onClick={() => setOpen(false)}
                   >
-                    Cancel
+                    {t("cancel")}
                   </Button>
                   <Button
                     disabled={
@@ -635,7 +635,7 @@ export default function MembershipPlansPage() {
                       mutation.isPending
                     }
                   >
-                    Save Plan
+                    {t("membership_save_plan")}
                   </Button>
                 </div>
               </form>
@@ -651,17 +651,17 @@ export default function MembershipPlansPage() {
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   {pendingAction?.type === "delete"
-                    ? "Delete plan?"
-                    : "Archive plan?"}
+                    ? t("membership_delete_plan_confirm")
+                    : t("membership_archive_plan_confirm")}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingAction?.type === "delete"
-                    ? `Delete ${pendingAction?.plan.name} from the available plans? Existing historical records will be preserved.`
-                    : `Archive ${pendingAction?.plan.name}? You can restore it later from this page.`}
+                    ? t("membership_confirm_delete", { name: pendingAction?.plan.name })
+                    : t("membership_confirm_archive", { name: pendingAction?.plan.name })}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
                 <AlertDialogAction
                   className={
                     pendingAction?.type === "delete"
@@ -683,8 +683,8 @@ export default function MembershipPlansPage() {
                   }}
                 >
                   {pendingAction?.type === "delete"
-                    ? "Delete plan"
-                    : "Archive plan"}
+                    ? t("membership_delete_plan")
+                    : t("membership_archive_plan")}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>

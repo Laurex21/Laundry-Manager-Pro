@@ -1,3 +1,4 @@
+import { permits } from "../../shared/team-access";
 import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
 import { promoCode } from "../../shared/saas-promos";
 import { saasSignupOffer } from "./saas-public-offer";
@@ -181,7 +182,14 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       if (data.kind === "payment") {
         if (!data.paymentId || !(await saasStore.db.query("SELECT id FROM payments WHERE id=$1 AND order_id=$2", [data.paymentId,data.orderId])).rows.length) return res.sendStatus(404);
       }
-      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}`;
+      // A restricted copy must neither read nor replace a more detailed archived receipt.
+      const customers = permits(req.teamProfile, "customers");
+      const payments = permits(req.teamProfile, "payments");
+      const restrictedCopy = req.customTeamSite && (data.kind === "subscriber" || !customers || !payments);
+      const scope = restrictedCopy
+        ? `:team:${customers ? "customer" : "name"}:${payments ? "payments" : "order"}`
+        : "";
+      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${scope}`;
       // Client-rendered business document, never a proof of SaaS payment. JSON only;
       // this HTML is never served as active markup on the application's origin.
       await saasStore.db.query(`INSERT INTO saas_receipt_snapshots (organisation_id,order_id,receipt_key,html) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [req.organisationId,data.orderId,key,data.html]);

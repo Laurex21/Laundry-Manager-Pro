@@ -1,3 +1,4 @@
+import { CustomerReferrerField } from "@/components/customer-referrer-field";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useCustomers, useCreateCustomer } from "@/hooks/use-customers";
@@ -395,23 +396,7 @@ function CustomerForm({ onSuccess }: { onSuccess: () => void }) {
             </FormItem>
           )}
         />
-        <FormField
-          control={form.control}
-          name="referredByCustomerId"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t("referred_by", { defaultValue: "Referred by" })}</FormLabel>
-              <Select value={field.value == null ? "none" : String(field.value)} onValueChange={(value) => field.onChange(value === "none" ? null : Number(value))}>
-                <FormControl><SelectTrigger><SelectValue placeholder={t("no_referrer", { defaultValue: "No referrer" })} /></SelectTrigger></FormControl>
-                <SelectContent>
-                  <SelectItem value="none">{t("no_referrer", { defaultValue: "No referrer" })}</SelectItem>
-                  {existingCustomers.map((customer) => <SelectItem key={customer.id} value={String(customer.id)}>{customer.name} · {customer.phone}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        <CustomerReferrerField control={form.control} customers={existingCustomers} />
         <Button type="submit" className="w-full mt-2" disabled={isPending}>
           {isPending ? t("saving") : t("create_customer")}
         </Button>

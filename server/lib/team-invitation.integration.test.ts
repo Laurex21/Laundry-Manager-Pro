@@ -144,6 +144,14 @@ try {
     if (status === 200) assert.deepEqual(req.siteScope, [10]);
     return status;
   }
+  assert.equal(await checkAccess("GET", "/api/orders/1/subscriber-receipt"), 200);
+  assert.equal(customTeamRoute(profile, "POST", "/api/receipt-snapshots", { kind: "payment" }), true);
+  const reader = { title: "Lecture", permissions: { orders: "read" } };
+  assert.equal(customTeamRoute(reader, "GET", "/api/orders/1/subscriber-receipt", {}), true);
+  assert.equal(customTeamRoute(reader, "POST", "/api/receipt-snapshots", { kind: "deposit" }), true);
+  assert.equal(customTeamRoute(reader, "POST", "/api/receipt-snapshots", { kind: "payment" }), false);
+  assert.equal(customTeamRoute(reader, "GET", "/api/orders/1/payments", {}), false);
+  assert.equal(customTeamRoute({ title: "Clients", permissions: { customers: "read" } }, "GET", "/api/orders/1/subscriber-receipt", {}), false);
   assert.equal(await checkAccess("POST", "/api/payments"), 200);
   assert.equal(await checkAccess("POST", "/api/orders"), 403);
   assert.equal(await checkAccess("GET", "/api/expenditures"), 403);

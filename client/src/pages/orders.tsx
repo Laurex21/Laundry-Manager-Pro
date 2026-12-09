@@ -1,3 +1,4 @@
+import { CustomerReferrerField } from "@/components/customer-referrer-field";
 import { OrderIdentity } from "@/components/order-identity";
 import { historicalSite, accessCopy } from "@/lib/access-feedback";
 import { orderReceiptMessages } from "@/lib/order-receipt-messages";
@@ -881,7 +882,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
 
 function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: any) => void; correctionOrder?: any }) {
   const { t, i18n } = useTranslation();
-  const { isOwner, currentSite, allSites, planSlug } = useAuth();
+  const { isOwner, currentSite, allSites, planSlug, canWrite } = useAuth();
   const { mutate: createOrder, isPending: isOrderPending } = useCreateOrder();
   const { mutate: createCustomer, isPending: isCustomerPending } = useCreateCustomer();
   const { toast } = useToast();
@@ -927,7 +928,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
 
   const customerForm = useForm<z.infer<typeof insertCustomerSchema>>({
     resolver: zodResolver(insertCustomerSchema),
-    defaultValues: { name: "", phone: "", address: "" }
+    defaultValues: { name: "", phone: "", address: "", referredByCustomerId: null }
   });
 
   const { fields, append, remove } = useFieldArray({
@@ -1306,6 +1307,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
           type="button"
           variant="outline"
           size="sm"
+          disabled={!canWrite("customers")}
           onClick={() => setShowAddCustomer(!showAddCustomer)}
         >
           <UserPlus className="h-4 w-4 shrink-0 sm:mr-2" aria-hidden="true" />
@@ -1353,6 +1355,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                 </FormItem>
               )}
             />
+            <CustomerReferrerField control={customerForm.control} customers={customers ?? []} />
             <Button type="submit" size="sm" className="w-full" disabled={isCustomerPending}>
               {isCustomerPending ? t("registering") : t("register_and_select")}
             </Button>

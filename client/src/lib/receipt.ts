@@ -354,6 +354,7 @@ function buildThermalReceiptHtml(args: {
   discount: number;
   pickupCost: number;
   orderTotal: number;
+  paymentsRestricted?: boolean;
   totalPaid: number;
   balance: number;
   symbol: string;
@@ -466,8 +467,8 @@ function buildThermalReceiptHtml(args: {
     ${args.discount > 0 ? thermalLine(label("Discount", "Réduction", args.lang).toUpperCase(), `-${thermalMoney(args.discount, args.symbol)}`) : ""}
     ${args.pickupCost > 0 ? thermalLine(label("Transport / Delivery", "Transport / Livraison", args.lang).toUpperCase(), thermalMoney(args.pickupCost, args.symbol)) : ""}
     ${thermalLine("TOTAL", thermalMoney(args.orderTotal, args.symbol), true)}
-    ${thermalLine("ADVANCE PAID", thermalMoney(args.totalPaid, args.symbol), true)}
-    ${thermalLine("BALANCE DUE", thermalMoney(args.balance, args.symbol), true)}
+    ${args.paymentsRestricted ? "" : thermalLine("ADVANCE PAID", thermalMoney(args.totalPaid, args.symbol), true)}
+    ${args.paymentsRestricted ? "" : thermalLine("BALANCE DUE", thermalMoney(args.balance, args.symbol), true)}
     ${Number(args.creditApplied || 0) > 0 ? thermalLine(label("Customer credit used", "Avoir client utilisé", args.lang), `-${thermalMoney(args.creditApplied || 0, args.symbol)}`) : ""}
     ${Number(args.creditAdded || 0) > 0 ? thermalLine(label("Added to customer credit", "Ajouté à l'avoir client", args.lang), `+${thermalMoney(args.creditAdded || 0, args.symbol)}`) : ""}
     ${Number(args.creditBalance || 0) > 0 || Number(args.creditApplied || 0) > 0 || Number(args.creditAdded || 0) > 0 ? thermalLine(label("Available customer credit", "Avoir client disponible", args.lang), thermalMoney(args.creditBalance || 0, args.symbol), true) : ""}
@@ -700,14 +701,14 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
         ${pickupCost > 0 ? `<div class="summary-row"><span>${label("Transport / Delivery", "Transport / Livraison", lang)}</span><span style="color:#2563eb;">+${symbol}${pickupCost.toFixed(2)}</span></div>` : ""}
         <div class="summary-row total"><span>${label("Total Amount", "Montant total", lang)}</span><span>${symbol}${orderTotal.toFixed(2)}</span></div>
         ${totalPaid > 0 ? `<div class="summary-row" style="margin-top:6px;"><span>${label("Advance Payment", "Acompte versé", lang)} <span style="font-size:10px;background:#dcfce7;color:#16a34a;padding:2px 7px;border-radius:20px;font-weight:700;margin-left:4px;">${label("PAID", "PAYÉ", lang)}</span></span><span style="color:#16a34a;font-weight:600;">-${symbol}${totalPaid.toFixed(2)}</span></div>` : ""}
-        ${balance > 0
+        ${!order.paymentsRestricted && balance > 0
           ? `<div class="summary-row" style="border-top:2px solid #fca5a5;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#dc2626;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#dc2626;font-weight:700;font-size:15px;">${symbol}${balance.toFixed(2)}</span></div>`
           : totalPaid > 0 ? `<div class="summary-row" style="border-top:2px solid #86efac;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#16a34a;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#16a34a;font-weight:700;">${label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span></div>` : ""}
         ${availableCredit > 0 ? `<div class="summary-row" style="border-top:1px solid #a7f3d0;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#047857;">${label("Available customer credit (not applied)", "Avoir client disponible (non utilisé)", lang)}</span><span style="color:#047857;font-weight:700;">${symbol}${availableCredit.toFixed(2)}</span></div>` : ""}
       </div>
     </div>
 
-    ${settings.showPaymentHistory ? `
+    ${settings.showPaymentHistory && !order.paymentsRestricted ? `
     <div class="payment-section">
       <div class="section-title">${label("Payment Records", "Historique des paiements", lang)}</div>
       <div class="payment-box">
@@ -773,6 +774,7 @@ export function generateThermalDepositReceipt(order: any, symbol: string, settin
     discount,
     pickupCost,
     orderTotal,
+    paymentsRestricted: order.paymentsRestricted,
     totalPaid,
     balance,
     symbol,

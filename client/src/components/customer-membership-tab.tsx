@@ -25,22 +25,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 
-function paymentStatusLabel(status: unknown) {
-  const labels: Record<string, string> = {
-    pending: "Pending",
-    partial: "Advance · Activated",
-    completed: "Completed",
-    renewal_partial: "Renewal payment · Balance remaining",
-    renewal_completed: "Renewal completed",
-    advance_available: "Advance available",
-    advance_applied: "Advance applied",
-  };
-  const normalized = String(status ?? "");
-  return labels[normalized] ?? normalized.replaceAll("_", " ");
-}
-
 export function CustomerMembershipTab({ customerId }: { customerId: number }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentMode, setPaymentMode] = useState<"activate" | "renew" | "add">(
@@ -111,15 +97,14 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
     const receiptWindow = window.open("", "_blank", "width=820,height=900");
     if (!receiptWindow) {
       toast({
-        title: "Unable to open receipt",
-        description: "Please allow pop-ups for this site and try again.",
+        title: t("membership_unable_to_open_receipt"),
+        description: t("membership_allow_popups"),
         variant: "destructive",
       });
       return;
     }
-    receiptWindow.document.write(
-      "<!doctype html><title>Loading receipt…</title><p style='font-family:Arial;padding:24px'>Loading receipt…</p>",
-    );
+    receiptWindow.document.title = t("download_receipt");
+    receiptWindow.document.body.textContent = t("loading");
     receiptWindow.document.close();
     try {
       const response = await fetch(
@@ -135,7 +120,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
     } catch (error) {
       receiptWindow.close();
       toast({
-        title: error instanceof Error ? error.message : "Unable to load receipt",
+        title: t("payment_receipt_download_error"),
         variant: "destructive",
       });
     }
@@ -151,7 +136,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
       toast({
         title:
           data?.renewed === false && Number(data?.amountDue ?? 0) > 0
-            ? `Payment recorded; ${Number(data.amountDue).toLocaleString()} FCFA remains due`
+            ? t("membership_payment_remaining", { amount: Number(data.amountDue).toLocaleString(i18n.language) })
             : t("settings_saved"),
       });
     },
@@ -195,8 +180,8 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
       notes:
         mode === "add" || isSettlingCurrentCycle
           ? Number(subscription?.currentPaymentDue ?? 0) > 0
-            ? "Subscription balance payment"
-            : "Advance subscription payment"
+            ? t("membership_subscription_balance_payment")
+            : t("membership_advance_subscription_payment")
           : "",
     });
     setPaymentOpen(true);
@@ -270,38 +255,38 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
         <DialogHeader>
           <DialogTitle>
             {paymentMode === "activate"
-              ? "Register subscription payment"
+              ? t("membership_register_subscription_payment")
               : paymentMode === "add"
-                ? "Add subscription payment"
-                : "Register renewal payment"}
+                ? t("membership_add_subscription_payment")
+                : t("membership_register_renewal_payment")}
           </DialogTitle>
         </DialogHeader>
         {selectedPlan && (
           <div className="space-y-4">
             <div className="rounded-lg bg-muted p-4 text-sm">
               <div className="flex justify-between">
-                <span>Plan price</span>
+                <span>{t("membership_plan_price")}</span>
                 <b>
-                  {Number(selectedPlan.recurringPrice).toLocaleString()} FCFA
+                  {Number(selectedPlan.recurringPrice).toLocaleString(i18n.language)} FCFA
                 </b>
               </div>
               {(paymentMode === "activate" ||
                 subscription?.status === "pending") && (
                 <div className="mt-2 flex justify-between">
-                  <span>Activation fee</span>
+                  <span>{t("activation_fee")}</span>
                   <b>
-                    {Number(selectedPlan.activationFee ?? 0).toLocaleString()}{" "}
+                    {Number(selectedPlan.activationFee ?? 0).toLocaleString(i18n.language)}{" "}
                     FCFA
                   </b>
                 </div>
               )}
               {paymentMode !== "activate" && (
                 <div className="mt-2 flex justify-between">
-                  <span>Available advance</span>
+                  <span>{t("membership_available_advance")}</span>
                   <b>
                     {Number(
                       subscription?.availableAdvance ?? 0,
-                    ).toLocaleString()}{" "}
+                    ).toLocaleString(i18n.language)}{" "}
                     FCFA
                   </b>
                 </div>
@@ -310,9 +295,9 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                 <span>
                   {isSettlingCurrentCycle
                     ? Number(subscription?.currentPaymentDue ?? 0) > 0
-                      ? "Current balance due"
-                      : "Maximum advance"
-                    : "Amount due"}
+                      ? t("membership_current_balance_due")
+                      : t("membership_maximum_advance")
+                    : t("amount_due")}
                 </span>
                 <b>
                   {(isSettlingCurrentCycle && Number(subscription?.currentPaymentDue ?? 0) > 0
@@ -325,14 +310,14 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                             : 0) -
                           (paymentMode === "activate" ? 0 : Number(subscription?.availableAdvance ?? 0)),
                       )
-                  ).toLocaleString()}{" "}
+                  ).toLocaleString(i18n.language)}{" "}
                   FCFA
                 </b>
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <Label>Amount paid</Label>
+                <Label>{t("amount_paid")}</Label>
                 <Input
                   type="number"
                   min="0"
@@ -343,7 +328,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                 />
               </div>
               <div>
-                <Label>Payment method</Label>
+                <Label>{t("payment_method")}</Label>
                 <Select
                   value={payment.method}
                   onValueChange={(method) => setPayment({ ...payment, method })}
@@ -352,15 +337,15 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="card">Card</SelectItem>
-                    <SelectItem value="mobile_money">Mobile money</SelectItem>
-                    <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+                    <SelectItem value="cash">{t("membership_cash")}</SelectItem>
+                    <SelectItem value="card">{t("membership_payment_card")}</SelectItem>
+                    <SelectItem value="mobile_money">{t("membership_mobile_money")}</SelectItem>
+                    <SelectItem value="bank_transfer">{t("membership_bank_transfer")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <Label>Payment date</Label>
+                <Label>{t("payment_date")}</Label>
                 <Input
                   type="datetime-local"
                   value={payment.date}
@@ -370,57 +355,57 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                 />
               </div>
               <div>
-                <Label>Status (automatic)</Label>
+                <Label>{t("membership_status_automatic")}</Label>
                 <Select value={automaticPaymentStatus} disabled>
-                  <SelectTrigger aria-label="Automatic payment status">
+                  <SelectTrigger aria-label={t("membership_automatic_payment_status")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="pending">Pending</SelectItem>
-                    <SelectItem value="partial">Advance · Activated</SelectItem>
-                    <SelectItem value="completed">Completed</SelectItem>
-                      <SelectItem value="renewal_partial">Renewal payment · Balance remaining</SelectItem>
-                      <SelectItem value="renewal_completed">Renewal completed</SelectItem>
-                      <SelectItem value="advance_available">Advance available</SelectItem>
+                    <SelectItem value="pending">{t("membership_payment_pending")}</SelectItem>
+                    <SelectItem value="partial">{t("membership_payment_partial")}</SelectItem>
+                    <SelectItem value="completed">{t("membership_payment_completed")}</SelectItem>
+                      <SelectItem value="renewal_partial">{t("membership_payment_renewal_partial")}</SelectItem>
+                      <SelectItem value="renewal_completed">{t("membership_payment_renewal_completed")}</SelectItem>
+                      <SelectItem value="advance_available">{t("membership_payment_advance_available")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="sm:col-span-2">
-                <Label>Reference</Label>
+                <Label>{t("membership_reference")}</Label>
                 <Input
                   value={payment.reference}
                   onChange={(e) =>
                     setPayment({ ...payment, reference: e.target.value })
                   }
-                  placeholder="Optional transaction reference"
+                  placeholder={t("membership_optional_transaction_reference")}
                 />
               </div>
               <div className="sm:col-span-2">
-                <Label>Notes</Label>
+                <Label>{t("notes")}</Label>
                 <Input
                   value={payment.notes}
                   onChange={(e) =>
                     setPayment({ ...payment, notes: e.target.value })
                   }
-                  placeholder="Optional notes"
+                  placeholder={t("membership_optional_notes")}
                 />
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
               {paymentMode === "add"
                 ? Number(subscription?.currentPaymentDue ?? 0) > 0
-                  ? "This payment reduces the current subscription balance. Renewal credit starts only after the current cycle is fully paid."
-                  : "Completed advance payments reduce the next renewal amount without resetting the current allowance."
+                  ? t("membership_settle_cycle_help")
+                  : t("membership_advance_help")
                 : paymentMode === "activate"
-                  ? "A confirmed advance above 0 activates benefits immediately. The remaining balance stays due."
-                  : "A renewal takes effect only after the current renewal balance is fully paid."}
+                  ? t("membership_activation_help")
+                  : t("membership_renewal_help")}
             </p>
             <Button
               className="w-full"
               disabled={action.isPending || payment.amount === ""}
               onClick={submitPayment}
             >
-              {action.isPending ? t("saving") : "Register payment"}
+              {action.isPending ? t("saving") : t("register_payment")}
             </Button>
           </div>
         )}
@@ -431,7 +416,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
     return (
       <Card>
         <CardContent className="p-8 text-center text-muted-foreground">
-          Loading…
+          {t("loading")}
         </CardContent>
       </Card>
     );
@@ -444,7 +429,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
               <Crown className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
               <h3 className="font-semibold">{t("no_subscription")}</h3>
               <p className="text-sm text-muted-foreground">
-                Choisissez un plan pour activer l’abonnement de ce client.
+                {t("membership_choose_plan_help")}
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -458,7 +443,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                   >
                     <p className="font-medium">{plan.name}</p>
                     <p className="text-sm text-muted-foreground">
-                      {Number(plan.recurringPrice).toLocaleString()} FCFA /{" "}
+                      {Number(plan.recurringPrice).toLocaleString(i18n.language)} FCFA /{" "}
                       {t(plan.billingCycle)}
                     </p>
                   </button>
@@ -471,7 +456,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
     );
   const limits = [
     {
-      key: "Kg",
+      key: t("remaining_kg"),
       remaining: subscription.remainingKg,
       total: subscription.plan.includedWeightKg,
     },
@@ -488,9 +473,12 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
   ].filter((x) => x.total != null);
   const shareCard = () => {
     const firstName =
-      String(subscription.customerName ?? "").split(" ")[0] || "client";
+      String(subscription.customerName ?? "").split(" ")[0] || t("customer");
     const message = encodeURIComponent(
-      `Bonjour ${firstName} ! 🎉\n\nVotre carte de membre ${subscription.plan.name} est prête.\n\nN° membre : ${subscription.membershipNumber}\nValable jusqu'au : ${new Date(`${subscription.expiryDate}T00:00:00`).toLocaleDateString()}\n\nPrésentez ce numéro à chaque visite.`,
+      t("membership_card_message", {
+        name: firstName, plan: subscription.plan.name, number: subscription.membershipNumber,
+        expiry: new Date(`${subscription.expiryDate}T00:00:00`).toLocaleDateString(i18n.language),
+      }),
     );
     const phone = String(subscription.customerPhone ?? "").replace(/\D/g, "");
     window.open(
@@ -511,18 +499,18 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
               </p>
               {Number(subscription.availableAdvance ?? 0) > 0 && (
                 <p className="mt-1 text-sm font-medium text-green-700">
-                  Advance credit:{" "}
-                  {Number(subscription.availableAdvance).toLocaleString()} FCFA
+                  {t("membership_available_advance")}{" "}
+                  {Number(subscription.availableAdvance).toLocaleString(i18n.language)} FCFA
                 </p>
               )}
               {Number(subscription.currentPaymentDue ?? 0) > 0 && (
                 <p className="mt-1 text-sm font-medium text-amber-700">
-                  Current balance due:{" "}
-                  {Number(subscription.currentPaymentDue).toLocaleString()} FCFA
+                  {t("membership_current_balance_due")}{" "}
+                  {Number(subscription.currentPaymentDue).toLocaleString(i18n.language)} FCFA
                 </p>
               )}
             </div>
-            <Badge>{subscription.status}</Badge>
+            <Badge>{t(`membership_status_${subscription.status}`, { defaultValue: subscription.status })}</Badge>
           </div>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -578,15 +566,15 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             >
               {Number(subscription.currentPaymentDue ?? 0) > 0
                 ? subscription.currentPaymentCycle === "renewal"
-                  ? "Complete renewal payment"
-                  : "Complete payment"
+                  ? t("membership_complete_renewal_payment")
+                  : t("membership_complete_payment")
                 : t("renew_subscription")}
             </Button>
             <Button
               variant="outline"
               onClick={() => openPayment("add", subscription.plan)}
             >
-              Add payment
+              {t("membership_add_payment")}
             </Button>
             <Button
               variant="outline"
@@ -604,7 +592,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
               }
             >
               {subscription.status === "suspended"
-                ? "Réactiver"
+                ? t("membership_reactivate")
                 : t("suspend_subscription")}
             </Button>
             <Button
@@ -630,7 +618,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
           {card.isLoading ? (
             <div
               className="aspect-[324/204] w-full max-w-sm animate-pulse rounded-xl bg-muted mx-auto"
-              aria-label="Chargement de la carte"
+              aria-label={t("membership_loading_membership_card")}
             />
           ) : card.data?.digitalCardImage ? (
             <img
@@ -640,7 +628,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             />
           ) : (
             <p className="text-center text-sm text-muted-foreground">
-              Carte indisponible
+              {t("membership_card_unavailable")}
             </p>
           )}
           <div className="flex flex-wrap gap-2 justify-center">
@@ -674,8 +662,8 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
       </Card>
       <Tabs defaultValue="usage">
         <TabsList>
-          <TabsTrigger value="usage">Utilisations</TabsTrigger>
-          <TabsTrigger value="payments">Paiements</TabsTrigger>
+          <TabsTrigger value="usage">{t("membership_usage")}</TabsTrigger>
+          <TabsTrigger value="payments">{t("payments")}</TabsTrigger>
         </TabsList>
         <TabsContent value="usage">
           <Card>
@@ -684,10 +672,10 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                 ? history.data.transactions.map((x: any) => (
                     <div key={x.id} className="border-b py-2">
                       {x.transactionDate} · {x.kgConsumed || 0} kg ·{" "}
-                      {x.piecesConsumed || 0} pièces
+                      {x.piecesConsumed || 0} {t("pieces")}
                     </div>
                   ))
-                : "Aucune utilisation"}
+                : t("membership_no_usage_recorded")}
             </CardContent>
           </Card>
         </TabsContent>
@@ -702,22 +690,22 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                   >
                     <div>
                       <div>
-                        {new Date(x.paymentDate).toLocaleString()} ·{" "}
-                        {x.paymentMethod || "—"}
+                        {new Date(x.paymentDate).toLocaleString(i18n.language)} ·{" "}
+                        {x.paymentMethod ? t(({ cash: "membership_cash", card: "membership_payment_card", bank_transfer: "membership_bank_transfer", mobile_money: "membership_mobile_money" } as Record<string, string>)[x.paymentMethod] ?? x.paymentMethod) : "—"}
                       </div>
                       <div className="text-xs capitalize text-muted-foreground">
-                        {x.reference || "No reference"} ·{" "}
-                        {paymentStatusLabel(x.status)}
+                        {x.reference || t("membership_no_reference")} ·{" "}
+                        {t(`membership_payment_${x.status}`, { defaultValue: String(x.status ?? "—") })}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <b>{Number(x.amount).toLocaleString()} FCFA</b>
+                      <b>{Number(x.amount).toLocaleString(i18n.language)} FCFA</b>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => printPaymentReceipt(subscription.id, x.id)}
-                        aria-label={`${t("download_receipt")} · ${Number(x.amount).toLocaleString()} FCFA`}
+                        aria-label={`${t("download_receipt")} · ${Number(x.amount).toLocaleString(i18n.language)} FCFA`}
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
                         <span className="sr-only">{t("download_receipt")}</span>
