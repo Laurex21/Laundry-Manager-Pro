@@ -562,7 +562,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get(api.orders.get.path, isAuthenticated, async (req, res) => {
     const order = await storage.getOrder(Number(req.params.id));
     if (!order) return res.status(404).json({ message: "Order not found" });
-    if (order.siteId == null || !(await canAccessSite(req, order.siteId))) return res.status(403).json({ message: "Forbidden" });
+    if (order.siteId == null || !(await canAccessSite(req, order.siteId))) {
+      if (order.siteId != null && (req as any).assignedStaffSiteIds && !(req as any).assignedStaffSiteIds.includes(order.siteId)) {
+        return res.status(403).json({ code: "AGENCY_ACCESS_REVOKED", message: "Vous n’avez plus accès à cette agence" });
+      }
+      return res.status(403).json({ message: "Forbidden" });
+    }
     res.json((req as any).customTeamSite ? projectTeamOrder(order, (req as any).teamProfile) : order);
   });
 

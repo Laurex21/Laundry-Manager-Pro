@@ -39,7 +39,7 @@ async function isOrganisationOwnerUser(user: { id: string; organisationId: numbe
   return user.userType !== "staff" && (!ownerId || ownerId === user.id);
 }
 
-async function buildUserResponse(userId: string) {
+async function buildUserResponse(userId: string, sessionSiteId?: number | null) {
   const user = await authStorage.getUser(userId);
   if (!user) return null;
   const orgOwnerId = await getOrganisationOwnerId(user.organisationId);
@@ -51,7 +51,8 @@ async function buildUserResponse(userId: string) {
 
   // Determine effective role: check if user is the org owner or a site member
   let accessProfile: TeamProfile | null = null;
-  let siteId = user.currentSiteId;
+  let siteId = sessionSiteId === undefined ? user.currentSiteId : sessionSiteId;
+  let agencyAccessRevoked = false;
   let allSites: any[] = [];
   let effectiveRole = isOrgOwner ? "owner" : "custom";
   if (user.organisationId) {
@@ -69,19 +70,21 @@ async function buildUserResponse(userId: string) {
           eq(siteMembers.userId, userId),
           eq(sites.organisationId, user.organisationId), eq(sites.isActive, true),
         ));
+      agencyAccessRevoked = memberships.length === 0;
+      if (!memberships.some(member => member.siteId === siteId)) siteId = null;
+      allSites = memberships.map(member => ({ id: member.siteId, name: member.name }));
       const selected = selectedTeamSite(memberships, siteId);
       if (selected) {
         siteId = selected.siteId;
         effectiveRole = selected.role;
         accessProfile = selected.accessProfile;
-        allSites = memberships.map(m => ({ id: m.siteId, name: m.name }));
       } else if (memberships.length > 0) {
         // Priority: manager > operator (owners are handled above)
         if (memberships.some(m => m.role === "manager")) effectiveRole = "manager";
         else effectiveRole = "operator";
         // Use role from current site if available
-        if (user.currentSiteId) {
-          const currentMembership = memberships.find(m => m.siteId === user.currentSiteId);
+        if (siteId) {
+          const currentMembership = memberships.find(m => m.siteId === siteId);
           if (currentMembership) effectiveRole = currentMembership.role;
         }
       }
@@ -103,7 +106,7 @@ async function buildUserResponse(userId: string) {
   const storefrontCurrency = process.env.XPRESSPRO_STOREFRONT_ENABLED === "true" && user.organisationId
     ? await new StorefrontService(db).organisationCurrency(user.organisationId) : null;
 
-  return { ...user, currentSiteId: siteId, userType: isOrgOwner ? "owner" : "staff", role: effectiveRole, accessProfile, planSlug, saas, saasSuspended: !!saas && !isOrgOwner && !saas.activeStaffIds.includes(user.id), passwordHash: undefined, currentSite, allSites, legalAcceptance, isPlatformAdmin, storefrontCurrency };
+  return { ...user, currentSiteId: siteId, userType: isOrgOwner ? "owner" : "staff", role: effectiveRole, accessProfile, planSlug, saas, agencyAccessRevoked, saasSuspended: !!saas && !agencyAccessRevoked && !isOrgOwner && !saas.activeStaffIds.includes(user.id), passwordHash: undefined, currentSite, allSites, legalAcceptance, isPlatformAdmin, storefrontCurrency };
 }
 
 async function ensureUserOrganisation(userId: string) {
@@ -655,7 +658,7 @@ export function registerAuthRoutes(app: Express): void {
   app.get("/api/auth/user", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.session.userId;
-      const response = await buildUserResponse(userId);
+      const response = await buildUserResponse(userId, req.siteId);
       if (!response) {
         return res.status(404).json({ message: "User not found" });
       }

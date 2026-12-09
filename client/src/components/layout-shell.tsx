@@ -368,7 +368,7 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
   const { user, logout, planSlug, canAccess, currentSite, allSites, userRole } = useAuth();
   const alertSite = currentSite ?? (allSites.length === 1 ? allSites[0] : null);
   const client = useQueryClient();
-  const staffScope = user?.userType === "staff" ? JSON.stringify([user.id, user.currentSite?.id, user.role, user.accessProfile, user.saasSuspended]) : "";
+  const staffScope = user?.userType === "staff" ? JSON.stringify([user.id, user.currentSite?.id, user.role, user.accessProfile, user.saasSuspended, user.agencyAccessRevoked]) : "";
   const priorScope = useRef(staffScope);
   useEffect(() => {
     if (staffScope !== priorScope.current) {

@@ -22,6 +22,7 @@ export type AuthUser = User & {
   planSlug?: string;
   saas?: SaasState;
   saasSuspended?: boolean;
+  agencyAccessRevoked?: boolean;
   currentSite?: any;
   allSites?: any[];
   legalAcceptance?: LegalAcceptanceState;
@@ -118,7 +119,7 @@ export function useAuth() {
 
   const canAccess = (page: string): boolean => {
     const state = (user as AuthUser)?.saas;
-    if ((user as AuthUser)?.saasSuspended) return false;
+    if (user?.agencyAccessRevoked || user?.saasSuspended) return false;
     if (page === "storefront") return userRole === "owner" || userRole === "manager";
     if (state && state.plan === "starter" && ["reports","analytics","team","machines","employees"].includes(page)) return false;
     if (userRole === "custom") return teamModules.includes(page as TeamModule) && permits(user?.accessProfile, page as TeamModule);

@@ -581,6 +581,9 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
         .limit(1);
     }
 
+    const sessionSite = req.session.currentSiteId;
+    const storedSite = sessionSite === undefined ? user?.currentSiteId : sessionSite;
+    const preferredSite = storedSite == null ? null : Number(storedSite);
     let authorizedSiteIds: number[] = [];
     let organisationSiteIds: number[] = [];
     let scopedMember: ReturnType<typeof selectedTeamSite>;
@@ -611,7 +614,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
             eq(sites.isActive, true),
             eq(sites.organisationId, user.organisationId),
           ));
-        scopedMember = selectedTeamSite(memberships, user.currentSiteId);
+        scopedMember = selectedTeamSite(memberships, preferredSite);
         authorizedSiteIds = memberships.map((membership) => membership.siteId);
       }
     }
@@ -629,23 +632,20 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
       authorizedSiteIds = memberships.map((membership) => membership.siteId);
     }
 
-    let currentSiteId = (req.session as any).currentSiteId;
-    if (currentSiteId === undefined) currentSiteId = user?.currentSiteId ?? null;
-    if (currentSiteId !== null && !authorizedSiteIds.includes(Number(currentSiteId))) {
-      currentSiteId = null;
-      await db.update(users).set({ currentSiteId: null }).where(eq(users.id, req.userId));
-    }
-
-    if (scopedMember) currentSiteId = scopedMember.siteId;
-    (req.session as any).currentSiteId = currentSiteId;
-    req.session.save(() => {});
+    const fallbackSite = user?.userType === "staff" && authorizedSiteIds.length === 1 ? authorizedSiteIds[0] : null;
+    const currentSiteId = scopedMember?.siteId ?? (preferredSite !== null && authorizedSiteIds.includes(preferredSite) ? preferredSite : fallbackSite);
+    if (sessionSite !== currentSiteId) req.session.currentSiteId = currentSiteId;
     req.siteId = currentSiteId ?? null;
     req.organisationId = user?.organisationId ?? null;
+    req.assignedStaffSiteIds = user?.userType === "staff" ? authorizedSiteIds : undefined;
     req.authorizedSiteIds = authorizedSiteIds;
     req.organisationSiteIds = isOrganisationOwner ? organisationSiteIds : authorizedSiteIds;
     req.siteScope = currentSiteId === null ? authorizedSiteIds : [Number(currentSiteId)].filter((siteId) => authorizedSiteIds.includes(siteId));
     req.organisationSiteScope = req.organisationSiteIds;
 
+    if (user?.userType === "staff" && !isOrganisationOwner && !authorizedSiteIds.length && !teamSessionRoute(req.method, req.path)) {
+      return res.status(403).json({ code: "AGENCY_ACCESS_REVOKED", message: "Vous n’avez plus accès à cette agence" });
+    }
     if (!(await applySaasAccess(req, res))) return;
 
     if (!teamSessionRoute(req.method, req.path) && !isOrganisationOwner) {

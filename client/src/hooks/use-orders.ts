@@ -25,7 +25,7 @@ export function useOrder(id: number) {
     queryFn: async () => {
       const url = buildUrl(api.orders.get.path, { id });
       const res = await fetch(url, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch order");
+      await requireOk(res);
       return api.orders.get.responses[200].parse(await res.json());
     },
     enabled: !!id,

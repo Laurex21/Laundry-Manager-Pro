@@ -1,7 +1,7 @@
 import { requestReceipt } from "@/lib/receipt-request";
 import { OrderIdentity } from "@/components/order-identity";
 import { formatExactDecimal, addDecimals } from "@shared/exact-decimal";
-import { historicalSite } from "@/lib/access-feedback";
+import { accessCopy, failureKind, historicalSite } from "@/lib/access-feedback";
 import { canDeliverGarments } from "@shared/garment-delivery";
 import { ReceiptDownloadMenu } from "@/components/receipt-download-menu";
 import { downloadReceiptDocument, type ReceiptFormat } from "@/lib/receipt-export";
@@ -99,7 +99,7 @@ export default function OrderDetail() {
   const { openWhatsApp } = useWhatsAppLauncher();
   const [, params] = useRoute("/orders/:id");
   const orderId = Number(params?.id);
-  const { data: order, isLoading } = useOrder(orderId);
+  const { data: order, error, isLoading } = useOrder(orderId);
   const { mutate: updateStatus, isPending: isUpdating } = useUpdateOrderStatus();
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
@@ -133,10 +133,11 @@ export default function OrderDetail() {
     return <div className="flex items-center justify-center py-20 text-muted-foreground">{t("loading_order")}</div>;
   }
 
-  if (!order) {
+  const agencyAccessRevoked = failureKind(error) === "revoked";
+  if (!order || agencyAccessRevoked) {
     return (
       <div className="text-center py-20">
-        <p className="text-muted-foreground mb-4">{t("order_not_found")}</p>
+        <p className="text-muted-foreground mb-4">{agencyAccessRevoked ? accessCopy(i18n.language).revoked : t("order_not_found")}</p>
         <Link href="/orders"><Button variant="outline">{t("back_to_orders")}</Button></Link>
       </div>
     );
@@ -273,6 +274,7 @@ export default function OrderDetail() {
         renderReceiptInPrintWindow(receiptWindow, await subscriberReceipt.text());
         return;
       }
+      if (subscriberReceipt.status !== 404) throw new Error("Receipt unavailable");
       generateThermalDepositReceipt(order, symbol, receiptSettings, receiptWindow);
     } catch {
       receiptWindow.close();

@@ -1,3 +1,4 @@
+import { accessCopy } from "@/lib/access-feedback";
 import { teamModules } from "@shared/team-access";
 import { usePublicSeo } from "@/lib/use-public-seo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
@@ -84,8 +85,8 @@ function PageSkeleton() {
   );
 }
 
-function AccessDenied() {
-  const { t } = useTranslation();
+function AccessDenied({ agencyAccessRevoked = false }: { agencyAccessRevoked?: boolean }) {
+  const { t, i18n } = useTranslation();
   const [, setLocation] = useLocation();
   return (
     <div className="flex items-center justify-center min-h-48 p-8">
@@ -95,7 +96,7 @@ function AccessDenied() {
         </div>
         <div>
           <h2 className="font-semibold text-foreground text-sm">{t('access_denied')}</h2>
-          <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">{t('access_denied_msg')}</p>
+          <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">{agencyAccessRevoked ? accessCopy(i18n.language).revoked : t('access_denied_msg')}</p>
         </div>
         <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setLocation("/")}>
           {t('go_home')}
@@ -174,10 +175,10 @@ function ProtectedRoute({ component: Component, page }: { component: React.Compo
     const first = teamModules.find(module => canAccess(module));
     if (first) return <Redirect to={"/" + first}/>;
   }
-  const hasAccess = !page || canAccess(page);
+  const hasAccess = !user.agencyAccessRevoked && (!page || canAccess(page));
   return (
     <LayoutShell>
-      {hasAccess ? <Component /> : <AccessDenied />}
+      {hasAccess ? <Component /> : <AccessDenied agencyAccessRevoked={user.agencyAccessRevoked} />}
     </LayoutShell>
   );
 }
