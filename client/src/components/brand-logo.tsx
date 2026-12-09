@@ -2,6 +2,7 @@ import {brandAssets, type Brand} from '@/lib/brand-assets';
 
 const sizes = {
   header: 'w-[140px] sm:w-[205px]',
+  navigation: 'w-[220px] lg:w-[205px]',
   hero: 'w-[280px] sm:w-[380px]',
   card: 'w-[230px]',
   footer: 'w-[240px]',

@@ -434,9 +434,9 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
   const NavContent = () => (
     <div className="flex flex-col h-full">
       {/* Logo */}
-      <div className="px-4 py-4 border-b border-white/10 lg:py-2 lg:px-4">
+      <div className="border-b border-white/10 py-3 pl-1.5 pr-[29px] lg:px-4 lg:py-2">
         <div className="flex items-center gap-3" data-testid="xpresspro-brand">
-          <BrandLogo brand="pro" theme="dark" size="header" priority />
+          <BrandLogo brand="pro" theme="dark" size="navigation" priority />
         </div>
       </div>
 
@@ -545,7 +545,7 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
 
       {/* Mobile sheet */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" aria-describedby={undefined} className="p-0 w-64 bg-sidebar text-sidebar-foreground border-sidebar-border">
+        <SheetContent side="left" aria-describedby={undefined} className="p-0 w-64 bg-sidebar text-sidebar-foreground border-sidebar-border [&>button]:right-1.5 [&>button]:after:absolute [&>button]:after:-inset-x-1.5 [&>button]:after:-inset-y-3.5">
           <SheetTitle className="sr-only">{t("ui_sidebar")}</SheetTitle>
           <NavContent />
         </SheetContent>
