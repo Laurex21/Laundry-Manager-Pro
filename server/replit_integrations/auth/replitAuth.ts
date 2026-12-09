@@ -632,8 +632,13 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
       authorizedSiteIds = memberships.map((membership) => membership.siteId);
     }
 
-    const fallbackSite = user?.userType === "staff" && authorizedSiteIds.length === 1 ? authorizedSiteIds[0] : null;
-    const currentSiteId = scopedMember?.siteId ?? (preferredSite !== null && authorizedSiteIds.includes(preferredSite) ? preferredSite : fallbackSite);
+    let currentSiteId = scopedMember?.siteId ?? preferredSite;
+    if (currentSiteId !== null && !authorizedSiteIds.includes(Number(currentSiteId))) {
+      // Only recover a former selection within this organisation. A foreign site
+      // or an explicit all-sites selection must not turn into a write context.
+      currentSiteId = user?.userType === "staff" && organisationSiteIds.includes(currentSiteId) && authorizedSiteIds.length === 1
+        ? authorizedSiteIds[0] : null;
+    }
     if (sessionSite !== currentSiteId) req.session.currentSiteId = currentSiteId;
     req.siteId = currentSiteId ?? null;
     req.organisationId = user?.organisationId ?? null;
