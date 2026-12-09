@@ -1,3 +1,4 @@
+import { permits } from "../../shared/team-access";
 import { standardSaasSettings } from "./saas-access";
 import type { Express } from "express";
 import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -568,7 +569,8 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     };
     const coverage = { coveredAmount: Number(row.transaction.amountCovered ?? 0), extraAmount: Number(row.transaction.extraAmountCharged ?? 0), savingsAchieved: Number(row.transaction.amountCovered ?? 0), kgConsumed: Number(row.transaction.kgConsumed ?? 0), piecesConsumed: Number(row.transaction.piecesConsumed ?? 0) };
     const format = z.enum(["a4", "thermal58", "thermal80"]).catch("a4").parse(req.query.format);
-    const data = { ...row, order, items, garments, settings: standardSaasSettings(settings ?? {}, await effectivePlanSlug(req, org?.ownerId)), coverage, paymentSummary };
+    const customer = req.customTeamSite && !permits(req.teamProfile, "customers") ? { name: row.customer.name } : row.customer;
+    const data = { ...row, customer, orderOnly: !!req.customTeamSite, order, items, garments, settings: standardSaasSettings(settings ?? {}, await effectivePlanSlug(req, org?.ownerId)), coverage, paymentSummary };
     const html = format === "thermal58" ? generateSubscriberThermalReceiptHTML(data, 58) : format === "thermal80" ? generateSubscriberThermalReceiptHTML(data, 80) : generateSubscriberReceiptHTML(data);
     res.type("html").send(html);
   });

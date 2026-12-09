@@ -14,7 +14,7 @@ export function teamSessionRoute(method: string, path: string) {
 
 const reads: [RegExp, TeamModule][] = [
   [/^\/api\/orders\/agency-alerts$/, "orders"],
-  [/^\/api\/orders(?:\/\d+(?:\/status-history)?)?$/, "orders"],
+  [/^\/api\/orders(?:\/\d+(?:\/(?:status-history|subscriber-receipt))?)?$/, "orders"],
   [/^\/api\/order-drafts\/current$/, "orders"],
   [/^\/api\/customers(?:\/\d+)?$/, "customers"],
   [/^\/api\/payments\/ledger$|^\/api\/(?:orders\/\d+\/payments|customers\/\d+\/credit)$/, "payments"],
@@ -41,7 +41,7 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
     if (/^\/api\/customers\/\d+\/orders$/.test(path)) return allowed("customers") && allowed("orders");
     return reads.some(([route, module]) => route.test(path) && allowed(module));
   }
-  if (method === "POST" && path === "/api/receipt-snapshots") return allowed("orders") && allowed("customers") && allowed("payments");
+  if (method === "POST" && path === "/api/receipt-snapshots") return allowed("orders") && (body?.kind !== "payment" || allowed("payments"));
   if (path === "/api/orders" || /^\/api\/orders\/\d+\/status$/.test(path)) {
     const advance = Number(String(body?.advancePayment ?? 0).replace(",", "."));
     const setsPaymentStatus = body?.paymentStatus !== undefined && (method === "PATCH" || body.paymentStatus !== "unpaid");
@@ -60,6 +60,7 @@ export function projectTeamOrder(order: any, profile: TeamProfile) {
     customer: permits(profile, "customers") ? order.customer : order.customer && { id: order.customer.id, name: order.customer.name },
     createdByEmployee: employee(order.createdByEmployee),
     payments: permits(profile, "payments") ? order.payments?.map((p: any) => ({ ...p, collectedByEmployee: employee(p.collectedByEmployee) })) : [],
+    paymentsRestricted: !permits(profile, "payments"),
     corrections: [],
   };
 }

@@ -33,6 +33,13 @@ assert.match(extra, /Supplément à payer/);
 assert.match(extra, /1[\s\u202f]?500,00 FCFA/);
 assert.doesNotMatch(extra, /Entièrement couvert par votre abonnement/);
 
+for (const width of [undefined, 80] as const) {
+  const limited = generateSubscriberReceiptHTML({ ...base, orderOnly: true, customer: { name: base.customer.name } }, width);
+  assert.match(limited, /Services pris en charge/);
+  assert.match(limited, /Entièrement couvert/);
+  assert.doesNotMatch(limited, /Situation de l’abonnement|Solde de votre abonnement|QR membre|XP-276|675088116/);
+}
+
 const pending = generateSubscriberReceiptHTML({ ...base, paymentSummary: { status: "pending" } }, 58);
 assert.match(pending, /En attente/);
 

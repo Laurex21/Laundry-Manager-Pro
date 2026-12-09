@@ -72,11 +72,15 @@ try{
  const {registerSaasRoutes}=await import('./saas-routes');
  const handlers=new Map<string,Function>();
  const app:any={get:(path:string,...fn:Function[])=>handlers.set('GET '+path,fn[fn.length-1]),post:(path:string,...fn:Function[])=>handlers.set('POST '+path,fn[fn.length-1])};registerSaasRoutes(app);
- async function snapshot(html:string,org=1){let status=200;let result:any;const res:any={status:(c:number)=>{status=c;return res;},json:(value:any)=>{result=value;return res;},sendStatus:(c:number)=>{status=c;return res;}};
- await handlers.get('POST /api/receipt-snapshots')!({saas:state,organisationId:org,authorizedSiteIds:org===1?[10,11]:[20],body:{orderId:1,kind:'deposit',html}},res);return{status,result};}
+ async function snapshot(html:string,org=1,team={}){let status=200;let result:any;const res:any={status:(c:number)=>{status=c;return res;},json:(value:any)=>{result=value;return res;},sendStatus:(c:number)=>{status=c;return res;}};
+ await handlers.get('POST /api/receipt-snapshots')!({...team,saas:state,organisationId:org,authorizedSiteIds:org===1?[10,11]:[20],body:{orderId:1,kind:'deposit',html}},res);return{status,result};}
  const original='<html><body>Receipt before downgrade</body></html>';
  assert.equal((await snapshot(original)).result.html,original);
  assert.equal((await snapshot('<html><body>Changed settings</body></html>')).result.html,original,'First issued receipt remains immutable');
+ const restricted={customTeamSite:11,teamProfile:{title:"Lecture",permissions:{orders:"read"}}};
+ const limitedCopy="<html><body>Order items only</body></html>";
+ assert.equal((await snapshot(limitedCopy,1,restricted)).result.html,limitedCopy);
+ assert.equal((await snapshot(limitedCopy)).result.html,original);
  assert.equal((await snapshot(original,2)).status,404,'Receipt archive cannot cross organisation boundaries');
  assert.equal((await access('/api/receipt-snapshots','POST','owner',11)).passed,true,'Historical receipt download remains available');
  // Real signed deposit callbacks identify the invoice through metadata. They
