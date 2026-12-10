@@ -1,3 +1,4 @@
+import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -22,6 +23,7 @@ function authorisedSites(req: any): number[] {
 }
 
 async function canManage(req: any, organisationId: number, siteId: number): Promise<boolean> {
+  if (req.customTeamSite === siteId && permits(req.teamProfile, "dailyReports", true)) return true;
   const [owner] = await db.select({ ownerId: organisations.ownerId }).from(organisations).where(eq(organisations.id, organisationId)).limit(1);
   if (owner?.ownerId === req.userId) return true;
   const [manager] = await db.select({ id: siteMembers.id }).from(siteMembers).where(and(eq(siteMembers.siteId, siteId), eq(siteMembers.userId, req.userId), eq(siteMembers.role, "manager"))).limit(1);
@@ -45,7 +47,7 @@ export function registerDailySiteReportRoutes(app: Express) {
     if (!organisationId || !siteIds.length) return res.json([]);
     const clauses: any[] = [eq(dailySiteReports.organisationId, organisationId), inArray(dailySiteReports.siteId, siteIds)];
     const [organisation] = await db.select({ ownerId: organisations.ownerId }).from(organisations).where(eq(organisations.id, organisationId)).limit(1);
-    if (organisation?.ownerId !== req.userId) {
+    if (organisation?.ownerId !== req.userId && !permits(req.teamProfile, "dailyReports")) {
       const managerSiteIds = (await db.select({ siteId: siteMembers.siteId }).from(siteMembers).where(and(eq(siteMembers.userId, req.userId), eq(siteMembers.role, "manager"), inArray(siteMembers.siteId, siteIds)))).map((row) => row.siteId);
       clauses.push(managerSiteIds.length ? or(inArray(dailySiteReports.siteId, managerSiteIds), eq(dailySiteReports.authorUserId, req.userId)) : eq(dailySiteReports.authorUserId, req.userId));
     }

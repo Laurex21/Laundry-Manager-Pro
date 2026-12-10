@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/use-auth";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Crown, Download, RefreshCw, Share2 } from "lucide-react";
@@ -26,6 +27,10 @@ import {
 import { useToast } from "@/hooks/use-toast";
 
 export function CustomerMembershipTab({ customerId }: { customerId: number }) {
+  const { canWrite, canAccess } = useAuth();
+  const manage = canWrite("memberships");
+  const canRecordPayment = manage && canWrite("payments");
+
   const { t, i18n } = useTranslation();
   const { toast } = useToast();
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -402,7 +407,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             </p>
             <Button
               className="w-full"
-              disabled={action.isPending || payment.amount === ""}
+              disabled={!canRecordPayment || action.isPending || payment.amount === ""}
               onClick={submitPayment}
             >
               {action.isPending ? t("saving") : t("register_payment")}
@@ -439,6 +444,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                   <button
                     key={plan.id}
                     className="rounded-lg border p-4 text-left hover:bg-muted"
+                    disabled={!canRecordPayment}
                     onClick={() => openPayment("activate", plan)}
                   >
                     <p className="font-medium">{plan.name}</p>
@@ -554,6 +560,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
+              disabled={!canRecordPayment}
               onClick={() =>
                 openPayment(
                   Number(subscription.currentPaymentDue ?? 0) > 0 &&
@@ -572,12 +579,14 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             </Button>
             <Button
               variant="outline"
+              disabled={!canRecordPayment}
               onClick={() => openPayment("add", subscription.plan)}
             >
               {t("membership_add_payment")}
             </Button>
             <Button
               variant="outline"
+              disabled={!manage}
               onClick={() =>
                 action.mutate({
                   method: "PATCH",
@@ -597,6 +606,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             </Button>
             <Button
               variant="destructive"
+              disabled={!manage}
               onClick={() =>
                 action.mutate({
                   method: "PATCH",
@@ -648,7 +658,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
             <Button
               size="sm"
               variant="outline"
-              disabled={regenerateCard.isPending}
+              disabled={!manage || regenerateCard.isPending}
               onClick={() => regenerateCard.mutate()}
             >
               <RefreshCw
@@ -704,6 +714,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                         type="button"
                         variant="outline"
                         size="sm"
+                        disabled={!canAccess("payments")}
                         onClick={() => printPaymentReceipt(subscription.id, x.id)}
                         aria-label={`${t("download_receipt")} · ${Number(x.amount).toLocaleString(i18n.language)} FCFA`}
                       >

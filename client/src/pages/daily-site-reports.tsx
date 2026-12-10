@@ -14,8 +14,8 @@ import { DailySiteReportCard } from "@/components/daily-site-report-card";
 import { useAuth } from "@/hooks/use-auth";
 
 export default function DailySiteReports({ embedded = false }: { embedded?: boolean }) {
-  const { t } = useTranslation(); const { currentSite, allSites, isOwner, user } = useAuth();
-  const readOnly = (user as any)?.saas?.plan === "starter";
+  const { t } = useTranslation(); const { currentSite, allSites, isOwner, user, canWrite } = useAuth();
+  const readOnly = user?.saas?.plan === "starter" || !canWrite("dailyReports");
   const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [siteId, setSiteId] = useState(String(currentSite?.id ?? allSites[0]?.id ?? ""));
   const [editing, setEditing] = useState<any>(null);

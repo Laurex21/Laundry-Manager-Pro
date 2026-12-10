@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/use-auth";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Copy, MoreHorizontal, Plus, Users } from "lucide-react";
@@ -93,6 +94,8 @@ const optionalPositiveNumber = (value: unknown) =>
   value == null || value === "" || Number(value) === 0 ? null : Number(value);
 
 export default function MembershipPlansPage() {
+  const { userRole } = useAuth();
+  const manage = userRole !== "custom";
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { toast } = useToast();
@@ -322,7 +325,7 @@ export default function MembershipPlansPage() {
                 : copy.revenueHelp}
           </p>
         </div>
-        {view === "plans" && (
+        {view === "plans" && manage && (
           <Button onClick={() => edit()}>
             <Plus className="mr-2 h-4 w-4" />
             {t("new_plan")}
@@ -411,6 +414,7 @@ export default function MembershipPlansPage() {
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={!manage}
                       onClick={() => edit(plan)}
                     >
                       {t("edit")}
@@ -419,6 +423,7 @@ export default function MembershipPlansPage() {
                       size="sm"
                       variant="outline"
                       aria-label={t("membership_duplicate_named", { name: plan.name })}
+                      disabled={!manage}
                       onClick={() => duplicate.mutate(plan.id)}
                     >
                       <Copy className="h-4 w-4" aria-hidden="true" />
@@ -428,6 +433,7 @@ export default function MembershipPlansPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          disabled={!manage}
                           aria-label={t("membership_actions_named", { name: plan.name })}
                         >
                           <MoreHorizontal

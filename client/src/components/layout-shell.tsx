@@ -50,7 +50,8 @@ const NAV_GROUPS: NavGroup[] = [
       { icon: ShoppingBag, labelKey: "orders", href: "/orders", page: "orders" },
       { icon: ShoppingBag, labelKey: "Boutique WhatsApp", href: "/boutique", page: "storefront" },
       { icon: Users, labelKey: "customers", href: "/customers", page: "customers" },
-      { icon: ListChecks, labelKey: "subscription_plans", href: "/membership-plans", page: "customers" },
+      { icon: Users, labelKey: "customer_follow_up", href: "/customer-follow-ups", page: "customerFollowUps" },
+      { icon: ListChecks, labelKey: "subscription_plans", href: "/membership-plans", page: "memberships" },
       { icon: CreditCard, labelKey: "payments", href: "/payments", page: "payments" },
     ],
   },
@@ -446,11 +447,11 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
       </div>
 
       {/* Nav items */}
-      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 lg:flex lg:flex-col lg:overflow-y-hidden" data-testid="grouped-navigation">
+      <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 lg:flex lg:flex-col lg:overflow-y-auto" data-testid="grouped-navigation">
         {NAV_GROUPS.map((group) => {
           const items = group.items.filter(item => {
-            if (user?.role === "custom") return canAccess(item.page) && item.href !== "/membership-plans";
-            if (item.page === "reports") return false;
+            if (user?.role === "custom") return canAccess(item.page);
+            if (item.page === "reports" || item.page === "customerFollowUps") return false;
             return item.page === "training" || (item.page === "ambassador" ? ambassador.enabled : canAccess(item.page));
           });
           if (!items.length) return null;

@@ -33,7 +33,7 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
   const { t, i18n } = useTranslation();
   const { currentSite, canAccess } = useAuth();
   const money = useReportMoney();
-  const managerView = canAccess("reports");
+  const managerView = canAccess("dailyReports") && canAccess("reports");
   const { data, isLoading, isError, refetch, error } = useQuery<DailySummary>({
     queryKey: ["/api/pilotage/today", currentSite?.id ?? "all"],
     queryFn: async () => {
@@ -49,7 +49,7 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
     queryFn: () => apiRequest("GET", "/api/analytics/customer-behavior?period=month").then(r=>r.json()),
     enabled: canAccess("analytics"), staleTime: 0, refetchInterval: 60_000, refetchOnWindowFocus: true,
   });
-  const returnsQuery = useQuery<any[]>({ queryKey: ["/api/garment-returns", currentSite?.id ?? "all"], queryFn: () => apiRequest("GET", `/api/garment-returns${currentSite?.id ? `?siteId=${currentSite.id}` : ""}`).then(r=>r.json()), staleTime: 0, refetchInterval: 60_000 });
+  const returnsQuery = useQuery<any[]>({ enabled: canAccess("qualityOperations"), queryKey: ["/api/garment-returns", currentSite?.id ?? "all"], queryFn: () => apiRequest("GET", `/api/garment-returns${currentSite?.id ? `?siteId=${currentSite.id}` : ""}`).then(r=>r.json()), staleTime: 0, refetchInterval: 60_000 });
   const reportsQuery = useQuery<any[]>({ queryKey: ["/api/daily-site-reports", currentSite?.id ?? "all"], queryFn: () => apiRequest("GET", "/api/daily-site-reports").then(response => response.json()), staleTime: 0, refetchInterval: 60_000, refetchOnWindowFocus: true, enabled: managerView });
   const returns = returnsQuery.data || [];
   const reports = reportsQuery.data || [];
@@ -71,15 +71,15 @@ export default function Pilotage() {
   const { t } = useTranslation(); const { canAccess, user } = useAuth(); const [, setLocation] = useLocation();
   const basicSaas = (user as any)?.saas?.plan === "starter";
   const requested = new URLSearchParams(useSearch()).get("view") as PilotageView | null;
-  const allowed: PilotageView[] = [...(import.meta.env.DEV && canAccess("reports") ? ["cashbook" as const] : []),...(!basicSaas ? ["overview" as const] : []), ...(canAccess("reports") ? ["reports" as const] : []), "quality", "daily"];
-  const active = requested && allowed.includes(requested) ? requested : basicSaas ? "quality" : "overview";
+  const canSeeOverview = !basicSaas && (user?.role !== "custom" || user.accessProfile?.permissions.pilotage === "read");
   const tabs = [
-    ...(import.meta.env.DEV && canAccess("reports") ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),
-    ...(!basicSaas ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
+    ...(import.meta.env.DEV && canAccess("reports") && user?.role !== "custom" ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),
+    ...(canSeeOverview ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
     ...(canAccess("reports") ? [{ value: "reports" as const, label: t("reports"), icon: BarChart3 }] : []),
-    { value: "quality" as const, label: t("quality_operations"), icon: RotateCcw },
-    { value: "daily" as const, label: t("daily_reports"), icon: FileText },
+    ...(canAccess("qualityOperations") ? [{ value: "quality" as const, label: t("quality_operations"), icon: RotateCcw }] : []),
+    ...(canAccess("dailyReports") ? [{ value: "daily" as const, label: t("daily_reports"), icon: FileText }] : []),
   ];
+  const active = requested && tabs.some(tab => tab.value === requested) ? requested : tabs[0]?.value;
   const select = (view: PilotageView) => setLocation(`/pilotage?view=${view}`);
   const onTabKeyDown = (event: React.KeyboardEvent, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;

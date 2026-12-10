@@ -52,20 +52,20 @@ const QUEUE_STAGES = [
 
 export default function Dashboard() {
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user } = useAuth();
+  const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
   const historical = historicalSite(user);
   const canAnalyze = hasFeature("reports") && !historical;
   const { data: stats, isLoading: statsLoading } = useStats();
-  const { data: recentOrders, isLoading: ordersLoading } = useOrders();
+  const { data: recentOrders, isLoading: ordersLoading } = useOrders(userRole !== "custom" || canAccess("orders"));
   const { data: dashData } = useQuery<any>({ queryKey: ["/api/analytics/dashboard"] });
 
   const followUp = useQuery<{count:number}>({
-    queryKey:["/api/analytics/customer-follow-up-summary",currentSite?.id??"all"], enabled:!historical,
+    queryKey:["/api/analytics/customer-follow-up-summary",currentSite?.id??"all"], enabled:!historical && (userRole !== "custom" || canAccess("customerFollowUps")),
     queryFn:async()=>{const res=await fetch("/api/analytics/customer-follow-up-summary",{credentials:"include"});await requireOk(res);return res.json();},
     refetchInterval:60_000,refetchOnWindowFocus:true,
   });
   const storage = useQuery<any[]>({
-    enabled: canAnalyze,
+    enabled: canAnalyze && (userRole !== "custom" || canAccess("analytics")),
     queryKey: ["/api/analytics/storage-occupancy", currentSite?.id ?? "all"],
     // Storage alerts are operational data shared by the whole team. Refresh
     // them while the dashboard is open so pickups recorded elsewhere disappear
@@ -74,6 +74,7 @@ export default function Dashboard() {
     refetchOnWindowFocus: true,
   });
   const { data: creditSummary } = useQuery<any>({
+    enabled: userRole !== "custom" || canAccess("analytics"),
     queryKey: ["/api/analytics/credit-summary"],
     queryFn: () => fetch("/api/analytics/credit-summary", { credentials: "include" }).then((res) => {
       if (!res.ok) throw new Error("Failed to load credit summary");
@@ -81,11 +82,13 @@ export default function Dashboard() {
     }),
   });
   const { data: garmentReturns = [] } = useQuery<any[]>({
+    enabled: userRole !== "custom" || canAccess("qualityOperations"),
     queryKey: ["/api/garment-returns", currentSite?.id ?? "all"],
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   });
   const { data: dailyReports = [] } = useQuery<any[]>({
+    enabled: userRole !== "custom" || canAccess("dailyReports"),
     queryKey: ["/api/daily-site-reports", currentSite?.id ?? "all"],
     queryFn: () => fetch("/api/daily-site-reports", { credentials: "include" }).then((response) => response.ok ? response.json() : []),
     refetchOnWindowFocus: true,

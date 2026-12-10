@@ -120,9 +120,16 @@ export function useAuth() {
   const canAccess = (page: string): boolean => {
     const state = (user as AuthUser)?.saas;
     if (user?.agencyAccessRevoked || user?.saasSuspended) return false;
-    if (page === "storefront") return userRole === "owner" || userRole === "manager";
     if (state && state.plan === "starter" && ["reports","analytics","team","machines","employees"].includes(page)) return false;
-    if (userRole === "custom") return teamModules.includes(page as TeamModule) && permits(user?.accessProfile, page as TeamModule);
+    if (userRole === "custom") {
+      if (page === "pilotage") return ["pilotage", "reports", "qualityOperations", "dailyReports"].some(
+        module => permits(user?.accessProfile, module as TeamModule) && (state?.plan !== "starter" || module !== "pilotage" && module !== "reports"),
+      );
+      if (page === "customerFollowUps" && !hasFeature("reports")) return false;
+      return teamModules.includes(page as TeamModule) && permits(user?.accessProfile, page as TeamModule);
+    }
+    if (page === "storefront") return userRole === "owner" || userRole === "manager";
+    if (page === "memberships" || page === "customerFollowUps") return canAccess("customers");
     const ownerPages = ["settings", "subscriptions", "pilotage", "reports", "dailyReports", "analytics", "team", "dashboard", "orders", "qualityOperations", "customers", "payments", "services", "expenses", "inventory", "machines", "employees"];
     const managerPages = ["orders", "pilotage", "reports", "qualityOperations", "dailyReports", "customers", "payments", "services", "expenses", "inventory", "machines", "employees", "analytics", "dashboard"];
     const operatorPages = ["orders", "pilotage", "qualityOperations", "dailyReports", "customers", "payments", "inventory", "dashboard"];
@@ -149,6 +156,7 @@ export function useAuth() {
     switchSite: switchSiteMutation.mutate,
     isSwitchingSite: switchSiteMutation.isPending,
     canAccess,
-    canWrite: (module: TeamModule) => userRole !== "custom" || permits(user?.accessProfile, module, true),
+    canWrite: (module: TeamModule) => !user?.agencyAccessRevoked && !user?.saasSuspended
+      && (userRole !== "custom" || permits(user?.accessProfile, module, true)),
   };
 }

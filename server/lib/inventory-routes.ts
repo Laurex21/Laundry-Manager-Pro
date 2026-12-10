@@ -1,3 +1,4 @@
+import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { z } from "zod";
 import { decisionRange } from "./decision-support";
@@ -37,6 +38,7 @@ function writeSiteId(req: any): number | null {
 }
 
 async function siteRole(req: any, siteId: number): Promise<"owner" | "manager" | "operator" | null> {
+  if (req.customTeamSite === siteId && permits(req.teamProfile, "inventory", true)) return "manager";
   const [organisation] = await db.select({ ownerId: organisations.ownerId }).from(organisations)
     .where(eq(organisations.id, Number(req.organisationId))).limit(1);
   if (organisation?.ownerId === req.userId) return "owner";

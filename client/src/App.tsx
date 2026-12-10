@@ -1,5 +1,5 @@
 import { accessCopy } from "@/lib/access-feedback";
-import { teamModules } from "@shared/team-access";
+import { teamModulePaths, teamModules } from "@shared/team-access";
 import { usePublicSeo } from "@/lib/use-public-seo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import FormationHub from "@/pages/formation-hub";
@@ -172,8 +172,8 @@ function ProtectedRoute({ component: Component, page }: { component: React.Compo
   }
 
   if (page === "dashboard" && user.role === "custom") {
-    const first = teamModules.find(module => canAccess(module));
-    if (first) return <Redirect to={"/" + first}/>;
+    const first = !canAccess("dashboard") && teamModules.find(module => canAccess(module));
+    if (first) return <Redirect to={teamModulePaths[first] ?? "/" + first}/>;
   }
   const hasAccess = !user.agencyAccessRevoked && (!page || canAccess(page));
   return (
@@ -230,10 +230,10 @@ function Router() {
           <ProtectedRoute component={Customers} page="customers" />
         </Route>
         <Route path="/customer-follow-ups/:id">
-          <ProtectedRoute component={CustomerFollowUps} page="customers" />
+          <ProtectedRoute component={CustomerFollowUps} page="customerFollowUps" />
         </Route>
         <Route path="/customer-follow-ups">
-          <ProtectedRoute component={CustomerFollowUps} page="customers" />
+          <ProtectedRoute component={CustomerFollowUps} page="customerFollowUps" />
         </Route>
         <Route path="/customers/:id">
           <ProtectedRoute component={CustomerDetail} page="customers" />
@@ -282,10 +282,10 @@ function Router() {
           <ProtectedRoute component={Subscriptions} page="subscriptions" />
         </Route>
         <Route path="/membership-plans">
-          <ProtectedRoute component={MembershipPlans} page="customers" />
+          <ProtectedRoute component={MembershipPlans} page="memberships" />
         </Route>
         <Route path="/subscription-dashboard">
-          <ProtectedRoute component={LegacySubscriptionDashboardRoute} page="customers" />
+          <ProtectedRoute component={LegacySubscriptionDashboardRoute} page="memberships" />
         </Route>
         <Route path="/mes-formations"><ProtectedRoute component={MyCourses} /></Route>
         <Route path="/formation/consultation"><ProtectedRoute component={ConsultationPage} /></Route>

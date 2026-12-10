@@ -235,6 +235,43 @@ try {
   }
   assert.equal((await platform("patch", updatePath, memberParams, { role: "custom", accessProfile: reader })).status, 204);
   assert.equal((await readRoute(session, receiptPath)).status, 200);
+  const delegatedReads = {
+    dashboard: "/api/analytics/dashboard", storefront: "/api/storefront/admin/current",
+    customerFollowUps: "/api/customer-follow-ups", memberships: "/api/subscriptions/dashboard",
+    inventory: "/api/inventory/products", qualityOperations: "/api/garment-returns",
+    dailyReports: "/api/daily-site-reports", pilotage: "/api/pilotage/overview", analytics: "/api/analytics/decision-cockpit",
+  };
+  for (const [permission, path] of Object.entries(delegatedReads)) {
+    assert.equal(await checkAccess("GET", path), 403, `Old profiles never acquire ${permission}`);
+    const accessProfile = { ...reader, permissions: { ...reader.permissions, [permission]: "read" } };
+    assert.equal((await platform("patch", updatePath, memberParams, { role: "custom", accessProfile })).status, 204);
+    assert.equal(await checkAccess("GET", path), 200, `Scoped permission for ${permission}`);
+    assert.equal((await platform("patch", updatePath, memberParams, { role: "custom", accessProfile: reader })).status, 204);
+  }
+  for (const [permission, writePath, method] of [
+    ["inventory", "/api/inventory/products/9", "PATCH"],
+    ["storefront", "/api/storefront/admin/current", "PUT"],
+    ["customerFollowUps", "/api/customer-follow-ups/9/events", "POST"],
+    ["dailyReports", "/api/daily-site-reports/draft", "POST"],
+    ["services", "/api/services/9", "PATCH"],
+  ]) {
+    const profileFor = (access: string) => ({ title: "Délégation", permissions: { [permission]: access } });
+    assert.equal(customTeamRoute(profileFor("read"), method, writePath, {}), false);
+    assert.equal(customTeamRoute(profileFor("write"), method, writePath, {}), true);
+    assert.equal(customTeamRoute(profileFor("write"), "PUT", "/api/settings", {}), false);
+    assert.equal(customTeamRoute(profileFor("write"), "POST", "/api/invitations", {}), false);
+    assert.equal(customTeamRoute(profileFor("write"), "POST", "/api/saas/checkout", {}), false);
+  }
+  assert.equal(customTeamRoute({ title: "Qualité", permissions: { qualityOperations: "write" } }, "POST", "/api/garment-returns/1/decision", {}), false);
+  assert.equal(customTeamRoute({ title: "Qualité", permissions: { qualityOperations: "write", orders: "read" } }, "POST", "/api/garment-returns/1/decision", {}), true);
+  const memberships = { title: "Abonnés", permissions: { memberships: "write", customers: "read", orders: "read" } };
+  assert.equal(customTeamRoute(memberships, "PATCH", "/api/subscriptions/1/status", {}), true);
+  assert.equal(customTeamRoute(memberships, "POST", "/api/subscriptions/1/payments", {}), false);
+  assert.equal(customTeamRoute({ ...memberships, permissions: { ...memberships.permissions, payments: "write" } }, "POST", "/api/subscriptions/1/payments", {}), true);
+  assert.equal(customTeamRoute(memberships, "POST", "/api/subscription-plans", {}), false);
+  const convertPath = "/api/storefront/admin/requests/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/convert";
+  assert.equal(customTeamRoute({ title: "Boutique", permissions: { storefront: "write" } }, "POST", convertPath, {}), false);
+  assert.equal(customTeamRoute({ title: "Boutique", permissions: { storefront: "write", orders: "write", customers: "write", services: "read" } }, "POST", convertPath, {}), true);
   await storage.removeSiteMember(10, cash.id);
   assert.equal((await readRoute(session, orderPath)).body.code, "AGENCY_ACCESS_REVOKED");
   assert.equal((await readRoute(session, receiptPath)).status, 403);

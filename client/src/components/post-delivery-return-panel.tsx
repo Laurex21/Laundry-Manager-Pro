@@ -117,7 +117,7 @@ function ReturnCaseCard({ row, isManager, invalidate }: { row: any; isManager: b
   );
 }
 
-export function PostDeliveryReturnPanel({ orderId, garments, isManager }: { orderId: number; garments: any[]; isManager: boolean }) {
+export function PostDeliveryReturnPanel({ orderId, garments, isManager, readOnly = false }: { orderId: number; garments: any[]; isManager: boolean; readOnly?: boolean }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -165,10 +165,10 @@ export function PostDeliveryReturnPanel({ orderId, garments, isManager }: { orde
     <Card data-testid="post-delivery-return-panel">
       <CardHeader className="flex flex-row items-center justify-between gap-3">
         <CardTitle className="flex items-center gap-2 text-base"><RotateCcw className="h-4 w-4" aria-hidden="true" />{t("customer_return_after_delivery")}</CardTitle>
-        <Button type="button" size="sm" variant="outline" onClick={() => setShowForm((value) => !value)}>{showForm ? t("cancel") : t("customer_return_register")}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => setShowForm((value) => !value)}>{showForm ? t("cancel") : t("customer_return_register")}</Button>
       </CardHeader>
       <CardContent className="space-y-4">
-        {showForm && (
+        {!readOnly && showForm && (
           <form onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }} className="space-y-4 rounded-lg border p-4">
             <fieldset className="space-y-2">
               <legend className="font-semibold">{t("customer_return_select_articles")}</legend>
@@ -194,7 +194,7 @@ export function PostDeliveryReturnPanel({ orderId, garments, isManager }: { orde
               <Input id="customer-return-images" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => void handleImages(event.target.files)} />
               <p className="text-xs text-muted-foreground"><Camera className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t("customer_return_images_help")}</p>
             </div>
-            <Button type="submit" disabled={selected.length === 0 || comment.trim().length < 3 || mutation.isPending}>{mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}{t("customer_return_submit")}</Button>
+            <Button type="submit" disabled={readOnly || selected.length === 0 || comment.trim().length < 3 || mutation.isPending}>{mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}{t("customer_return_submit")}</Button>
           </form>
         )}
         {query.isLoading && <p className="text-sm text-muted-foreground" role="status">{t("loading")}</p>}

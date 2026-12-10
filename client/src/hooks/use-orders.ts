@@ -8,9 +8,10 @@ import { useToast } from "@/hooks/use-toast";
 
 type CreateOrderInput = z.infer<typeof createOrderWithItemsSchema>;
 
-export function useOrders() {
+export function useOrders(enabled = true) {
   return useQuery({
     queryKey: [api.orders.list.path],
+    enabled,
     queryFn: async () => {
       const res = await fetch(api.orders.list.path, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch orders");

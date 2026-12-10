@@ -1,3 +1,4 @@
+import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -59,6 +60,7 @@ async function organisationIdFor(req: any): Promise<number | null> {
 }
 
 async function requireManagerOrOwner(req: any, res: any, organisationId: number, siteId: number): Promise<boolean> {
+  if (req.customTeamSite === siteId && permits(req.teamProfile, "qualityOperations", true)) return true;
   const [organisation] = await db.select({ ownerId: organisations.ownerId })
     .from(organisations).where(eq(organisations.id, organisationId)).limit(1);
   if (organisation?.ownerId === req.userId) return true;

@@ -13,6 +13,15 @@ export function teamSessionRoute(method: string, path: string) {
 }
 
 const reads: [RegExp, TeamModule][] = [
+  [/^\/api\/(?:analytics\/dashboard|stats)$/, "dashboard"],
+  [/^\/api\/analytics\/(?:kpis|decision-cockpit|advanced|credit-summary|customer-behavior|storage-occupancy|waste|production-delays|performance-score)$/, "analytics"],
+  [/^\/api\/pilotage\/(?:overview|today)$/, "pilotage"],
+  [/^\/api\/customer-follow-ups(?:\/\d+)?$|^\/api\/analytics\/customer-follow-up-summary$/, "customerFollowUps"],
+  [/^\/api\/inventory\/(?:products|planning|summary|movements|consumption-breakdown)$|^\/api\/production-cycles$/, "inventory"],
+  [/^\/api\/garment-returns(?:\/summary|\/\d+\/events)?$/, "qualityOperations"],
+  [/^\/api\/daily-site-reports$/, "dailyReports"],
+  [/^\/api\/subscription-plans(?:\/\d+)?$|^\/api\/subscriptions\/dashboard(?:\/export)?$|^\/api\/customer-subscription-summaries$/, "memberships"],
+  [/^\/api\/storefront\/admin\/(?:current|requests(?:\/[a-f0-9-]{36})?)$/, "storefront"],
   [/^\/api\/orders\/agency-alerts$/, "orders"],
   [/^\/api\/orders(?:\/\d+(?:\/(?:status-history|subscriber-receipt))?)?$/, "orders"],
   [/^\/api\/order-drafts\/current$/, "orders"],
@@ -20,9 +29,25 @@ const reads: [RegExp, TeamModule][] = [
   [/^\/api\/payments\/ledger$|^\/api\/(?:orders\/\d+\/payments|customers\/\d+\/credit)$/, "payments"],
   [/^\/api\/reports(?:\/(?:performance|business-evolution|garment-controls))?$/, "reports"],
   [/^\/api\/expenditures$/, "expenses"], [/^\/api\/services$/, "services"],
-  [/^\/api\/machines$/, "machines"], [/^\/api\/(?:employees|attendance\/today)$/, "employees"],
+  [/^\/api\/(?:machines|production-cycles)$/, "machines"], [/^\/api\/(?:employees|attendance\/today)$/, "employees"],
 ];
 const writes: [string, RegExp, TeamModule][] = [
+  ["POST", /^\/api\/garment-returns\/\d+\/(?:decision|transition)$/, "qualityOperations"],
+  ["POST", /^\/api\/orders\/\d+\/garment-returns$/, "qualityOperations"],
+  ["PATCH", /^\/api\/subscriptions\/\d+\/status$/, "memberships"],
+  ["POST", /^\/api\/subscriptions\/\d+\/card\/regenerate$/, "memberships"],
+  ["POST", /^\/api\/customer-follow-ups\/\d+\/events$/, "customerFollowUps"],
+  ["POST", /^\/api\/inventory\/products(?:\/\d+\/(?:status|movements))?$/, "inventory"],
+  ["PATCH", /^\/api\/inventory\/products\/\d+$/, "inventory"],
+  ["POST", /^\/api\/daily-site-reports\/(?:draft|\d+\/(?:submit|comments|acknowledge))$/, "dailyReports"],
+  ["PATCH", /^\/api\/daily-site-reports\/\d+$/, "dailyReports"],
+  ["PUT", /^\/api\/storefront\/admin\/current$/, "storefront"],
+  ["POST", /^\/api\/storefront\/admin\/requests\/[a-f0-9-]{36}\/(?:disposition|review|convert)$/, "storefront"],
+  ["POST", /^\/api\/services$/, "services"],
+  ["PATCH", /^\/api\/services\/\d+$/, "services"],
+  ["DELETE", /^\/api\/services\/\d+$/, "services"],
+  ["POST", /^\/api\/employees\/\d+\/attendance(?:\/(?:check-in|check-out))?$/, "employees"],
+  ["PATCH", /^\/api\/employees\/\d+\/attendance\/\d+$/, "employees"],
   ["POST", /^\/api\/orders$/, "orders"], ["PATCH", /^\/api\/orders\/\d+\/(?:status|deliver)$/, "orders"],
   ["PUT", /^\/api\/order-drafts\/current$/, "orders"], ["DELETE", /^\/api\/order-drafts\/current$/, "orders"],
   ["POST", /^\/api\/customers$/, "customers"], ["PATCH", /^\/api\/customers\/\d+$/, "customers"],
@@ -38,8 +63,23 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   const allowed = (module: TeamModule, write = false) => permits(parsed.data, module, write);
   if (method === "GET") {
     if (path === "/api/settings") return true; // Shared business preferences for currency and receipt rendering.
+    if (/^\/api\/customers\/\d+\/(?:subscription(?:\/(?:status|active|card))?|loyalty(?:\/card)?)$/.test(path)) {
+      return allowed("memberships") && allowed("customers");
+    }
+    if (/^\/api\/orders\/\d+\/garment-returns$/.test(path)) return allowed("qualityOperations") && allowed("orders");
+    if (/^\/api\/subscriptions\/\d+\/(?:history|card(?:\/download)?)$/.test(path)) return allowed("memberships");
+    if (/^\/api\/subscriptions\/\d+\/payments\/\d+\/receipt$/.test(path)) return allowed("memberships") && allowed("payments");
     if (/^\/api\/customers\/\d+\/orders$/.test(path)) return allowed("customers") && allowed("orders");
     return reads.some(([route, module]) => route.test(path) && allowed(module));
+  }
+  if (method === "POST" && /^\/api\/storefront\/admin\/requests\/[a-f0-9-]{36}\/convert$/.test(path)) {
+    return allowed("storefront", true) && allowed("orders", true) && allowed("customers", true);
+  }
+  if (method === "POST" && /^\/api\/(?:customers\/\d+\/subscription|subscriptions\/\d+\/(?:renew|payments))$/.test(path)) {
+    return allowed("memberships", true) && allowed("payments", true);
+  }
+  if (method === "POST" && (path === "/api/subscriptions/calculate-coverage" || path === "/api/subscriptions/apply-to-order")) {
+    return allowed("memberships", true) && allowed("orders", true);
   }
   if (method === "POST" && path === "/api/receipt-snapshots") return allowed("orders") && (body?.kind !== "payment" || allowed("payments"));
   if (path === "/api/orders" || /^\/api\/orders\/\d+\/status$/.test(path)) {
