@@ -129,10 +129,10 @@ export function useAuth() {
       return teamModules.includes(page as TeamModule) && permits(user?.accessProfile, page as TeamModule);
     }
     if (page === "storefront") return userRole === "owner" || userRole === "manager";
-    if (page === "memberships" || page === "customerFollowUps") return canAccess("customers");
-    const ownerPages = ["settings", "subscriptions", "pilotage", "reports", "dailyReports", "analytics", "team", "dashboard", "orders", "qualityOperations", "customers", "payments", "services", "expenses", "inventory", "machines", "employees"];
-    const managerPages = ["orders", "pilotage", "reports", "qualityOperations", "dailyReports", "customers", "payments", "services", "expenses", "inventory", "machines", "employees", "analytics", "dashboard"];
-    const operatorPages = ["orders", "pilotage", "qualityOperations", "dailyReports", "customers", "payments", "inventory", "dashboard"];
+    if (page === "customerFollowUps") return canAccess("customers");
+    const ownerPages = ["settings", "subscriptions", "memberships", "pilotage", "reports", "dailyReports", "analytics", "team", "dashboard", "orders", "qualityOperations", "customers", "payments", "services", "expenses", "inventory", "machines", "employees"];
+    const managerPages = ["orders", "memberships", "pilotage", "reports", "qualityOperations", "dailyReports", "customers", "payments", "services", "expenses", "inventory", "machines", "employees", "analytics", "dashboard"];
+    const operatorPages = ["orders", "memberships", "pilotage", "qualityOperations", "dailyReports", "customers", "payments", "inventory", "dashboard"];
 
     if (userRole === "owner") return ownerPages.includes(page) || page === "settings";
     if (userRole === "manager") return managerPages.includes(page);

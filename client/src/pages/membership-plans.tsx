@@ -95,7 +95,7 @@ const optionalPositiveNumber = (value: unknown) =>
 
 export default function MembershipPlansPage() {
   const { userRole } = useAuth();
-  const manage = userRole !== "custom";
+  const manage = userRole === "owner" || userRole === "manager";
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { toast } = useToast();
@@ -121,6 +121,7 @@ export default function MembershipPlansPage() {
   });
   const { data: services = [] } = useQuery<any[]>({
     queryKey: ["/api/services"],
+    enabled: manage,
   });
   function friendlyError(e: Error) {
     try {
