@@ -8,16 +8,17 @@ import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { BarChart3, CheckCircle2, ClipboardList, FileText, RotateCcw } from "lucide-react";
+import { BarChart3, CheckCircle2, ClipboardList, FileText, RotateCcw, TrendingUp } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/use-auth";
 
 const Cashbook = lazy(() => import("@/pages/cashbook"));
+const SiteInvestment = lazy(() => import("@/pages/site-investment"));
 const Reports = lazy(() => import("@/pages/reports"));
 const QualityOperations = lazy(() => import("@/pages/quality-operations"));
 const DailySiteReports = lazy(() => import("@/pages/daily-site-reports"));
 
-type PilotageView = "cashbook" | "overview" | "reports" | "quality" | "daily";
+type PilotageView = "cashbook" | "overview" | "reports" | "investment" | "quality" | "daily";
 
 type DailySummary = {
   date: string;
@@ -76,6 +77,7 @@ export default function Pilotage() {
     ...(import.meta.env.DEV && canAccess("reports") && user?.role !== "custom" ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),
     ...(canSeeOverview ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
     ...(canAccess("reports") ? [{ value: "reports" as const, label: t("reports"), icon: BarChart3 }] : []),
+    ...(canAccess("reports") && (user?.role === "owner" || user?.role === "manager") ? [{ value: "investment" as const, label: t("pilotage_investment"), icon: TrendingUp }] : []),
     ...(canAccess("qualityOperations") ? [{ value: "quality" as const, label: t("quality_operations"), icon: RotateCcw }] : []),
     ...(canAccess("dailyReports") ? [{ value: "daily" as const, label: t("daily_reports"), icon: FileText }] : []),
   ];
@@ -96,6 +98,7 @@ export default function Pilotage() {
       <Suspense fallback={<div className="space-y-3"><Skeleton className="h-32"/><Skeleton className="h-48"/></div>}>
         {active === "overview" && <Overview onSelect={select} />}
         {active === "reports" && <Reports embedded />}
+        {active === "investment" && <SiteInvestment key={user?.currentSiteId ?? "all"} />}
         {import.meta.env.DEV && active === "cashbook" && <Cashbook />}
         {active === "quality" && <QualityOperations embedded />}
         {active === "daily" && <DailySiteReports embedded />}

@@ -49,6 +49,7 @@ import { decisionRange, employeePerformanceSql } from "./lib/decision-support";
 import { cashResult } from "../shared/decision-support";
 import { previousReportingPeriod, shiftReportingDate, reportingDateRange, reportingDateString, validReportingTimeZone } from "./lib/reporting-date";
 import { getBusinessEvolution } from "./lib/business-evolution";
+import { registerSiteInvestmentRoutes } from "./lib/site-investment";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { registerMembershipRoutes } from "./lib/membership-routes";
 import { restoreSubscriptionUsageForCancelledOrder } from "./lib/membership-routes";
@@ -339,6 +340,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     },
   });
   registerCashbookRoutes(app, { db: pool, auth: isAuthenticated, siteIds: orgScopedSites, role: effectiveSiteRole });
+  registerSiteInvestmentRoutes(app, {
+    db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
+    organisationId: req => Number((req as any).organisationId), role: effectiveSiteRole,
+  });
   registerConsultingPurchasesAdmin(app, requirePlatformAdmin, pool);
   const consultingMode = courseMode();
   if (consultingMode) {
