@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { ArrowRightLeft, Banknote, Landmark, Smartphone } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowRightLeft, Banknote, CircleAlert, Landmark, Plus, Smartphone, Wallet } from "lucide-react";
 import { AccessNotice } from "@/components/access-notice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,9 +14,10 @@ import { useCurrency } from "@/hooks/use-currency";
 import { ApiResponseError } from "@/lib/access-feedback";
 import { currencyByCode, normalizeCurrency } from "@/lib/currency-registry";
 import { apiRequest } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 import {
-  treasuryAccounts, treasuryAllocationInput, treasuryMovementInput, treasuryOpeningInput, treasuryPageSize,
-  type TreasuryAccount, type TreasuryEntry, type TreasuryReport,
+  treasuryAccounts, treasuryAllocationInput, treasuryMovementAmountInput, treasuryMovementInput, treasuryOpeningInput, treasuryPageSize,
+  type TreasuryAccount, type TreasuryEntry, type TreasuryMovementInput, type TreasuryReport,
 } from "@shared/site-treasury";
 import { EmbeddedSiteInvestment } from "./site-investment";
 
@@ -26,23 +27,24 @@ type Copy = typeof fr;
 
 const fr = {
   title: "Trésorerie", site: "Pressing", selectSite: "Choisir un pressing", noSite: "Sélectionne un pressing pour voir ses comptes.",
-  accounts: "Comptes", movements: "Mouvements", investment: "Investissement", balance: "Solde des comptes",
+  accounts: "Vue d’ensemble", movements: "Mouvements", investment: "Investissement", balance: "Solde total des comptes",
   cash: "Caisse", bank: "Banque", mobile: "Mobile Money", opening: "Soldes d’ouverture",
-  openedAt: "Date et heure de départ", start: "Démarrer la trésorerie", loading: "Chargement…",
+  openedAt: "Date et heure de départ", start: "Démarrer la trésorerie", setOpening: "Saisir les soldes de départ", loading: "Chargement…",
   openingHelp: "Saisis les soldes juste avant cette heure. Les paiements et dépenses enregistrés à partir de cette heure s’ajouteront automatiquement.",
-  currency: "Devise", openingSince: "Suivi depuis le", openingBalance: "Solde d’ouverture",
+  openingSince: "Suivi depuis le",
   contribution: "Apport du propriétaire", transfer: "Transfert entre comptes", receipt: "Encaissement client",
   order_payment: "Paiement de commande", membership_payment: "Paiement d’abonnement", overpayment: "Trop-perçu client", expense: "Dépense",
-  addContribution: "Enregistrer un apport", addTransfer: "Enregistrer un transfert",
+  addContribution: "Ajouter un apport", addTransfer: "Transférer", transferTitle: "Transférer entre comptes", bankDeposit: "Dépôt en banque",
   contributionHelp: "Indique le compte qui a reçu l’argent.",
   transferHelp: "Enregistre un transfert déjà effectué entre les comptes du pressing.",
-  source: "Compte débité", target: "Compte crédité", date: "Date et heure du mouvement",
-  amount: "Montant", reference: "Référence ou motif (facultatif)", save: "Enregistrer", cancel: "Annuler",
-  noMovements: "Aucun mouvement sur cette période.", dateColumn: "Date", operation: "Mouvement", account: "Compte",
-  unchanged: "Effet sur le solde total : 0", assign: "Attribuer", changeAccount: "Changer de compte",
+  source: "Compte de départ", destination: "Compte d’arrivée", target: "Compte crédité", date: "Date et heure du mouvement",
+  amount: "Montant", reference: "Référence ou motif (facultatif)", addReference: "Ajouter une référence", save: "Enregistrer",
+  saveTransfer: "Enregistrer le transfert", transferSaved: "Transfert enregistré.", cancel: "Annuler",
+  noMovements: "Aucun mouvement enregistré.", noUnassigned: "Aucun mouvement à attribuer.", recent: "Derniers mouvements", viewAll: "Voir tout", account: "Compte",
+  unchanged: "Solde total inchangé", assign: "Attribuer", changeAccount: "Changer de compte",
   assignTitle: "Attribuer le mouvement à un compte", assignHelp: "Le mouvement existant sera rattaché au compte choisi.",
   unallocated: "À attribuer", unallocatedHelp: "Les mouvements à attribuer sont ajoutés aux soldes des comptes dès que tu choisis leur compte.",
-  showUnallocated: "Voir les mouvements à attribuer", all: "Tous les mouvements", next: "Suivant", back: "Précédent",
+  oneUnassigned: "mouvement à attribuer", manyUnassigned: "mouvements à attribuer", all: "Tous les mouvements", next: "Suivant", back: "Précédent",
   invalid: "Vérifie les champs et le montant.", future: "Choisis une date et une heure déjà passées.",
   beforeOpening: "Ce mouvement doit être daté après le début du suivi.", duplicate: "La trésorerie de ce pressing est déjà ouverte. Actualise la page.",
   conflict: "Ce mouvement a déjà été enregistré avec d’autres informations.", unavailable: "La trésorerie est momentanément indisponible.",
@@ -50,22 +52,23 @@ const fr = {
 };
 const en: Copy = {
   title: "Cash management", site: "Laundry site", selectSite: "Select a site", noSite: "Select a site to see its accounts.",
-  accounts: "Accounts", movements: "Transactions", investment: "Investment", balance: "Account balance",
+  accounts: "Overview", movements: "Transactions", investment: "Investment", balance: "Total account balance",
   cash: "Cash", bank: "Bank", mobile: "Mobile Money", opening: "Opening balances",
-  openedAt: "Start date and time", start: "Start tracking cash", loading: "Loading…",
+  openedAt: "Start date and time", start: "Start tracking cash", setOpening: "Enter opening balances", loading: "Loading…",
   openingHelp: "Enter the balances just before this time. Recorded payments and expenses from this time onward are included automatically.",
-  currency: "Currency", openingSince: "Tracking since", openingBalance: "Opening balance",
+  openingSince: "Tracking since",
   contribution: "Owner contribution", transfer: "Account transfer", receipt: "Customer receipt",
   order_payment: "Order payment", membership_payment: "Membership payment", overpayment: "Customer overpayment", expense: "Expense",
-  addContribution: "Record a contribution", addTransfer: "Record a transfer",
+  addContribution: "Add a contribution", addTransfer: "Transfer", transferTitle: "Transfer between accounts", bankDeposit: "Bank deposit",
   contributionHelp: "Select the account that received the money.", transferHelp: "Record a transfer already made between this site’s accounts.",
-  source: "From account", target: "To account", date: "Transaction date and time",
-  amount: "Amount", reference: "Reference or note (optional)", save: "Save", cancel: "Cancel",
-  noMovements: "No transactions in this period.", dateColumn: "Date", operation: "Transaction", account: "Account",
-  unchanged: "Change in total balance: 0", assign: "Assign", changeAccount: "Change account",
+  source: "From account", destination: "To account", target: "Receiving account", date: "Transaction date and time",
+  amount: "Amount", reference: "Reference or note (optional)", addReference: "Add a reference", save: "Save",
+  saveTransfer: "Record transfer", transferSaved: "Transfer recorded.", cancel: "Cancel",
+  noMovements: "No transactions recorded.", noUnassigned: "No unassigned transactions.", recent: "Recent transactions", viewAll: "View all", account: "Account",
+  unchanged: "Total balance unchanged", assign: "Assign", changeAccount: "Change account",
   assignTitle: "Assign transaction to an account", assignHelp: "The existing transaction will be assigned to the selected account.",
   unallocated: "Unassigned", unallocatedHelp: "Assign these transactions to include them in the account balances.",
-  showUnallocated: "Show unassigned transactions", all: "All transactions", next: "Next", back: "Previous",
+  oneUnassigned: "transaction to assign", manyUnassigned: "transactions to assign", all: "All transactions", next: "Next", back: "Previous",
   invalid: "Check the fields and amount.", future: "Choose a date and time in the past.",
   beforeOpening: "The transaction must be dated after the tracking start.", duplicate: "This site’s accounts are already open. Refresh the page.",
   conflict: "This transaction already exists with different details.", unavailable: "Cash management is temporarily unavailable.",
@@ -73,22 +76,23 @@ const en: Copy = {
 };
 const pt: Copy = {
   title: "Tesouraria", site: "Lavandaria", selectSite: "Selecionar uma lavandaria", noSite: "Seleciona uma lavandaria para ver as contas.",
-  accounts: "Contas", movements: "Movimentos", investment: "Investimento", balance: "Saldo das contas",
+  accounts: "Visão geral", movements: "Movimentos", investment: "Investimento", balance: "Saldo total das contas",
   cash: "Caixa", bank: "Banco", mobile: "Mobile Money", opening: "Saldos de abertura",
-  openedAt: "Data e hora de início", start: "Iniciar a tesouraria", loading: "A carregar…",
+  openedAt: "Data e hora de início", start: "Iniciar a tesouraria", setOpening: "Introduzir os saldos iniciais", loading: "A carregar…",
   openingHelp: "Introduz os saldos imediatamente antes desta hora. Os pagamentos e despesas a partir deste momento serão incluídos automaticamente.",
-  currency: "Moeda", openingSince: "Acompanhamento desde", openingBalance: "Saldo de abertura",
+  openingSince: "Acompanhamento desde",
   contribution: "Aporte do proprietário", transfer: "Transferência entre contas", receipt: "Recebimento de cliente",
   order_payment: "Pagamento de pedido", membership_payment: "Pagamento de assinatura", overpayment: "Excedente do cliente", expense: "Despesa",
-  addContribution: "Registar aporte", addTransfer: "Registar transferência",
+  addContribution: "Adicionar aporte", addTransfer: "Transferir", transferTitle: "Transferir entre contas", bankDeposit: "Depósito bancário",
   contributionHelp: "Seleciona a conta que recebeu o dinheiro.", transferHelp: "Regista uma transferência já efetuada entre as contas da lavandaria.",
-  source: "Conta debitada", target: "Conta creditada", date: "Data e hora do movimento",
-  amount: "Valor", reference: "Referência ou nota (opcional)", save: "Guardar", cancel: "Cancelar",
-  noMovements: "Sem movimentos neste período.", dateColumn: "Data", operation: "Movimento", account: "Conta",
-  unchanged: "Efeito no saldo total: 0", assign: "Atribuir", changeAccount: "Alterar conta",
+  source: "Conta de origem", destination: "Conta de destino", target: "Conta creditada", date: "Data e hora do movimento",
+  amount: "Valor", reference: "Referência ou nota (opcional)", addReference: "Adicionar referência", save: "Guardar",
+  saveTransfer: "Registar transferência", transferSaved: "Transferência registada.", cancel: "Cancelar",
+  noMovements: "Sem movimentos registados.", noUnassigned: "Sem movimentos por atribuir.", recent: "Movimentos recentes", viewAll: "Ver todos", account: "Conta",
+  unchanged: "Saldo total inalterado", assign: "Atribuir", changeAccount: "Alterar conta",
   assignTitle: "Atribuir movimento a uma conta", assignHelp: "O movimento existente será atribuído à conta selecionada.",
   unallocated: "Por atribuir", unallocatedHelp: "Atribui estes movimentos para os incluir nos saldos das contas.",
-  showUnallocated: "Ver movimentos por atribuir", all: "Todos os movimentos", next: "Seguinte", back: "Anterior",
+  oneUnassigned: "movimento por atribuir", manyUnassigned: "movimentos por atribuir", all: "Todos os movimentos", next: "Seguinte", back: "Anterior",
   invalid: "Verifica os campos e o valor.", future: "Seleciona uma data e hora anteriores ao momento atual.",
   beforeOpening: "O movimento deve ser posterior ao início do acompanhamento.", duplicate: "As contas desta lavandaria já estão abertas. Atualiza a página.",
   conflict: "Este movimento já existe com dados diferentes.", unavailable: "A tesouraria está temporariamente indisponível.",
@@ -97,7 +101,11 @@ const pt: Copy = {
 
 const field = "w-full min-h-11 rounded-md border bg-background px-3 text-sm";
 const icons = {cash: Banknote, bank: Landmark, mobile: Smartphone};
-const cleanMoney = (value: FormDataEntryValue | null) => String(value ?? "").trim().replace(",", ".");
+function cleanMoney(value: FormDataEntryValue | null) {
+  return String(value ?? "").trim()
+    .replace(/^-?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?=[.,]|$)/, whole => whole.replace(/[ \u00a0\u202f]/g, ""))
+    .replace(",", ".");
+}
 function localInputValue() {
   const today = new Date();
   return new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -123,14 +131,14 @@ function AccountSelect({name, label, value, t, onChange, exclude}: {
 }) {
   return <label className="space-y-1.5 text-sm font-medium">
     <span>{label}</span>
-    <select className={field} name={name} value={onChange ? value : undefined} defaultValue={onChange ? undefined : value}
+    <select className={cn(field, "text-base sm:text-sm")} name={name} value={onChange ? value : undefined} defaultValue={onChange ? undefined : value}
       onChange={event => onChange?.(event.target.value as TreasuryAccount)}>
       {treasuryAccounts.filter(account => account !== exclude).map(account => <option key={account} value={account}>{t[account]}</option>)}
     </select>
   </label>;
 }
 
-function OpeningForm({endpoint, t, onSaved}: {endpoint: string; t: Copy; onSaved: () => void}) {
+function OpeningForm({endpoint, site, t, onSaved}: {endpoint: string; site: Site; t: Copy; onSaved: () => void}) {
   const {currency} = useCurrency();
   const [at] = useState(localInputValue);
   const [invalid, setInvalid] = useState(false);
@@ -150,7 +158,11 @@ function OpeningForm({endpoint, t, onSaved}: {endpoint: string; t: Copy; onSaved
     if (parsed.success) save.mutate(parsed.data);
   }
   return <Card>
-    <CardHeader><CardTitle className="text-lg">{t.opening}</CardTitle><p className="text-sm text-muted-foreground">{t.openingHelp}</p></CardHeader>
+    <CardHeader>
+      <CardTitle className="text-lg">{t.setOpening}</CardTitle>
+      <p className="text-sm font-medium">{site.name}</p>
+      <p className="text-sm text-muted-foreground">{t.openingHelp}</p>
+    </CardHeader>
     <CardContent>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5"><Label htmlFor="treasury-opened-at">{t.openedAt}</Label>
@@ -159,7 +171,7 @@ function OpeningForm({endpoint, t, onSaved}: {endpoint: string; t: Copy; onSaved
         <div className="grid gap-3 sm:grid-cols-3">
           {treasuryAccounts.map(account => <div className="space-y-1.5" key={account}>
             <Label htmlFor={`treasury-opening-${account}`}>{t[account]} ({currency})</Label>
-            <Input id={`treasury-opening-${account}`} name={account} inputMode={account === "bank" ? "text" : "decimal"} defaultValue="0" maxLength={20} required />
+            <Input id={`treasury-opening-${account}`} name={account} inputMode={account === "bank" ? "text" : "decimal"} defaultValue="0" maxLength={24} required />
           </div>)}
         </div>
         {(invalid || save.isError) && <p role="alert" className="text-sm text-destructive">{invalid ? t.invalid : errorText(save.error, t)}</p>}
@@ -169,57 +181,95 @@ function OpeningForm({endpoint, t, onSaved}: {endpoint: string; t: Copy; onSaved
   </Card>;
 }
 
-function MovementDialog({kind, endpoint, close, onSaved, currency, t, money}: {
+function MovementDialog({kind, endpoint, close, onSaved, currency, t, money, opener}: {
   kind: "contribution" | "transfer"; endpoint: string; close: () => void; onSaved: () => void;
-  currency: string; t: Copy; money: (value: string) => string;
+  currency: string; t: Copy; money: (value: string) => string; opener: HTMLButtonElement | null;
 }) {
+  const isTransfer = kind === "transfer";
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [id] = useState(() => crypto.randomUUID());
   const [at] = useState(localInputValue);
   const [debit, setDebit] = useState<TreasuryAccount>("cash");
-  const [credit, setCredit] = useState<TreasuryAccount>(kind === "transfer" ? "bank" : "cash");
+  const [credit, setCredit] = useState<TreasuryAccount>(isTransfer ? "bank" : "cash");
   const [amount, setAmount] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const preview = treasuryMovementAmountInput.safeParse(cleanMoney(amount));
   const save = useMutation({
-    mutationFn: (payload: unknown) => apiRequest("PUT", `${endpoint}/movements/${id}`, payload),
+    mutationFn: (payload: TreasuryMovementInput) => apiRequest("PUT", `${endpoint}/movements/${id}`, payload),
     onSuccess: onSaved,
   });
+  const referenceField = <div className="space-y-1.5">
+    <Label htmlFor="treasury-movement-reference">{t.reference}</Label>
+    <Input id="treasury-movement-reference" name="reference" maxLength={160} className="min-h-11 text-base sm:text-sm" />
+  </div>;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (save.isPending) return;
     const values = new FormData(event.currentTarget);
     const parsed = treasuryMovementInput.safeParse({
       kind, credit, amount: cleanMoney(values.get("amount")), occurredAt: toInstant(values.get("date")),
-      reference: values.get("reference"), ...(kind === "transfer" ? {debit} : {}),
+      reference: values.get("reference"), ...(isTransfer ? {debit} : {}),
     });
     setInvalid(!parsed.success);
     if (parsed.success) save.mutate(parsed.data);
   }
   return <Dialog open onOpenChange={open => {if (!open && !save.isPending) close();}}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-      <DialogHeader><DialogTitle>{t[kind]}</DialogTitle><DialogDescription>{kind === "transfer" ? t.transferHelp : t.contributionHelp}</DialogDescription></DialogHeader>
-      <form onSubmit={submit} className="space-y-4">
-        {kind === "transfer" && <AccountSelect name="debit" label={t.source} t={t} value={debit}
-          onChange={account => {setDebit(account); if (credit === account) setCredit(treasuryAccounts.find(other => other !== account)!);}} />}
-        <AccountSelect name="credit" label={t.target} t={t} value={credit} onChange={setCredit} exclude={kind === "transfer" ? debit : undefined} />
-        <div className="space-y-1.5"><Label htmlFor="treasury-movement-amount">{t.amount} ({currency})</Label>
-          <Input id="treasury-movement-amount" name="amount" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} maxLength={19} required />
+    <DialogContent className={cn(
+      "flex max-h-[calc(100dvh-2rem)] flex-col gap-0 rounded-xl p-0",
+      isTransfer && "max-sm:bottom-0 max-sm:left-0 max-sm:top-auto max-sm:max-h-[calc(100dvh-0.75rem)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:!animate-none max-sm:[&>button:last-child]:right-2 max-sm:[&>button:last-child]:flex max-sm:[&>button:last-child]:size-11 max-sm:[&>button:last-child]:items-center max-sm:[&>button:last-child]:justify-center",
+    )} onOpenAutoFocus={event => {
+      if (!isTransfer) return;
+      event.preventDefault();
+      titleRef.current?.focus();
+    }} onCloseAutoFocus={event => {
+      if (!opener?.isConnected) return;
+      event.preventDefault();
+      opener.focus();
+    }}>
+      <DialogHeader className="shrink-0 px-4 pb-3 pr-14 pt-5 text-left sm:px-6 sm:pr-14">
+        {isTransfer && <div aria-hidden="true" className="absolute left-1/2 top-2 h-1 w-9 -translate-x-1/2 rounded-full bg-muted-foreground/35 sm:hidden" />}
+        <DialogTitle ref={titleRef} tabIndex={isTransfer ? -1 : undefined} className="text-xl focus:outline-none">{isTransfer ? t.transferTitle : t[kind]}</DialogTitle>
+        <DialogDescription>{isTransfer ? t.transferHelp : t.contributionHelp}</DialogDescription>
+      </DialogHeader>
+      <form onSubmit={submit} className="flex min-h-0 flex-col">
+        <div className="space-y-3 overflow-y-auto overscroll-contain px-4 pb-4 pt-1 sm:px-6">
+          {isTransfer && <>
+            <AccountSelect name="debit" label={t.source} t={t} value={debit} onChange={account => {
+              setDebit(account);
+              if (credit === account) setCredit(debit);
+            }} />
+            <ArrowDown className="mx-auto size-4 text-muted-foreground" aria-hidden="true" />
+          </>}
+          <AccountSelect name="credit" label={isTransfer ? t.destination : t.target} t={t} value={credit} onChange={setCredit} exclude={isTransfer ? debit : undefined} />
+          <div className="space-y-1.5">
+            <Label htmlFor="treasury-movement-amount">{t.amount} <span className="sr-only">{currency}</span></Label>
+            <div className="relative">
+              <Input id="treasury-movement-amount" name="amount" inputMode="decimal" value={amount}
+                onChange={event => setAmount(event.target.value)} maxLength={24} required className="min-h-11 pr-20 text-base tabular-nums" />
+              <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground">{currency}</span>
+            </div>
+          </div>
+          {isTransfer && <div className="rounded-lg border border-primary/15 bg-primary/5 p-3 text-sm">
+            {preview.success && <dl className="mb-2 space-y-1 border-b border-primary/15 pb-2 font-medium tabular-nums">
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t[debit]}</dt><dd>−{money(preview.data)}</dd></div>
+              <div className="flex flex-wrap justify-between gap-x-3"><dt>{t[credit]}</dt><dd className="text-emerald-700 dark:text-emerald-400">+{money(preview.data)}</dd></div>
+            </dl>}
+            <p className="font-medium">{t.unchanged}</p>
+          </div>}
+          <div className="space-y-1.5"><Label htmlFor="treasury-movement-date">{t.date}</Label>
+            <Input id="treasury-movement-date" name="date" type="datetime-local" step="1" defaultValue={at} required className="min-h-11 text-base sm:text-sm" />
+          </div>
+          {isTransfer ? <details className="space-y-1">
+            <summary className="w-fit cursor-pointer rounded-sm py-1 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t.addReference}</summary>
+            {referenceField}
+          </details> : referenceField}
+          {(invalid || save.isError) && <p role="alert" className="text-sm text-destructive">{invalid ? t.invalid : errorText(save.error, t)}</p>}
         </div>
-        <div className="space-y-1.5"><Label htmlFor="treasury-movement-date">{t.date}</Label>
-          <Input id="treasury-movement-date" name="date" type="datetime-local" step="1" defaultValue={at} required />
-        </div>
-        <div className="space-y-1.5"><Label htmlFor="treasury-movement-reference">{t.reference}</Label>
-          <Input id="treasury-movement-reference" name="reference" maxLength={160} />
-        </div>
-        {kind === "transfer" && <div className="rounded-md bg-secondary p-3 text-sm">
-          {!!amount && Number(cleanMoney(amount)) > 0 && <p className="flex flex-wrap gap-x-5 font-medium tabular-nums">
-            <span>{t[debit]} −{money(cleanMoney(amount))}</span><span>{t[credit]} +{money(cleanMoney(amount))}</span>
-          </p>}
-          <p>{t.unchanged}</p>
-        </div>}
-        {(invalid || save.isError) && <p role="alert" className="text-sm text-destructive">{invalid ? t.invalid : errorText(save.error, t)}</p>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" onClick={close} disabled={save.isPending}>{t.cancel}</Button>
-          <Button type="submit" disabled={save.isPending}>{save.isPending ? t.loading : t.save}</Button>
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-4">
+          {!isTransfer && <Button type="button" variant="outline" onClick={close} disabled={save.isPending}>{t.cancel}</Button>}
+          <Button type="submit" className={isTransfer ? "min-h-11 w-full sm:w-auto" : undefined} disabled={save.isPending}>
+            {save.isPending ? t.loading : isTransfer ? t.saveTransfer : t.save}
+          </Button>
         </div>
       </form>
     </DialogContent>
@@ -250,16 +300,51 @@ function AllocationDialog({entry, endpoint, close, onSaved, t}: {
   </Dialog>;
 }
 
+function MovementList({entries, dates, money, t, onlyUnassigned, onAssign}: {
+  entries: TreasuryEntry[]; dates: Intl.DateTimeFormat; money: (value: string) => string;
+  t: Copy; onlyUnassigned?: boolean; onAssign?: (entry: TreasuryEntry) => void;
+}) {
+  if (entries.length === 0) return <p className="text-sm text-muted-foreground">{onlyUnassigned ? t.noUnassigned : t.noMovements}</p>;
+  return <ul className="divide-y">
+    {entries.map(entry => {
+      const account = entry.debit ?? entry.credit;
+      const isTransfer = entry.kind === "transfer";
+      const isDeposit = entry.debit === "cash" && entry.credit === "bank";
+      const label = isDeposit ? t.bankDeposit : entry.source ? t[entry.source] : t[entry.kind];
+      const accountLabel = entry.debit && entry.credit ? `${t[entry.debit]} → ${t[entry.credit]}` : account ? t[account] : t.unallocated;
+      const incoming = !isTransfer && Number(entry.net) > 0;
+      const detail = !onAssign && entry.kind === "expense" && entry.description;
+      const amount = isTransfer ? money(entry.amount) : `${incoming ? "+" : ""}${money(entry.net)}`;
+      return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-3 sm:items-center" key={entry.id}>
+        <div className="min-w-0">
+          <p className="break-words font-medium">{detail || label}</p>
+          <p className="break-words text-sm text-muted-foreground">
+            <time dateTime={entry.occurredAt}>{dates.format(new Date(entry.occurredAt))}</time>
+            {" · "}<span className={account ? undefined : "font-medium text-amber-700 dark:text-amber-400"}>{accountLabel}</span>
+            {!detail && entry.description && ` · ${entry.description}`}
+          </p>
+        </div>
+        <div className="flex max-w-[11rem] flex-col items-end justify-end gap-2 text-right sm:max-w-none sm:flex-row sm:items-center">
+          <strong className={cn("break-words text-sm tabular-nums", incoming && "text-emerald-700 dark:text-emerald-400")}>{amount}</strong>
+          {entry.source && onAssign && <Button variant="outline" size="sm" onClick={() => onAssign(entry)}>{account ? t.changeAccount : t.assign}</Button>}
+        </div>
+      </li>;
+    })}
+  </ul>;
+}
+
 function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Site; section: "accounts" | "movements"; t: Copy; locale: string; startUnallocated: boolean}) {
   const endpoint = `/api/reports/treasury/${site.id}`;
   const client = useQueryClient();
   const [page, setPage] = useState(0);
   const [onlyUnallocated, setOnlyUnallocated] = useState(startUnallocated);
   const [movement, setMovement] = useState<"contribution" | "transfer" | null>(null);
+  const movementOpener = useRef<HTMLButtonElement | null>(null);
   const [allocation, setAllocation] = useState<TreasuryEntry | null>(null);
   const [message, setMessage] = useState("");
+  const isOverview = section === "accounts";
   const filter = section === "movements" && onlyUnallocated ? "unallocated" : "all";
-  const currentPage = section === "accounts" ? 0 : page;
+  const currentPage = isOverview ? 0 : page;
   const query = useQuery<TreasuryReport | null>({
     queryKey: [endpoint, filter, currentPage],
     queryFn: async () => (await apiRequest("GET", `${endpoint}?offset=${currentPage * treasuryPageSize}&filter=${filter}`)).json(),
@@ -269,43 +354,76 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
     setMessage(text);
     void client.invalidateQueries({queryKey: [endpoint]});
   }
+  function openMovement(kind: "contribution" | "transfer", opener: HTMLButtonElement) {
+    movementOpener.current = opener;
+    setMessage("");
+    setMovement(kind);
+  }
   if (query.isPending) return <p role="status" className="text-sm">{t.loading}</p>;
   if (query.error instanceof ApiResponseError && [401,403].includes(query.error.status)) return <AccessNotice error={query.error} />;
   if (query.isError) return <div role="alert" className="space-y-3"><p>{errorText(query.error, t)}</p><Button variant="outline" onClick={() => void query.refetch()}>{t.retry}</Button></div>;
   const info = query.data;
-  if (!info) return <OpeningForm endpoint={endpoint} t={t} onSaved={() => saved(t.openingSaved)} />;
+  if (!info) return <OpeningForm endpoint={endpoint} site={site} t={t} onSaved={() => saved(t.openingSaved)} />;
 
-  const formatter = new Intl.NumberFormat(locale, {style:"currency", currency:info.currency});
-  const money = (amount: string) => formatter.formatToParts(Number(amount)).map(part =>
-    part.type === "currency" && normalizeCurrency(info.currency) === info.currency ? currencyByCode(normalizeCurrency(info.currency)).symbol : part.value).join("");
+  const normalizedCurrency = normalizeCurrency(info.currency);
+  const symbol = normalizedCurrency === info.currency ? currencyByCode(normalizedCurrency).symbol : info.currency;
+  const formatter = new Intl.NumberFormat(locale, {style:"currency", currency:info.currency, maximumFractionDigits:6});
+  const money = (amount: string) => formatter.formatToParts(amount as `${number}`).map(part =>
+    part.type === "currency" ? symbol : part.value).join("");
   const dates = new Intl.DateTimeFormat(locale, {dateStyle:"short", timeStyle:"short", timeZone:info.timeZone});
   const clientZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const actions = <div className="flex flex-wrap gap-2">
+    <Button className="min-h-11 grow sm:grow-0" onClick={event => openMovement("transfer", event.currentTarget)}><ArrowRightLeft aria-hidden="true" />{t.addTransfer}</Button>
+    <Button variant="outline" className="min-h-11 grow border-primary/30 bg-card text-primary hover:bg-primary/5 sm:grow-0"
+      onClick={event => openMovement("contribution", event.currentTarget)}><Plus aria-hidden="true" />{t.addContribution}</Button>
+  </div>;
+  const historyHref = "/pilotage?view=treasury&section=movements";
   return <div className="space-y-4">
     {message && <p role="status" className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{message}</p>}
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="text-sm text-muted-foreground">{t.openingSince} {dates.format(new Date(info.openedAt))}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => {setMessage("");setMovement("contribution");}}><Banknote aria-hidden="true" />{t.addContribution}</Button>
-        <Button onClick={() => {setMessage("");setMovement("transfer");}}><ArrowRightLeft aria-hidden="true" />{t.addTransfer}</Button>
+    {isOverview ? <>
+      <div className="flex flex-col gap-4 rounded-xl border border-primary/15 bg-primary/[0.08] p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="rounded-lg bg-primary/10 p-3 text-primary"><Wallet className="size-5" aria-hidden="true" /></span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-medium">{t.balance}</h3>
+            <p className="break-words text-2xl font-bold tracking-tight tabular-nums sm:text-3xl">{money(info.balance)}</p>
+          </div>
+        </div>
+        {actions}
       </div>
-    </div>
-    {section === "accounts" && <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      <Card><CardContent className="p-4"><p className="text-sm text-muted-foreground">{t.balance}</p>
-        <p className="mt-1 break-words text-lg font-semibold tabular-nums">{money(info.balance)}</p></CardContent></Card>
-      {treasuryAccounts.map(account => {
-        const Icon = icons[account]; const values = info.accounts[account];
-        return <Card key={account}><CardContent className="p-4">
-          <p className="flex items-center gap-2 text-sm text-muted-foreground"><Icon className="size-4" aria-hidden="true"/>{t[account]}</p>
-          <p className={`mt-1 break-words text-lg font-semibold tabular-nums ${Number(values.balance)<0 ? "text-destructive" : ""}`}>{money(values.balance)}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{t.openingBalance} · {money(values.opening)}</p>
-        </CardContent></Card>;
-      })}
+      <dl className="grid gap-2 sm:grid-cols-3">
+        {treasuryAccounts.map(account => {
+          const Icon = icons[account];
+          const balance = info.accounts[account].balance;
+          return <div key={account} className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-3 sm:p-4">
+            <span className="rounded-lg bg-muted p-2 text-primary"><Icon className="size-5" aria-hidden="true" /></span>
+            <div className="min-w-0">
+              <dt className="text-sm font-medium">{t[account]}</dt>
+              <dd className={cn("break-words text-lg font-semibold tabular-nums", Number(balance) < 0 && "text-destructive")}>{money(balance)}</dd>
+            </div>
+          </div>;
+        })}
+      </dl>
+    </> : <div className="flex flex-wrap items-center justify-end">{actions}</div>}
+    {info.unallocated.count > 0 && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-100">
+      <div className="flex items-start gap-2">
+        <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <div>
+          <p className="font-semibold">{info.unallocated.count} {info.unallocated.count === 1 ? t.oneUnassigned : t.manyUnassigned}</p>
+          {!isOverview && <p>{money(info.unallocated.net)} · {t.unallocatedHelp}</p>}
+        </div>
+      </div>
+      {isOverview && <Link href={`${historyHref}&filter=unallocated`} className="inline-flex min-h-9 items-center font-semibold underline underline-offset-4">{t.assign}</Link>}
     </div>}
-    {info.unallocated.count > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-      <div><p className="font-medium">{t.unallocated} · {info.unallocated.count} · {money(info.unallocated.net)}</p><p>{t.unallocatedHelp}</p></div>
-      {section === "accounts" && <Link href="/pilotage?view=treasury&section=movements&filter=unallocated" className="font-medium underline">{t.showUnallocated}</Link>}
-    </div>}
-    {section === "movements" && <Card>
+    {isOverview ? <Card>
+      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 px-4 pb-2 sm:px-6">
+        <CardTitle className="text-lg">{t.recent}</CardTitle>
+        <Link href={historyHref} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-sm text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {t.viewAll}<ArrowRight className="size-4" aria-hidden="true" />
+        </Link>
+      </CardHeader>
+      <CardContent className="px-4 sm:px-6"><MovementList entries={info.entries.slice(0, 3)} dates={dates} money={money} t={t} /></CardContent>
+    </Card> : <Card>
       <CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-lg">{t.movements}</CardTitle>
         <div className="flex flex-wrap gap-2">
@@ -314,32 +432,27 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
         </div>
       </CardHeader>
       <CardContent>
-        {info.entries.length === 0 ? <p className="text-sm text-muted-foreground">{t.noMovements}</p> :
-          <ul className="divide-y">{info.entries.map(entry => {
-            const account = entry.debit ?? entry.credit;
-            const accountLabel = entry.debit && entry.credit ? `${t[entry.debit]} → ${t[entry.credit]}` : account ? t[account] : t.unallocated;
-            const amount = entry.kind === "transfer" ? money(entry.amount) : `${Number(entry.net)>0 ? "+" : ""}${money(entry.net)}`;
-            return <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={entry.id}>
-              <div className="min-w-0"><p className="font-medium">{entry.source ? t[entry.source] : t[entry.kind]}</p>
-                <p className="break-words text-sm text-muted-foreground">{[dates.format(new Date(entry.occurredAt)), accountLabel, entry.description].filter(Boolean).join(" · ")}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <strong className="text-sm tabular-nums">{amount}</strong>
-                {entry.source && <Button variant="outline" size="sm" onClick={() => {setMessage("");setAllocation(entry);}}>{account ? t.changeAccount : t.assign}</Button>}
-              </div>
-            </li>;
-          })}</ul>}
+        <MovementList entries={info.entries} dates={dates} money={money} t={t} onlyUnassigned={onlyUnallocated} onAssign={entry => {setMessage("");setAllocation(entry);}} />
         {(page > 0 || info.hasMore) && <div className="mt-3 flex justify-end gap-2">
           <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>{t.back}</Button>
           <Button variant="outline" disabled={!info.hasMore} onClick={() => setPage(page + 1)}>{t.next}</Button>
         </div>}
       </CardContent>
     </Card>}
-    {movement && <MovementDialog kind={movement} endpoint={endpoint} currency={info.currency} close={() => setMovement(null)} t={t} money={money}
-      onSaved={() => {setMovement(null);setPage(0);setOnlyUnallocated(false);saved(t.recorded);}} />}
+    {isOverview && <details className="rounded-lg border bg-card px-4 py-2.5 text-sm text-muted-foreground">
+      <summary className="w-fit cursor-pointer rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t.opening}</summary>
+      <p className="mt-2">{t.openingSince} {dates.format(new Date(info.openedAt))}{info.timeZone !== clientZone ? ` · ${info.timeZone}` : ""}</p>
+      <dl className="mt-2 grid gap-2 sm:grid-cols-3">
+        {treasuryAccounts.map(account => <div key={account}>
+          <dt>{t[account]}</dt><dd className="font-medium tabular-nums text-foreground">{money(info.accounts[account].opening)}</dd>
+        </div>)}
+      </dl>
+    </details>}
+    {movement && <MovementDialog kind={movement} endpoint={endpoint} currency={symbol} close={() => setMovement(null)} t={t} money={money} opener={movementOpener.current}
+      onSaved={() => {setMovement(null);setPage(0);setOnlyUnallocated(false);saved(movement === "transfer" ? t.transferSaved : t.recorded);}} />}
     {allocation && <AllocationDialog entry={allocation} endpoint={endpoint} close={() => setAllocation(null)} t={t}
       onSaved={() => {setAllocation(null);setPage(0);saved(t.allocated);}} />}
-    {info.timeZone !== clientZone && <p className="text-xs text-muted-foreground">{info.timeZone}</p>}
+    {!isOverview && <p className="text-xs text-muted-foreground">{t.openingSince} {dates.format(new Date(info.openedAt))}{info.timeZone !== clientZone ? ` · ${info.timeZone}` : ""}</p>}
   </div>;
 }
 
@@ -355,9 +468,9 @@ export default function SiteTreasury({section, onSelect, startUnallocated}: {
   const sites: Site[] = activeIds ? allSites.filter(site => activeIds.includes(site.id)) : allSites;
   const site = sites.find(site => site.id === currentSite?.id) ?? (sites.length === 1 ? sites[0] : null);
   return <section className="space-y-4">
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <h2 className="text-xl font-semibold">{t.title}</h2>
-      <label className="space-y-1.5 text-sm font-medium"><span>{t.site}</span>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{t.title}</h2>
+      <label className="max-w-full text-sm font-medium"><span className="sr-only">{t.site}</span>
         <select className={field} value={site?.id ?? ""} disabled={isSwitchingSite} onChange={event => {
           setSwitchFailed(false);
           switchSite(Number(event.target.value), {onError: () => setSwitchFailed(true)});
@@ -367,10 +480,11 @@ export default function SiteTreasury({section, onSelect, startUnallocated}: {
         </select>
       </label>
     </div>
-    <nav aria-label={t.title} className="flex flex-wrap gap-1 rounded-lg border bg-card p-1">
+    <nav aria-label={t.title} className="flex flex-wrap gap-x-2 border-b sm:gap-x-5">
       {(["accounts", "movements", "investment"] as const).map(tab =>
-        <Button key={tab} type="button" variant={tab === section ? "default" : "ghost"} aria-current={tab === section ? "page" : undefined}
-          onClick={() => onSelect(tab)}>{t[tab]}</Button>)}
+        <button key={tab} type="button" aria-current={tab === section ? "page" : undefined} onClick={() => onSelect(tab)}
+          className={cn("-mb-px min-h-11 border-b-2 px-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3",
+          tab === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>{t[tab]}</button>)}
     </nav>
     {switchFailed && <p role="alert" className="text-sm text-destructive">{t.unavailable}</p>}
     {!site ? <p className="text-sm text-muted-foreground">{t.noSite}</p>

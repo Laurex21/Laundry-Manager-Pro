@@ -7,6 +7,7 @@ export type TreasuryAccount = typeof treasuryAccounts[number];
 export type TreasurySource = typeof treasurySources[number];
 
 const amount = z.string().regex(/^\d{1,12}(?:\.\d{1,6})?$/);
+export const treasuryMovementAmountInput = amount.refine(value => Number(value) > 0);
 const instant = z.iso.datetime({ offset: true }).refine(value => {
   const time = Date.parse(value);
   return Number.isFinite(time) && time >= Date.UTC(1900, 0, 1);
@@ -22,7 +23,7 @@ export const treasuryOpeningInput = z.strictObject({
 
 const movementFields = {
   credit: treasuryAccountInput,
-  amount: amount.refine(value => Number(value) > 0),
+  amount: treasuryMovementAmountInput,
   occurredAt: instant,
   reference: z.string().trim().max(160).default(""),
 };
