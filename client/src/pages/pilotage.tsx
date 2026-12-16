@@ -1,4 +1,5 @@
 import { Wallet as CashbookWallet } from "lucide-react";
+import type { TreasurySection } from "@/pages/site-treasury";
 import { AccessNotice } from "@/components/access-notice";
 import { ApiResponseError, requireOk } from "@/lib/access-feedback";
 import { Overview360, type OverviewData } from "@/components/pilotage/overview-360";
@@ -8,17 +9,17 @@ import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { BarChart3, CheckCircle2, ClipboardList, FileText, RotateCcw, TrendingUp } from "lucide-react";
+import { BarChart3, CheckCircle2, ClipboardList, FileText, RotateCcw } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/use-auth";
 
 const Cashbook = lazy(() => import("@/pages/cashbook"));
-const SiteInvestment = lazy(() => import("@/pages/site-investment"));
+const SiteTreasury = lazy(() => import("@/pages/site-treasury"));
 const Reports = lazy(() => import("@/pages/reports"));
 const QualityOperations = lazy(() => import("@/pages/quality-operations"));
 const DailySiteReports = lazy(() => import("@/pages/daily-site-reports"));
 
-type PilotageView = "cashbook" | "overview" | "reports" | "investment" | "quality" | "daily";
+type PilotageView = "cashbook" | "overview" | "reports" | "treasury" | "quality" | "daily";
 
 type DailySummary = {
   date: string;
@@ -71,17 +72,21 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
 export default function Pilotage() {
   const { t } = useTranslation(); const { canAccess, user } = useAuth(); const [, setLocation] = useLocation();
   const basicSaas = (user as any)?.saas?.plan === "starter";
-  const requested = new URLSearchParams(useSearch()).get("view") as PilotageView | null;
+  const params = new URLSearchParams(useSearch());
+  const oldInvestment = params.get("view") === "investment";
+  const requested = oldInvestment ? "treasury" : params.get("view");
+  const section = params.get("section");
+  const treasurySection: TreasurySection = oldInvestment || section === "investment" ? "investment" : section === "movements" ? "movements" : "accounts";
   const canSeeOverview = !basicSaas && (user?.role !== "custom" || user.accessProfile?.permissions.pilotage === "read");
   const tabs = [
     ...(import.meta.env.DEV && canAccess("reports") && user?.role !== "custom" ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),
     ...(canSeeOverview ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
     ...(canAccess("reports") ? [{ value: "reports" as const, label: t("reports"), icon: BarChart3 }] : []),
-    ...(canAccess("reports") && (user?.role === "owner" || user?.role === "manager") ? [{ value: "investment" as const, label: t("pilotage_investment"), icon: TrendingUp }] : []),
+    ...(canAccess("reports") && (user?.role === "owner" || user?.role === "manager") ? [{ value: "treasury" as const, label: t("pilotage_treasury"), icon: CashbookWallet }] : []),
     ...(canAccess("qualityOperations") ? [{ value: "quality" as const, label: t("quality_operations"), icon: RotateCcw }] : []),
     ...(canAccess("dailyReports") ? [{ value: "daily" as const, label: t("daily_reports"), icon: FileText }] : []),
   ];
-  const active = requested && tabs.some(tab => tab.value === requested) ? requested : tabs[0]?.value;
+  const active = tabs.find(tab => tab.value === requested)?.value ?? tabs[0]?.value;
   const select = (view: PilotageView) => setLocation(`/pilotage?view=${view}`);
   const onTabKeyDown = (event: React.KeyboardEvent, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -98,7 +103,8 @@ export default function Pilotage() {
       <Suspense fallback={<div className="space-y-3"><Skeleton className="h-32"/><Skeleton className="h-48"/></div>}>
         {active === "overview" && <Overview onSelect={select} />}
         {active === "reports" && <Reports embedded />}
-        {active === "investment" && <SiteInvestment key={user?.currentSiteId ?? "all"} />}
+        {active === "treasury" && <SiteTreasury key={user?.currentSiteId ?? "all"} section={treasurySection} startUnallocated={params.get("filter") === "unallocated"}
+          onSelect={section => setLocation(`/pilotage?view=treasury&section=${section}`)} />}
         {import.meta.env.DEV && active === "cashbook" && <Cashbook />}
         {active === "quality" && <QualityOperations embedded />}
         {active === "daily" && <DailySiteReports embedded />}

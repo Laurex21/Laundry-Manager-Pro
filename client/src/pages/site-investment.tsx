@@ -10,7 +10,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuth } from "@/hooks/use-auth";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { apiRequest } from "@/lib/queryClient";
 import { investmentCategories, investmentCostInput, type InvestmentCategory, type InvestmentCost, type InvestmentReport } from "@shared/site-investment";
@@ -300,6 +299,17 @@ function InvestmentDetails({data, endpoint, labels, locale}: {data: InvestmentRe
   </div>;
 }
 
+export function EmbeddedSiteInvestment({site}: {site: Site}) {
+  const {i18n} = useTranslation();
+  const locale = i18n.language || "fr";
+  const language = locale.split("-")[0];
+  const labels = copy[language === "en" || language === "pt" ? language : "fr"];
+  return <section className="space-y-4">
+    <h3 className="text-lg font-semibold">{labels.title}</h3>
+    <SiteInvestmentReport key={site.id} site={site} labels={labels} locale={locale} />
+  </section>;
+}
+
 function SiteInvestmentReport({site, labels, locale}: {site: Site; labels: Labels; locale: string}) {
   const queryClient = useQueryClient();
   const endpoint = `/api/reports/investment/${site.id}`;
@@ -332,31 +342,4 @@ function SiteInvestmentReport({site, labels, locale}: {site: Site; labels: Label
     </CardContent></Card>
     {report.data && <InvestmentDetails data={report.data} endpoint={endpoint} labels={labels} locale={locale} />}
   </div>;
-}
-
-export default function SiteInvestment() {
-  const {i18n} = useTranslation();
-  const {currentSite, allSites, user, switchSite, isSwitchingSite} = useAuth();
-  const locale = i18n.language || "fr";
-  const language = locale.split("-")[0];
-  const labels = copy[language === "en" || language === "pt" ? language : "fr"];
-  const activeIds = user?.saas?.activeSiteIds;
-  const sites: Site[] = activeIds ? allSites.filter(site => activeIds.includes(site.id)) : allSites;
-  const [switchFailed, setSwitchFailed] = useState(false);
-  const site = sites.find(site => site.id === currentSite?.id) ?? (sites.length === 1 ? sites[0] : null);
-  return <section className="space-y-4">
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <h2 className="text-xl font-semibold">{labels.title}</h2>
-      <div className="space-y-1.5"><Label htmlFor="investment-site">{labels.site}</Label>
-        <select id="investment-site" value={site?.id ?? ""} className={fieldClass} disabled={isSwitchingSite} onChange={event => {
-          setSwitchFailed(false);
-          switchSite(Number(event.target.value), {onError: () => setSwitchFailed(true)});
-        }}>
-          {!site && <option value="">{labels.selectSite}</option>}{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
-        </select>
-      </div>
-    </div>
-    {switchFailed && <p role="alert" className="text-sm text-destructive">{labels.error}</p>}
-    {site ? <SiteInvestmentReport key={site.id} site={site} labels={labels} locale={locale} /> : <p className="text-sm text-muted-foreground">{labels.noSite}</p>}
-  </section>;
 }
