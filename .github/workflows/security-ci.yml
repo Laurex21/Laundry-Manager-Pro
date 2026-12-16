@@ -66,6 +66,7 @@ jobs:
       - run: npm run test:order-integrity
       - run: npm run test:tenant-isolation
       - run: npm run test:site-investment
+      - run: npm run test:site-treasury
       - run: npm run test:staff-invitation-boundary
       - run: npm run test:membership-run3
       - run: npm run test:schema-guard
