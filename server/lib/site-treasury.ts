@@ -5,11 +5,15 @@ import {
   type TreasuryHistoryQuery, type TreasuryReport,
 } from "@shared/site-treasury";
 import { validReportingTimeZone } from "./reporting-date";
+import { registerSiteTreasuryLoanRoutes, TreasuryLoanError } from "./site-treasury-loans";
 
-type TreasuryDb = {query(sql: string, args: unknown[]): Promise<{rows: Record<string, any>[]}>};
-type TreasuryScope = {siteId: number; org: number; actor: string};
+export type TreasuryDb = {query(sql: string, args: unknown[]): Promise<{rows: Record<string, any>[]}>};
+export type TreasuryScope = {siteId: number; org: number; actor: string};
+export type TreasuryTransaction = <T>(work: (db: TreasuryDb) => Promise<T>) => Promise<T>;
+export type TreasuryHandler = (fn: (req: Request, res: Response, scope: TreasuryScope) => Promise<void>) => RequestHandler;
 type TreasuryOptions = {
   db: TreasuryDb;
+  transaction: TreasuryTransaction;
   auth: RequestHandler;
   siteIds(req: Request): number[];
   organisationId(req: Request): number;
@@ -86,6 +90,15 @@ export async function readTreasury(
              COALESCE(m.reference,''),false,CASE WHEN m.kind='contribution' THEN m.amount ELSE 0 END
       FROM public.site_treasury_movements m JOIN book b ON b.site_id=m.site_id
       WHERE m.occurred_at>=b.opened_at AND m.occurred_at<=now()
+      UNION ALL
+      SELECT 'loan:'||event.id::text,event.kind,NULL::text,NULL::integer,
+             CASE WHEN event.kind='loan_repayment' THEN event.account END,
+             CASE WHEN event.kind='loan_receipt' THEN event.account END,
+             event.principal+event.interest,event.occurred_at,loan.label,false,
+             CASE WHEN event.kind='loan_receipt' THEN event.principal ELSE -(event.principal+event.interest) END
+      FROM book b JOIN public.site_treasury_loan_transactions event ON event.site_id=b.site_id
+      JOIN public.site_treasury_loans loan ON loan.site_id=event.site_id AND loan.id=event.loan_id
+      WHERE event.occurred_at>=b.opened_at AND event.occurred_at<=now()
     ),
     balances AS (
       SELECT a.account,a.opening,
@@ -120,8 +133,8 @@ export async function readTreasury(
   return {...row, entries: row.entries.slice(0, treasuryPageSize), hasMore: row.entries.length > treasuryPageSize};
 }
 
-export function registerSiteTreasuryRoutes(app: Express, {db, auth, siteIds, organisationId, actor, role}: TreasuryOptions) {
-  const handle = (fn: (req: Request, res: Response, scope: TreasuryScope) => Promise<void>): RequestHandler =>
+export function registerSiteTreasuryRoutes(app: Express, {db, transaction, auth, siteIds, organisationId, actor, role}: TreasuryOptions) {
+  const handle: TreasuryHandler = fn =>
     async (req, res) => {
       res.set("Cache-Control", "private, no-store");
       try {
@@ -136,7 +149,7 @@ export function registerSiteTreasuryRoutes(app: Express, {db, auth, siteIds, org
         await fn(req, res, {siteId, org, actor: userId});
       } catch (error) {
         const code = (error as {code?: string})?.code;
-        if (error instanceof TreasuryError) res.status(error.status).json({code: error.code});
+        if (error instanceof TreasuryError || error instanceof TreasuryLoanError) res.status(error.status).json({code: error.code});
         else if (error instanceof z.ZodError) res.status(400).json({code: "TREASURY_INVALID"});
         else if (code === "42P01") res.status(503).json({code: "TREASURY_UNAVAILABLE"});
         else {
@@ -145,6 +158,8 @@ export function registerSiteTreasuryRoutes(app: Express, {db, auth, siteIds, org
         }
       }
     };
+
+  registerSiteTreasuryLoanRoutes(app, `${path}/loans`, db, transaction, auth, handle);
 
   app.get(path, auth, handle(async (req, res, {siteId, org}) => {
     res.json(await readTreasury(db, siteId, org, treasuryHistoryQuery.parse(req.query)));

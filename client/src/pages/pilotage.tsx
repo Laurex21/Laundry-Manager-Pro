@@ -76,7 +76,8 @@ export default function Pilotage() {
   const oldInvestment = params.get("view") === "investment";
   const requested = oldInvestment ? "treasury" : params.get("view");
   const section = params.get("section");
-  const treasurySection: TreasurySection = oldInvestment || section === "investment" ? "investment" : section === "movements" ? "movements" : "accounts";
+  const treasurySection: TreasurySection = oldInvestment ? "investment" :
+    section === "investment" || section === "movements" || section === "loans" ? section : "accounts";
   const canSeeOverview = !basicSaas && (user?.role !== "custom" || user.accessProfile?.permissions.pilotage === "read");
   const tabs = [
     ...(import.meta.env.DEV && canAccess("reports") && user?.role !== "custom" ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),

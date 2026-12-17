@@ -12,16 +12,18 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { useCurrency } from "@/hooks/use-currency";
 import { ApiResponseError } from "@/lib/access-feedback";
-import { currencyByCode, normalizeCurrency } from "@/lib/currency-registry";
 import { apiRequest } from "@/lib/queryClient";
+import { cleanTreasuryMoney as cleanMoney, treasuryLocalTime as localInputValue, treasuryInstant as toInstant, treasuryMoney } from "@/lib/treasury-format";
 import { cn } from "@/lib/utils";
 import {
   treasuryAccounts, treasuryAllocationInput, treasuryMovementAmountInput, treasuryMovementInput, treasuryMovementKinds, treasuryOpeningInput, treasuryPageSize,
   type TreasuryAccount, type TreasuryEntry, type TreasuryHistoryQuery, type TreasuryMovementInput, type TreasuryMovementKind, type TreasuryReport,
 } from "@shared/site-treasury";
 import { EmbeddedSiteInvestment } from "./site-investment";
+import { TreasuryLoans } from "./treasury-loans";
 
-export type TreasurySection = "accounts" | "movements" | "investment";
+export const treasurySections = ["accounts", "movements", "investment", "loans"] as const;
+export type TreasurySection = typeof treasurySections[number];
 type Site = {id: number; name: string};
 type Copy = typeof fr;
 type HistoryFilters = Omit<TreasuryHistoryQuery, "offset">;
@@ -29,6 +31,7 @@ type HistoryFilters = Omit<TreasuryHistoryQuery, "offset">;
 const fr = {
   title: "Trésorerie", site: "Pressing", selectSite: "Choisir un pressing", noSite: "Sélectionne un pressing pour voir ses comptes.",
   accounts: "Vue d’ensemble", movements: "Mouvements", investment: "Investissement", balance: "Solde total des comptes",
+  loans: "Prêts", loan_receipt: "Fonds de prêt reçus", loan_repayment: "Remboursement de prêt",
   cash: "Caisse", bank: "Banque", mobile: "Mobile Money", opening: "Soldes d’ouverture",
   openedAt: "Date et heure de départ", start: "Démarrer la trésorerie", setOpening: "Saisir les soldes de départ", loading: "Chargement…",
   openingHelp: "Saisis les soldes juste avant cette heure. Les paiements et dépenses enregistrés à partir de cette heure s’ajouteront automatiquement.",
@@ -57,6 +60,7 @@ const fr = {
 const en: Copy = {
   title: "Cash management", site: "Laundry site", selectSite: "Select a site", noSite: "Select a site to see its accounts.",
   accounts: "Overview", movements: "Transactions", investment: "Investment", balance: "Total account balance",
+  loans: "Loans", loan_receipt: "Loan proceeds", loan_repayment: "Loan repayment",
   cash: "Cash", bank: "Bank", mobile: "Mobile Money", opening: "Opening balances",
   openedAt: "Start date and time", start: "Start tracking cash", setOpening: "Enter opening balances", loading: "Loading…",
   openingHelp: "Enter the balances just before this time. Recorded payments and expenses from this time onward are included automatically.",
@@ -84,6 +88,7 @@ const en: Copy = {
 const pt: Copy = {
   title: "Tesouraria", site: "Lavandaria", selectSite: "Selecionar uma lavandaria", noSite: "Seleciona uma lavandaria para ver as contas.",
   accounts: "Visão geral", movements: "Movimentos", investment: "Investimento", balance: "Saldo total das contas",
+  loans: "Empréstimos", loan_receipt: "Fundos de empréstimo recebidos", loan_repayment: "Reembolso de empréstimo",
   cash: "Caixa", bank: "Banco", mobile: "Mobile Money", opening: "Saldos de abertura",
   openedAt: "Data e hora de início", start: "Iniciar a tesouraria", setOpening: "Introduzir os saldos iniciais", loading: "A carregar…",
   openingHelp: "Introduz os saldos imediatamente antes desta hora. Os pagamentos e despesas a partir deste momento serão incluídos automaticamente.",
@@ -111,19 +116,6 @@ const pt: Copy = {
 
 const field = "w-full min-h-11 rounded-md border bg-background px-3 text-sm";
 const icons = {cash: Banknote, bank: Landmark, mobile: Smartphone};
-function cleanMoney(value: FormDataEntryValue | null) {
-  return String(value ?? "").trim()
-    .replace(/^-?\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?=[.,]|$)/, whole => whole.replace(/[ \u00a0\u202f]/g, ""))
-    .replace(",", ".");
-}
-function localInputValue() {
-  const today = new Date();
-  return new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
-}
-function toInstant(value: FormDataEntryValue | null) {
-  const time = new Date(String(value ?? ""));
-  return Number.isNaN(time.getTime()) ? "" : time.toISOString();
-}
 function errorText(error: unknown, t: Copy) {
   if (!(error instanceof ApiResponseError)) return t.unavailable;
   switch (error.code) {
@@ -477,11 +469,7 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
   const info = query.data;
   if (!info) return <OpeningForm endpoint={endpoint} site={site} t={t} onSaved={() => saved(t.openingSaved)} />;
 
-  const normalizedCurrency = normalizeCurrency(info.currency);
-  const symbol = normalizedCurrency === info.currency ? currencyByCode(normalizedCurrency).symbol : info.currency;
-  const formatter = new Intl.NumberFormat(locale, {style:"currency", currency:info.currency, maximumFractionDigits:6});
-  const money = (amount: string) => formatter.formatToParts(amount as `${number}`).map(part =>
-    part.type === "currency" ? symbol : part.value).join("");
+  const {symbol, format:money} = treasuryMoney(info.currency, locale);
   const dates = new Intl.DateTimeFormat(locale, {dateStyle:"short", timeStyle:"short", timeZone:info.timeZone});
   const clientZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const actions = <div className="flex flex-wrap gap-2">
@@ -598,7 +586,7 @@ export default function SiteTreasury({section, onSelect, startUnallocated}: {
       </label>
     </div>
     <nav aria-label={t.title} className="flex flex-wrap gap-x-2 border-b sm:gap-x-5">
-      {(["accounts", "movements", "investment"] as const).map(tab =>
+      {treasurySections.map(tab =>
         <button key={tab} type="button" aria-current={tab === section ? "page" : undefined} onClick={() => onSelect(tab)}
           className={cn("-mb-px min-h-11 border-b-2 px-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3",
           tab === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>{t[tab]}</button>)}
@@ -606,6 +594,7 @@ export default function SiteTreasury({section, onSelect, startUnallocated}: {
     {switchFailed && <p role="alert" className="text-sm text-destructive">{t.unavailable}</p>}
     {!site ? <p className="text-sm text-muted-foreground">{t.noSite}</p>
       : section === "investment" ? <EmbeddedSiteInvestment key={site.id} site={site} />
+        : section === "loans" ? <TreasuryLoans key={site.id} siteId={site.id} locale={locale} common={t} openAccounts={() => onSelect("accounts")} />
         : <TreasuryLedger key={`${site.id}/${startUnallocated}`} site={site} section={section} t={t} locale={locale} startUnallocated={startUnallocated} />}
   </section>;
 }

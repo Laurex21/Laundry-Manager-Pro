@@ -6,15 +6,17 @@ import { PGlite } from "@electric-sql/pglite";
 import express from "express";
 import { readTreasury, registerSiteTreasuryRoutes } from "./site-treasury";
 import { treasuryPageSize, type TreasuryReport } from "@shared/site-treasury";
+import type { TreasuryLoanHistory, TreasuryLoanReport } from "@shared/site-treasury-loans";
 
-test("treasury opening, contributions, transfers and allocation preserve site balances", async () => {
+test("treasury opening, movements, filters and loans preserve exact site balances", async () => {
   const db = new PGlite();
   const app = express();
   app.use(express.json());
   registerSiteTreasuryRoutes(app, {
     db,
+    transaction: work => db.transaction(work),
     auth: (req, res, next) => {if (req.get("x-fixture-role")) next(); else res.sendStatus(401);},
-    siteIds: () => [1, 2, 3],
+    siteIds: () => [1, 2, 3, 6],
     organisationId: () => 10,
     actor: () => "fixture",
     role: async (req, siteId) => siteId === 2 ? "operator" : req.get("x-fixture-role") ?? null,
@@ -32,7 +34,7 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
       CREATE TABLE customer_subscriptions(id integer PRIMARY KEY, customer_id integer, organisation_id integer);
       CREATE TABLE membership_subscription_payments(id integer, subscription_id integer, organisation_id integer, payment_date timestamp, amount numeric(12,2), payment_method text, status text);
 
-      INSERT INTO sites VALUES(1,10),(2,10),(3,80);
+      INSERT INTO sites VALUES(1,10),(2,10),(3,80),(6,10);
       INSERT INTO orders VALUES(1,1,'delivered'),(2,1,'cancelled'),(3,3,'delivered');
       INSERT INTO payments VALUES
         (1,1,'2024-01-02',150000,'Cash'),
@@ -54,9 +56,11 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
         (2,1,10,'2024-01-02',9000,'Cash','pending'),
         (3,3,80,'2024-01-02',17000,'Cash','completed');
     `);
-    const migration = await readFile("migrations/20261216_site_treasury.sql", "utf8");
-    await db.exec(migration);
-    await db.exec(migration);
+    for (const name of ["20261216_site_treasury.sql", "20261217_site_treasury_loans.sql"]) {
+      const migration = await readFile(`migrations/${name}`, "utf8");
+      await db.exec(migration);
+      await db.exec(migration);
+    }
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing server port");
     const url = `http://127.0.0.1:${address.port}/api/reports/treasury`;
@@ -65,10 +69,15 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
       headers: {"content-type": "application/json", "x-fixture-role": role, "x-client-timezone": "Africa/Douala"},
     });
     const opening = {openedAt:"2024-01-01T00:00:00+01:00",currency:"XAF",cash:"500000",bank:"400000",mobile:"50000"};
+    const loanId = "009a1dc7-6b2c-4db4-a3d7-403c25e5bffc";
+    const loan = `/1/loans/${loanId}`;
+    const initial = {label:"Prêt équipement",account:"bank",principal:"1000000",occurredAt:"2024-03-01T10:00:00Z",reference:"BANQUE-001"};
     assert.equal((await request("/1", "GET", undefined, "")).status, 401);
     assert.equal((await request("/2")).status, 403);
     assert.equal((await request("/4")).status, 403);
     assert.equal(await (await request("/1")).json(), null);
+    assert.equal(await (await request("/1/loans")).json(), null);
+    assert.equal((await request(loan, "PUT", initial)).status, 409);
     assert.equal((await request("/3", "PUT", opening)).status, 403);
     assert.equal((await request("/1", "PUT", {...opening, cash:"-1"})).status, 400);
     assert.equal((await request("/1", "PUT", opening)).status, 201);
@@ -157,6 +166,61 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
     for (const query of ["month=2024-13", "month=2024-2", "account=other-site", "kind=income"]) {
       assert.equal((await request(`/1?${query}`)).status, 400);
     }
+
+    assert.equal((await request("/2/loans")).status, 403);
+    assert.equal((await request("/6", "PUT", opening)).status, 201);
+    const loanRetries = await Promise.all([request(loan, "PUT", initial), request(loan, "PUT", initial)]);
+    assert.deepEqual(loanRetries.map(response => response.status).sort(), [201,204]);
+    assert.equal((await request(loan, "PUT", {...initial,label:"Autre prêt"})).status, 409);
+    assert.equal((await request(`/6/loans/${loanId}/transactions`)).status, 404);
+    const operation = (id: string) => `${loan}/transactions/${id}`;
+    const tranche = "28f161de-1735-4b85-9964-67dcd271d96c";
+    assert.equal((await request(operation(tranche), "PUT", {
+      kind:"loan_receipt",principal:"200000",account:"cash",occurredAt:"2024-03-05T10:00:00Z",
+    })).status, 201);
+    const payment = {
+      kind:"loan_repayment",principal:"300000",interest:"20000",account:"bank",occurredAt:"2024-03-08T10:00:00Z",reference:"VIR-001",
+    };
+    const paymentId = "9ea3708c-f310-4b36-912a-ceec9b4313ff";
+    assert.equal((await request(operation(paymentId), "PUT", payment)).status, 201);
+    assert.equal((await request(operation(paymentId), "PUT", payment)).status, 204);
+    assert.equal((await request(operation(paymentId), "PUT", {...payment,interest:"22000"})).status, 409);
+    assert.equal((await request(operation("a9e51a6c-d7e5-48eb-b730-a41c7cae934c"), "PUT", {
+      ...payment, principal:"950000", occurredAt:"2024-03-02T10:00:00Z",
+    })).status, 409, "a backdated payment must leave enough principal for a later recorded repayment");
+    assert.equal((await request(`/6/loans/${loanId}/transactions/${crypto.randomUUID()}`, "PUT", payment)).status, 404);
+    const simultaneous = await Promise.all([1,2].map(() => request(operation(crypto.randomUUID()), "PUT", {
+      ...payment, principal:"700000", interest:"0", occurredAt:"2024-03-10T11:00:00Z", reference:"",
+    })));
+    assert.deepEqual(simultaneous.map(response => response.status).sort(), [201,409]);
+
+    const report = await getHistory("account=bank&kind=loan_repayment");
+    assert.deepEqual(report.entries.map(e => Number(e.amount)), [700000,320000]);
+    assert.equal(Number(report.balance), Number(entireHistory.balance) + 180000);
+    assert.equal(Number(report.accounts.bank.balance), Number(entireHistory.accounts.bank.balance) - 20000);
+    assert.equal(Number(report.accounts.cash.balance), Number(entireHistory.accounts.cash.balance) + 200000);
+    assert.equal(report.unallocated.count, 0);
+
+    const historicalLoan = `/1/loans/${crypto.randomUUID()}`;
+    assert.equal((await request(historicalLoan, "PUT", {...initial, label:"Prêt en cours à l’ouverture",principal:"150000",occurredAt:"2023-12-20T10:00:00Z"})).status, 201);
+    assert.equal((await request(`${historicalLoan}/transactions/${crypto.randomUUID()}`, "PUT", {
+      ...payment,principal:"25000",interest:"5000",occurredAt:"2023-12-30T10:00:00Z",
+    })).status, 201);
+    assert.equal((await getHistory("filter=all")).balance, report.balance, "pre-opening loan events update debt but not cash balances");
+    const loans: TreasuryLoanReport = await (await request("/1/loans")).json();
+    assert.equal(loans.loans.length, 2);
+    assert.deepEqual(Object.fromEntries(Object.entries(loans.totals).map(([key, value]) => [key, Number(value)])),
+      {received:1350000,repaid:1025000,remaining:325000,interest:25000});
+    assert.equal(Number(loans.loans.find(item => item.id === loanId)?.remaining), 200000);
+    const history: TreasuryLoanHistory = await (await request(`${loan}/transactions`)).json();
+    assert.equal(history.entries.length, 4);
+    assert.equal(Number(history.entries.find(item => item.id === paymentId)?.interest), 20000);
+    assert.equal(history.hasMore, false);
+    assert.equal((await request(operation(crypto.randomUUID()), "PUT", {
+      ...payment, principal:"200000", interest:"0", occurredAt:"2024-03-11T11:00:00Z",
+    })).status, 201);
+    const repaid: TreasuryLoanReport = await (await request("/1/loans")).json();
+    assert.equal(Number(repaid.loans.find(item => item.id === loanId)?.remaining), 0);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await db.close();
