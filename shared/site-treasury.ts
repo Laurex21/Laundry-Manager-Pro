@@ -2,9 +2,20 @@ import { z } from "zod";
 
 export const treasuryAccounts = ["cash", "bank", "mobile"] as const;
 export const treasurySources = ["order_payment", "membership_payment", "overpayment", "expense"] as const;
+export const treasuryMovementKinds = ["receipt", "expense", "contribution", "transfer"] as const;
 export const treasuryAccountInput = z.enum(treasuryAccounts);
 export type TreasuryAccount = typeof treasuryAccounts[number];
 export type TreasurySource = typeof treasurySources[number];
+export type TreasuryMovementKind = typeof treasuryMovementKinds[number];
+
+export const treasuryHistoryQuery = z.strictObject({
+  offset: z.coerce.number().int().min(0).max(100000).default(0),
+  filter: z.enum(["all", "unallocated"]).default("all"),
+  month: z.string().regex(/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/).optional(),
+  account: treasuryAccountInput.optional(),
+  kind: z.enum(treasuryMovementKinds).optional(),
+});
+export type TreasuryHistoryQuery = z.infer<typeof treasuryHistoryQuery>;
 
 const amount = z.string().regex(/^\d{1,12}(?:\.\d{1,6})?$/);
 export const treasuryMovementAmountInput = amount.refine(value => Number(value) > 0);
@@ -45,7 +56,7 @@ export type TreasuryAllocationInput = z.infer<typeof treasuryAllocationInput>;
 
 export type TreasuryEntry = {
   id: string;
-  kind: "contribution" | "transfer" | "receipt" | "expense";
+  kind: TreasuryMovementKind;
   source: TreasurySource | null;
   sourceId: number | null;
   debit: TreasuryAccount | null;

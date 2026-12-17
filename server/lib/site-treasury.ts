@@ -1,8 +1,8 @@
 import type { Express, Request, RequestHandler, Response } from "express";
 import { z } from "zod";
 import {
-  treasuryAllocationInput, treasuryMovementInput, treasuryOpeningInput, treasuryPageSize,
-  type TreasuryReport,
+  treasuryAllocationInput, treasuryHistoryQuery, treasuryMovementInput, treasuryOpeningInput, treasuryPageSize,
+  type TreasuryHistoryQuery, type TreasuryReport,
 } from "@shared/site-treasury";
 import { validReportingTimeZone } from "./reporting-date";
 
@@ -19,10 +19,6 @@ type TreasuryOptions = {
 
 const path = "/api/reports/treasury/:siteId";
 const siteIdInput = z.coerce.number().int().positive().max(2147483647);
-const filters = z.strictObject({
-  offset: z.coerce.number().int().min(0).max(100000).default(0),
-  filter: z.enum(["all", "unallocated"]).default("all"),
-});
 
 class TreasuryError extends Error {
   constructor(readonly code: string, readonly status = 400) { super(code); }
@@ -74,7 +70,7 @@ const sourceLedger = `
 `;
 
 export async function readTreasury(
-  db: TreasuryDb, siteId: number, org: number, offset: number, filter: "all" | "unallocated",
+  db: TreasuryDb, siteId: number, org: number, {offset, filter, month, account, kind}: TreasuryHistoryQuery,
 ): Promise<TreasuryReport | null> {
   const {rows} = await db.query(`
     WITH ${sourceLedger},
@@ -99,18 +95,26 @@ export async function readTreasury(
         VALUES ('cash',b.cash_opening),('bank',b.bank_opening),('mobile',b.mobile_opening)
       ) a(account,opening)
     ),
+    matching_entries AS (
+      SELECT e.* FROM entries e CROSS JOIN book b
+      WHERE ($6::date IS NULL OR (
+        e."occurredAt" >= ($6::date::timestamp AT TIME ZONE b.reporting_timezone) AND
+        e."occurredAt" < (($6::date + interval '1 month') AT TIME ZONE b.reporting_timezone)
+      )) AND ($7::text IS NULL OR e.kind=$7)
+    ),
     page AS (
       SELECT id,kind,source,"sourceId",debit,credit,amount::text,"occurredAt",description,net::text
-      FROM entries WHERE $3::text='all' OR unallocated
+      FROM matching_entries
+      WHERE ($3::text='all' OR unallocated) AND ($8::text IS NULL OR debit=$8 OR credit=$8)
       ORDER BY "occurredAt" DESC,id LIMIT $4 OFFSET $5
     )
     SELECT b.opened_at AS "openedAt",b.currency,b.reporting_timezone AS "timeZone",
       (SELECT json_object_agg(account,json_build_object('opening',opening::text,'balance',balance::text)) FROM balances) AS accounts,
       (SELECT sum(balance)::text FROM balances) AS balance,
-      (SELECT json_build_object('count',count(*)::int,'net',COALESCE(sum(net),0)::text) FROM entries WHERE unallocated) AS unallocated,
+      (SELECT json_build_object('count',count(*)::int,'net',COALESCE(sum(net),0)::text) FROM matching_entries WHERE unallocated) AS unallocated,
       COALESCE((SELECT json_agg(page ORDER BY "occurredAt" DESC,id) FROM page),'[]') AS entries
     FROM book b
-  `, [siteId, org, filter, treasuryPageSize + 1, offset]);
+  `, [siteId, org, filter, treasuryPageSize + 1, offset, month ? `${month}-01` : null, kind ?? null, account ?? null]);
   const row = rows[0] as Omit<TreasuryReport, "hasMore"> | undefined;
   if (!row) return null;
   return {...row, entries: row.entries.slice(0, treasuryPageSize), hasMore: row.entries.length > treasuryPageSize};
@@ -143,8 +147,7 @@ export function registerSiteTreasuryRoutes(app: Express, {db, auth, siteIds, org
     };
 
   app.get(path, auth, handle(async (req, res, {siteId, org}) => {
-    const {offset, filter} = filters.parse(req.query);
-    res.json(await readTreasury(db, siteId, org, offset, filter));
+    res.json(await readTreasury(db, siteId, org, treasuryHistoryQuery.parse(req.query)));
   }));
 
   app.put(path, auth, handle(async (req, res, {siteId, org, actor}) => {
