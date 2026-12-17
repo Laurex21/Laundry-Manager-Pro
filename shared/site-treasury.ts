@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const treasuryAccounts = ["cash", "bank", "mobile"] as const;
 export const treasurySources = ["order_payment", "membership_payment", "overpayment", "expense"] as const;
-export const treasuryMovementKinds = ["receipt", "expense", "contribution", "transfer"] as const;
+export const treasuryMovementKinds = ["receipt", "expense", "contribution", "transfer", "loan_receipt", "loan_repayment"] as const;
 export const treasuryAccountInput = z.enum(treasuryAccounts);
 export type TreasuryAccount = typeof treasuryAccounts[number];
 export type TreasurySource = typeof treasurySources[number];
@@ -17,26 +17,27 @@ export const treasuryHistoryQuery = z.strictObject({
 });
 export type TreasuryHistoryQuery = z.infer<typeof treasuryHistoryQuery>;
 
-const amount = z.string().regex(/^\d{1,12}(?:\.\d{1,6})?$/);
-export const treasuryMovementAmountInput = amount.refine(value => Number(value) > 0);
-const instant = z.iso.datetime({ offset: true }).refine(value => {
+export const treasuryAmountInput = z.string().regex(/^\d{1,12}(?:\.\d{1,6})?$/);
+export const treasuryMovementAmountInput = treasuryAmountInput.refine(value => Number(value) > 0);
+export const treasuryInstantInput = z.iso.datetime({ offset: true }).refine(value => {
   const time = Date.parse(value);
   return Number.isFinite(time) && time >= Date.UTC(1900, 0, 1);
 });
+export const treasuryReferenceInput = z.string().trim().max(160).default("");
 
 export const treasuryOpeningInput = z.strictObject({
-  openedAt: instant,
+  openedAt: treasuryInstantInput,
   currency: z.string().regex(/^[A-Z]{3}$/),
-  cash: amount,
+  cash: treasuryAmountInput,
   bank: z.string().regex(/^-?\d{1,12}(?:\.\d{1,6})?$/),
-  mobile: amount,
+  mobile: treasuryAmountInput,
 });
 
 const movementFields = {
   credit: treasuryAccountInput,
   amount: treasuryMovementAmountInput,
-  occurredAt: instant,
-  reference: z.string().trim().max(160).default(""),
+  occurredAt: treasuryInstantInput,
+  reference: treasuryReferenceInput,
 };
 
 export const treasuryMovementInput = z.discriminatedUnion("kind", [

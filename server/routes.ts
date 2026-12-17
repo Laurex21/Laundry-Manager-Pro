@@ -345,6 +345,20 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
     organisationId: req => Number((req as any).organisationId),
     actor: req => (req.session as any)?.userId, role: effectiveSiteRole,
+    transaction: async work => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        const result = await work(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
   });
   registerSiteInvestmentRoutes(app, {
     db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
