@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Focus, Layers, Plus, Wallet } from "lucide-react";
+import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import { AccessNotice } from "@/components/access-notice";
@@ -10,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { apiRequest } from "@/lib/queryClient";
 import { investmentCategories, investmentCostInput, type InvestmentCategory, type InvestmentCost, type InvestmentReport } from "@shared/site-investment";
@@ -23,23 +25,23 @@ type Form = {
 
 const copy = {
   fr: {
-    title: "Investissement et rentabilité", site: "Pressing", selectSite: "Choisir un pressing",
-    noSite: "Choisis le pressing dont tu veux suivre l’investissement.", settings: "Début du suivi",
+    title: "Récupération de la mise de départ", settings: "Début du suivi",
     startingDate: "Date de début d’activité suivie", setupHint: "Les encaissements et charges sont calculés à partir de cette date.",
     setup: "Démarrer le suivi", editDate: "Modifier la date", save: "Enregistrer", close: "Annuler",
-    invested: "Mise de départ", recovered: "Mise récupérée", remaining: "Reste à récupérer", monthly: "Solde du mois",
+    invested: "Mise de départ", recovered: "Mise récupérée", remaining: "Reste à récupérer", monthly: "Solde du mois", progress: "récupérés",
+    deficit: "Le déficit d’exploitation cumulé augmente le montant à récupérer.",
     noCosts: "Ajoute le montant global investi ou détaille tes achats de démarrage.",
     noMovement: "Aucune écriture", loading: "Chargement…", error: "Impossible de charger le suivi.", retry: "Réessayer",
     writeError: "Enregistrement impossible. Vérifie les données puis réessaie.",
     duplicate: "Cette dépense est déjà rattachée à l’investissement.",
-    costs: "Dépenses de démarrage", add: "Ajouter une dépense", edit: "Modifier", remove: "Retirer",
+    costs: "Dépenses de démarrage", add: "Ajouter une dépense de démarrage", edit: "Modifier", remove: "Retirer",
     removeTitle: "Retirer cette dépense de l’investissement ?", removeHint: "La mise de départ et la courbe seront recalculées.",
     source: "Source", manual: "Saisir le montant", expense: "Rattacher une dépense existante",
     expenseSearch: "Rechercher par libellé ou catégorie", expenseChoice: "Dépense enregistrée",
     chooseExpense: "Choisir une dépense", linkedExpense: "Dépense rattachée", noExpenses: "Aucune dépense disponible.",
     expenseError: "Impossible de charger les dépenses.", label: "Libellé", category: "Catégorie", amount: "Montant payé", date: "Date du paiement",
-    reference: "Référence du justificatif (facultatif)", curve: "Récupération de la mise",
-    curveHint: "La courbe démarre à l’opposé du montant investi. À zéro, la mise est récupérée.",
+    reference: "Référence du justificatif (facultatif)", curve: "Évolution de la récupération", threshold: "Seuil de récupération",
+    cumulative: "Solde d’exploitation cumulé", chartStart: "Départ", noChartData: "La courbe s’affichera dès que des encaissements ou des charges seront enregistrés.",
     months: "Bilan mensuel", month: "Mois", receipts: "Encaissements", expenses: "Charges", net: "Solde", balance: "Cumul après investissement",
     costsLink: "Compléter les charges dans Dépenses", allMonths: "Voir tous les mois", recentMonths: "Voir les six derniers mois",
     partial: "Période partielle", dataHint: "Le bilan reprend les paiements et les charges enregistrés pour ce pressing.",
@@ -48,22 +50,22 @@ const copy = {
     categories: ["Machines et matériel", "Local et aménagement", "Stock initial", "Formation", "Communication", "Autre"],
   },
   en: {
-    title: "Investment and payback", site: "Laundry site", selectSite: "Select a laundry site",
-    noSite: "Select the site whose investment you want to track.", settings: "Tracking start",
+    title: "Recovering the initial investment", settings: "Tracking start",
     startingDate: "Operating history start date", setupHint: "Collections and expenses are counted from this date.",
     setup: "Start tracking", editDate: "Change date", save: "Save", close: "Cancel",
-    invested: "Initial investment", recovered: "Investment recovered", remaining: "Still to recover", monthly: "This month’s cash surplus",
+    invested: "Initial investment", recovered: "Investment recovered", remaining: "Still to recover", monthly: "This month’s cash surplus", progress: "recovered",
+    deficit: "Cumulative operating losses increase the amount still to recover.",
     noCosts: "Enter your total starting investment or add each startup cost.",
     noMovement: "No recorded activity", loading: "Loading…", error: "Unable to load the report.", retry: "Retry",
     writeError: "Unable to save. Check the information and try again.", duplicate: "This expense is already linked.",
-    costs: "Startup costs", add: "Add cost", edit: "Edit", remove: "Remove",
+    costs: "Startup costs", add: "Add a startup cost", edit: "Edit", remove: "Remove",
     removeTitle: "Remove this startup cost?", removeHint: "Your investment total and payback chart will be recalculated.",
     source: "Source", manual: "Enter an amount", expense: "Link an existing expense",
     expenseSearch: "Search by name or category", expenseChoice: "Recorded expense",
     chooseExpense: "Select an expense", linkedExpense: "Linked expense", noExpenses: "No available expenses.",
     expenseError: "Unable to load expenses.", label: "Description", category: "Category", amount: "Amount paid", date: "Payment date",
-    reference: "Document reference (optional)", curve: "Investment payback",
-    curveHint: "The line starts below zero by the amount invested. Zero marks full payback.",
+    reference: "Document reference (optional)", curve: "Payback over time", threshold: "Payback threshold",
+    cumulative: "Cumulative operating cash surplus", chartStart: "Start", noChartData: "The chart will appear when collections or expenses are recorded.",
     months: "Monthly cash summary", month: "Month", receipts: "Collections", expenses: "Expenses", net: "Cash surplus", balance: "Cumulative after investment",
     costsLink: "Record missing costs in Expenses", allMonths: "Show all months", recentMonths: "Show last six months",
     partial: "Partial period", dataHint: "This summary uses payments and expenses recorded for this site.",
@@ -72,22 +74,22 @@ const copy = {
     categories: ["Equipment", "Premises and fit-out", "Opening stock", "Training", "Marketing", "Other"],
   },
   pt: {
-    title: "Investimento e recuperação", site: "Lavandaria", selectSite: "Selecionar uma lavandaria",
-    noSite: "Seleciona a lavandaria cujo investimento pretendes acompanhar.", settings: "Início do acompanhamento",
+    title: "Recuperação do investimento inicial", settings: "Início do acompanhamento",
     startingDate: "Data de início da atividade acompanhada", setupHint: "Os recebimentos e despesas são calculados a partir desta data.",
     setup: "Iniciar acompanhamento", editDate: "Alterar data", save: "Guardar", close: "Cancelar",
-    invested: "Investimento inicial", recovered: "Investimento recuperado", remaining: "Falta recuperar", monthly: "Saldo deste mês",
+    invested: "Investimento inicial", recovered: "Investimento recuperado", remaining: "Falta recuperar", monthly: "Saldo deste mês", progress: "recuperado",
+    deficit: "O défice operacional acumulado aumenta o valor por recuperar.",
     noCosts: "Introduz o total investido ou acrescenta cada custo inicial.",
     noMovement: "Sem movimentos", loading: "A carregar…", error: "Não foi possível carregar o relatório.", retry: "Tentar de novo",
     writeError: "Não foi possível guardar. Verifica os dados e tenta novamente.", duplicate: "Esta despesa já está associada.",
-    costs: "Despesas iniciais", add: "Adicionar despesa", edit: "Editar", remove: "Remover",
+    costs: "Despesas iniciais", add: "Adicionar despesa inicial", edit: "Editar", remove: "Remover",
     removeTitle: "Remover esta despesa do investimento?", removeHint: "O investimento e o gráfico serão recalculados.",
     source: "Origem", manual: "Introduzir um valor", expense: "Associar uma despesa existente",
     expenseSearch: "Pesquisar por descrição ou categoria", expenseChoice: "Despesa registada",
     chooseExpense: "Selecionar uma despesa", linkedExpense: "Despesa associada", noExpenses: "Sem despesas disponíveis.",
     expenseError: "Não foi possível carregar as despesas.", label: "Descrição", category: "Categoria", amount: "Valor pago", date: "Data do pagamento",
-    reference: "Referência do comprovativo (opcional)", curve: "Recuperação do investimento",
-    curveHint: "A linha começa abaixo de zero pelo valor investido. Zero indica a recuperação total.",
+    reference: "Referência do comprovativo (opcional)", curve: "Evolução da recuperação", threshold: "Limiar de recuperação",
+    cumulative: "Saldo operacional acumulado", chartStart: "Início", noChartData: "O gráfico aparecerá quando registares recebimentos ou despesas.",
     months: "Resumo mensal de caixa", month: "Mês", receipts: "Recebimentos", expenses: "Despesas", net: "Saldo", balance: "Acumulado após investimento",
     costsLink: "Registar despesas em Despesas", allMonths: "Ver todos os meses", recentMonths: "Ver os últimos seis meses",
     partial: "Período parcial", dataHint: "O resumo utiliza os pagamentos e as despesas registados nesta lavandaria.",
@@ -184,11 +186,57 @@ function InvestmentCostDialog({form, update, close, endpoint, today, money, labe
   </Dialog>;
 }
 
+function InvestmentRecoveryChart({data, labels, locale, money, monthLabel}: {
+  data: InvestmentReport; labels: Labels; locale: string; money: (amount: number) => string;
+  monthLabel: (month: string) => string;
+}) {
+  const hasActivity = data.months.some(month => month.hasData);
+  const multipleYears = data.startedOn.slice(0, 4) !== data.months.at(-1)?.month.slice(0, 4);
+  const axisMonth = new Intl.DateTimeFormat(locale, {month:"short", year:multipleYears ? "2-digit" : undefined, timeZone:"UTC"});
+  const compact = new Intl.NumberFormat(locale, {notation:"compact", maximumFractionDigits:1});
+  const plot = [
+    {month:"start", cumulative:0},
+    ...data.months.map(month => ({month:month.month, cumulative:month.balance + data.invested})),
+  ];
+
+  return <Card>
+    <CardHeader className="flex flex-wrap gap-3 space-y-0 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <CardTitle className="text-lg">{labels.curve}</CardTitle>
+      {hasActivity && <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <span className="w-6 shrink-0 border-t-2 border-dashed border-muted-foreground" aria-hidden="true" />
+        <span>{labels.threshold} · <strong className="font-medium text-foreground">{money(data.invested)}</strong></span>
+      </p>}
+    </CardHeader>
+    <CardContent className="min-w-0 px-4 sm:px-6">
+      {!hasActivity ? <p className="text-sm text-muted-foreground">{labels.noChartData}</p> :
+        <div className="h-52 w-full sm:h-60" role="img" aria-label={`${labels.cumulative}. ${labels.threshold} · ${money(data.invested)}`}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={plot} margin={{left:0, right:12, top:12}}>
+              <XAxis dataKey="month" tickFormatter={month => month === "start" ? labels.chartStart : axisMonth.format(new Date(`${month}-01T00:00:00Z`))}
+                axisLine={{stroke:"hsl(var(--border))"}} tickLine={false} tickMargin={8} minTickGap={16}
+                tick={{fontSize:11, fill:"hsl(var(--muted-foreground))"}} />
+              <YAxis width={44} tickCount={4} axisLine={false} tickLine={false} tick={{fontSize:11, fill:"hsl(var(--muted-foreground))"}}
+                domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(data.invested, max)]}
+                tickFormatter={value => compact.format(value)} />
+              <Tooltip labelFormatter={monthLabel} formatter={value => [money(Number(value)), labels.cumulative]}
+                contentStyle={{background:"hsl(var(--card))", borderColor:"hsl(var(--border))", borderRadius:8}}
+                labelStyle={{color:"hsl(var(--foreground))"}} />
+              <ReferenceLine y={data.invested} stroke="hsl(var(--muted-foreground))" strokeDasharray="5 5" />
+              <Line type="linear" dataKey="cumulative" stroke="hsl(var(--primary))" strokeWidth={3}
+                dot={plot.length <= 13 ? {r:3, fill:"hsl(var(--card))", strokeWidth:2} : false} activeDot={{r:5}}
+                isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>}
+    </CardContent>
+  </Card>;
+}
+
 function InvestmentDetails({data, endpoint, labels, locale}: {data: InvestmentReport; endpoint: string; labels: Labels; locale: string}) {
   const queryClient = useQueryClient();
   const money = useReportMoney();
   const monthFormat = new Intl.DateTimeFormat(locale, {month: "short", year: "numeric", timeZone: "UTC"});
-  const monthLabel = (month: string) => month === "start" ? labels.invested : monthFormat.format(new Date(`${month}-01T00:00:00Z`));
+  const monthLabel = (month: string) => month === "start" ? labels.chartStart : monthFormat.format(new Date(`${month}-01T00:00:00Z`));
   const [form, setForm] = useState<Form | null>(null);
   const [removed, setRemoved] = useState<InvestmentCost | null>(null);
   const [allMonths, setAllMonths] = useState(false);
@@ -202,45 +250,66 @@ function InvestmentDetails({data, endpoint, labels, locale}: {data: InvestmentRe
     paidOn: cost?.paidOn ?? data.today, expenseId: cost?.expenseId ?? null, documentReference: cost?.documentReference ?? "",
   });
   const current = data.months.at(-1);
-  const chart = [{month: "start", balance: -data.invested}, ...data.months];
   const recent = (allMonths ? data.months : data.months.slice(-6)).slice().reverse();
-  const progress = Math.min(data.recoveryPercent / 100, data.remaining > 0 ? 0.999 : 1);
-  const percent = new Intl.NumberFormat(locale, {style: "percent", maximumFractionDigits: 1}).format(progress);
+  const progress = Math.min(data.recoveryPercent, data.remaining > 0 ? 99.9 : 100);
+  const percent = new Intl.NumberFormat(locale, {style:"percent", maximumFractionDigits:1}).format(progress / 100);
+  const progressLabel = `${percent} ${labels.progress}`;
+  const amounts = [
+    {label:labels.invested, value:money(data.invested), icon:Layers},
+    {label:labels.recovered, value:data.invested ? money(data.recovered) : "—", icon:Wallet, recovered:true},
+    {label:labels.remaining, value:data.invested ? money(data.remaining) : "—", icon:Focus},
+  ];
   return <div className="space-y-4">
-    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      {[[labels.invested, money(data.invested)], [labels.recovered, data.invested ? `${money(data.recovered)} · ${percent}` : "—"],
-        [labels.remaining, data.invested ? money(data.remaining) : "—"], [labels.monthly, current?.hasData ? money(current.net) : "—"]].map(([label, value]) =>
-        <Card key={label}><CardContent className="p-3 sm:p-4"><p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-1 break-words text-lg font-semibold tabular-nums">{value}</p></CardContent></Card>,
-      )}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h3 className="text-xl font-bold tracking-tight sm:text-2xl">{labels.title}</h3>
+      <Button variant="outline" className="min-h-11 border-primary/30 text-primary hover:bg-primary/5" onClick={() => edit()}>
+        <Plus aria-hidden="true" />{labels.add}
+      </Button>
     </div>
+    <dl className="grid gap-2 sm:grid-cols-3">
+      {amounts.map(({label, value, icon:Icon, recovered}) => <div key={label} className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-3 sm:p-4">
+        <span className="shrink-0 rounded-lg bg-primary/10 p-2.5 text-primary"><Icon className="size-5" aria-hidden="true" /></span>
+        <div className="min-w-0">
+          <dt className="text-sm font-medium">{label}</dt>
+          <dd className={`mt-1 break-words text-xl font-bold tracking-tight tabular-nums ${recovered && data.recovered > 0 ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{value}</dd>
+        </div>
+      </div>)}
+    </dl>
+    {data.invested > 0 && <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-sm font-semibold tabular-nums">{progressLabel}</p>
+        <Progress value={progress} aria-label={labels.recovered} aria-valuenow={progress} aria-valuetext={progressLabel} className="h-2.5 min-w-[6rem] flex-1 bg-primary/10" />
+      </div>
+      {data.recoveredMonth && <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{labels.recoveredIn} {monthLabel(data.recoveredMonth)}.</p>}
+      {data.remaining > data.invested && <p className="text-sm text-muted-foreground">{labels.deficit}</p>}
+    </div>}
+    {data.invested > 0 && <InvestmentRecoveryChart data={data} labels={labels} locale={locale} money={money} monthLabel={monthLabel} />}
     <Card>
-      <CardHeader><CardTitle className="text-lg">{labels.curve}</CardTitle><p className="text-sm text-muted-foreground">{labels.curveHint}</p></CardHeader>
-      <CardContent className="min-w-0">
-        {data.invested > 0 ? <>
-          <div className="h-60 w-full sm:h-72" role="img" aria-label={labels.curve}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chart} margin={{right: 8, top: 8}}>
-                <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
-                <XAxis dataKey="month" tickFormatter={monthLabel} tick={{fontSize: 11}} minTickGap={24} />
-                <YAxis width={62} tick={{fontSize: 11}} tickFormatter={value => new Intl.NumberFormat(locale, {notation: "compact", maximumFractionDigits: 1}).format(value)} />
-                <Tooltip labelFormatter={monthLabel} formatter={value => [money(Number(value)), labels.balance]} />
-                <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" />
-                <Line type="linear" dataKey="balance" stroke="hsl(var(--primary))" strokeWidth={3} dot={chart.length <= 13} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
+      <CardHeader><CardTitle className="text-lg">{labels.costs}</CardTitle></CardHeader>
+      <CardContent>
+        {data.costs.length === 0 && <p className="text-sm text-muted-foreground">{labels.noCosts}</p>}
+        <ul className="divide-y">{data.costs.map(cost => <li key={cost.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+          <div className="min-w-0 grow">
+            <p className="break-words font-medium">{cost.label} · {money(Number(cost.amount))}</p>
+            <p className="break-words text-sm text-muted-foreground">
+              {[cost.paidOn, labels.categories[investmentCategories.indexOf(cost.category)], cost.expenseId && labels.linkedExpense, cost.documentReference].filter(Boolean).join(" · ")}
+            </p>
           </div>
-          <div className="mt-2 text-sm">
-            {data.recoveredMonth && <p className="font-medium">{labels.recoveredIn} {monthLabel(data.recoveredMonth)}.</p>}
-            {data.projection && <p><strong>{labels.horizon} · {data.projection.monthsLeft}</strong><br />
-              <span className="text-muted-foreground">{labels.rate} · {money(data.projection.monthlyAverage)}</span></p>}
-            {!data.recoveredMonth && !data.projection && <p className="text-muted-foreground">{labels.noForecast}</p>}
+          <div className="flex gap-1">
+            <Button variant="ghost" onClick={() => edit(cost)}>{labels.edit}</Button>
+            <Button variant="ghost" onClick={() => {remove.reset(); setRemoved(cost);}}>{labels.remove}</Button>
           </div>
-        </> : <p className="text-sm text-muted-foreground">{labels.noCosts}</p>}
+        </li>)}</ul>
       </CardContent>
     </Card>
     <Card>
-      <CardHeader><CardTitle className="text-lg">{labels.months}</CardTitle><p className="text-sm text-muted-foreground">{labels.dataHint}</p></CardHeader>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-lg">{labels.months}</CardTitle>
+          <p className="text-sm text-muted-foreground">{labels.monthly} · <strong className="font-semibold tabular-nums text-foreground">{current?.hasData ? money(current.net) : "—"}</strong></p>
+        </div>
+        <p className="text-sm text-muted-foreground">{labels.dataHint}</p>
+      </CardHeader>
       <CardContent className="space-y-3">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[540px] text-sm tabular-nums">
@@ -263,26 +332,9 @@ function InvestmentDetails({data, endpoint, labels, locale}: {data: InvestmentRe
           {data.months.length > 6 && <Button variant="outline" onClick={() => setAllMonths(!allMonths)}>{allMonths ? labels.recentMonths : labels.allMonths}</Button>}
           <Link href="/expenses" className="text-sm font-medium text-primary underline">{labels.costsLink}</Link>
         </div>
-      </CardContent>
-    </Card>
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-lg">{labels.costs}</CardTitle><Button onClick={() => edit()}>{labels.add}</Button>
-      </CardHeader>
-      <CardContent>
-        {data.costs.length === 0 && <p className="text-sm text-muted-foreground">{labels.noCosts}</p>}
-        <ul className="divide-y">{data.costs.map(cost => <li key={cost.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-          <div className="min-w-0 grow">
-            <p className="break-words font-medium">{cost.label} · {money(Number(cost.amount))}</p>
-            <p className="break-words text-sm text-muted-foreground">
-              {[cost.paidOn, labels.categories[investmentCategories.indexOf(cost.category)], cost.expenseId && labels.linkedExpense, cost.documentReference].filter(Boolean).join(" · ")}
-            </p>
-          </div>
-          <div className="flex gap-1">
-            <Button variant="ghost" onClick={() => edit(cost)}>{labels.edit}</Button>
-            <Button variant="ghost" onClick={() => {remove.reset(); setRemoved(cost);}}>{labels.remove}</Button>
-          </div>
-        </li>)}</ul>
+        {data.projection ? <p className="text-sm"><strong>{labels.horizon} · {data.projection.monthsLeft}</strong><br />
+          <span className="text-muted-foreground">{labels.rate} · {money(data.projection.monthlyAverage)}</span></p>
+          : data.invested > 0 && !data.recoveredMonth && <p className="text-sm text-muted-foreground">{labels.noForecast}</p>}
       </CardContent>
     </Card>
     {form && <InvestmentCostDialog form={form} update={setForm} close={() => setForm(null)} endpoint={endpoint} today={data.today} money={money} labels={labels} />}
@@ -304,10 +356,7 @@ export function EmbeddedSiteInvestment({site}: {site: Site}) {
   const locale = i18n.language || "fr";
   const language = locale.split("-")[0];
   const labels = copy[language === "en" || language === "pt" ? language : "fr"];
-  return <section className="space-y-4">
-    <h3 className="text-lg font-semibold">{labels.title}</h3>
-    <SiteInvestmentReport key={site.id} site={site} labels={labels} locale={locale} />
-  </section>;
+  return <SiteInvestmentReport key={site.id} site={site} labels={labels} locale={locale} />;
 }
 
 function SiteInvestmentReport({site, labels, locale}: {site: Site; labels: Labels; locale: string}) {
@@ -324,7 +373,9 @@ function SiteInvestmentReport({site, labels, locale}: {site: Site; labels: Label
   if (report.isError) return <div role="alert" className="space-y-2"><p>{labels.error}</p><Button variant="outline" onClick={() => void report.refetch()}>{labels.retry}</Button></div>;
   const date = startedOn ?? report.data?.startedOn ?? localToday();
   const showForm = !report.data || startedOn !== null;
-  return <div className="space-y-4">
+  return <section className="space-y-4">
+    {report.data ? <InvestmentDetails data={report.data} endpoint={endpoint} labels={labels} locale={locale} />
+      : <h3 className="text-xl font-bold tracking-tight sm:text-2xl">{labels.title}</h3>}
     <Card><CardContent className="p-4">
       {showForm ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {event.preventDefault(); save.mutate(date);}}>
         <div className="space-y-1.5">
@@ -340,6 +391,5 @@ function SiteInvestmentReport({site, labels, locale}: {site: Site; labels: Label
         <Button variant="outline" onClick={() => setStartedOn(date)}>{labels.editDate}</Button>
       </div>}
     </CardContent></Card>
-    {report.data && <InvestmentDetails data={report.data} endpoint={endpoint} labels={labels} locale={locale} />}
-  </div>;
+  </section>;
 }
