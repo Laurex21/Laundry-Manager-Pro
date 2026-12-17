@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { ArrowDown, ArrowRight, ArrowRightLeft, Banknote, CircleAlert, Landmark, Plus, Smartphone, Wallet } from "lucide-react";
@@ -16,14 +16,15 @@ import { currencyByCode, normalizeCurrency } from "@/lib/currency-registry";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import {
-  treasuryAccounts, treasuryAllocationInput, treasuryMovementAmountInput, treasuryMovementInput, treasuryOpeningInput, treasuryPageSize,
-  type TreasuryAccount, type TreasuryEntry, type TreasuryMovementInput, type TreasuryReport,
+  treasuryAccounts, treasuryAllocationInput, treasuryMovementAmountInput, treasuryMovementInput, treasuryMovementKinds, treasuryOpeningInput, treasuryPageSize,
+  type TreasuryAccount, type TreasuryEntry, type TreasuryHistoryQuery, type TreasuryMovementInput, type TreasuryMovementKind, type TreasuryReport,
 } from "@shared/site-treasury";
 import { EmbeddedSiteInvestment } from "./site-investment";
 
 export type TreasurySection = "accounts" | "movements" | "investment";
 type Site = {id: number; name: string};
 type Copy = typeof fr;
+type HistoryFilters = Omit<TreasuryHistoryQuery, "offset">;
 
 const fr = {
   title: "Trésorerie", site: "Pressing", selectSite: "Choisir un pressing", noSite: "Sélectionne un pressing pour voir ses comptes.",
@@ -44,7 +45,10 @@ const fr = {
   unchanged: "Solde total inchangé", assign: "Attribuer", changeAccount: "Changer de compte",
   assignTitle: "Attribuer le mouvement à un compte", assignHelp: "Le mouvement existant sera rattaché au compte choisi.",
   unallocated: "À attribuer", unallocatedHelp: "Les mouvements à attribuer sont ajoutés aux soldes des comptes dès que tu choisis leur compte.",
-  oneUnassigned: "mouvement à attribuer", manyUnassigned: "mouvements à attribuer", all: "Tous les mouvements", next: "Suivant", back: "Précédent",
+  oneUnassigned: "mouvement à attribuer", manyUnassigned: "mouvements à attribuer", next: "Suivant", back: "Précédent",
+  history: "Historique des mouvements", period: "Période", movementType: "Type de mouvement", movement: "Mouvement", movementDate: "Date",
+  allPeriods: "Toutes les périodes", allAccounts: "Tous les comptes", allTypes: "Tous les types", resetFilters: "Réinitialiser les filtres",
+  noMatch: "Aucun mouvement ne correspond aux filtres.", actions: "Actions",
   invalid: "Vérifie les champs et le montant.", future: "Choisis une date et une heure déjà passées.",
   beforeOpening: "Ce mouvement doit être daté après le début du suivi.", duplicate: "La trésorerie de ce pressing est déjà ouverte. Actualise la page.",
   conflict: "Ce mouvement a déjà été enregistré avec d’autres informations.", unavailable: "La trésorerie est momentanément indisponible.",
@@ -68,7 +72,10 @@ const en: Copy = {
   unchanged: "Total balance unchanged", assign: "Assign", changeAccount: "Change account",
   assignTitle: "Assign transaction to an account", assignHelp: "The existing transaction will be assigned to the selected account.",
   unallocated: "Unassigned", unallocatedHelp: "Assign these transactions to include them in the account balances.",
-  oneUnassigned: "transaction to assign", manyUnassigned: "transactions to assign", all: "All transactions", next: "Next", back: "Previous",
+  oneUnassigned: "transaction to assign", manyUnassigned: "transactions to assign", next: "Next", back: "Previous",
+  history: "Transaction history", period: "Period", movementType: "Transaction type", movement: "Transaction", movementDate: "Date",
+  allPeriods: "All periods", allAccounts: "All accounts", allTypes: "All types", resetFilters: "Reset filters",
+  noMatch: "No transactions match the filters.", actions: "Actions",
   invalid: "Check the fields and amount.", future: "Choose a date and time in the past.",
   beforeOpening: "The transaction must be dated after the tracking start.", duplicate: "This site’s accounts are already open. Refresh the page.",
   conflict: "This transaction already exists with different details.", unavailable: "Cash management is temporarily unavailable.",
@@ -92,7 +99,10 @@ const pt: Copy = {
   unchanged: "Saldo total inalterado", assign: "Atribuir", changeAccount: "Alterar conta",
   assignTitle: "Atribuir movimento a uma conta", assignHelp: "O movimento existente será atribuído à conta selecionada.",
   unallocated: "Por atribuir", unallocatedHelp: "Atribui estes movimentos para os incluir nos saldos das contas.",
-  oneUnassigned: "movimento por atribuir", manyUnassigned: "movimentos por atribuir", all: "Todos os movimentos", next: "Seguinte", back: "Anterior",
+  oneUnassigned: "movimento por atribuir", manyUnassigned: "movimentos por atribuir", next: "Seguinte", back: "Anterior",
+  history: "Histórico de movimentos", period: "Período", movementType: "Tipo de movimento", movement: "Movimento", movementDate: "Data",
+  allPeriods: "Todos os períodos", allAccounts: "Todas as contas", allTypes: "Todos os tipos", resetFilters: "Repor filtros",
+  noMatch: "Nenhum movimento corresponde aos filtros.", actions: "Ações",
   invalid: "Verifica os campos e o valor.", future: "Seleciona uma data e hora anteriores ao momento atual.",
   beforeOpening: "O movimento deve ser posterior ao início do acompanhamento.", duplicate: "As contas desta lavandaria já estão abertas. Atualiza a página.",
   conflict: "Este movimento já existe com dados diferentes.", unavailable: "A tesouraria está temporariamente indisponível.",
@@ -300,21 +310,26 @@ function AllocationDialog({entry, endpoint, close, onSaved, t}: {
   </Dialog>;
 }
 
-function MovementList({entries, dates, money, t, onlyUnassigned, onAssign}: {
+function movementDisplay(entry: TreasuryEntry, t: Copy, money: (value: string) => string) {
+  const account = entry.debit ?? entry.credit;
+  const isTransfer = entry.kind === "transfer";
+  const isDeposit = isTransfer && entry.debit === "cash" && entry.credit === "bank";
+  const label = isDeposit ? t.bankDeposit : entry.source ? t[entry.source] : t[entry.kind];
+  const accountLabel = entry.debit && entry.credit ? `${t[entry.debit]} → ${t[entry.credit]}` : account ? t[account] : t.unallocated;
+  const incoming = !isTransfer && Number(entry.net) > 0;
+  const amount = isTransfer ? money(entry.amount) : `${incoming ? "+" : ""}${money(entry.net)}`;
+  return { account, accountLabel, label, incoming, amount };
+}
+
+function MovementList({entries, dates, money, t}: {
   entries: TreasuryEntry[]; dates: Intl.DateTimeFormat; money: (value: string) => string;
-  t: Copy; onlyUnassigned?: boolean; onAssign?: (entry: TreasuryEntry) => void;
+  t: Copy;
 }) {
-  if (entries.length === 0) return <p className="text-sm text-muted-foreground">{onlyUnassigned ? t.noUnassigned : t.noMovements}</p>;
+  if (entries.length === 0) return <p className="text-sm text-muted-foreground">{t.noMovements}</p>;
   return <ul className="divide-y">
     {entries.map(entry => {
-      const account = entry.debit ?? entry.credit;
-      const isTransfer = entry.kind === "transfer";
-      const isDeposit = entry.debit === "cash" && entry.credit === "bank";
-      const label = isDeposit ? t.bankDeposit : entry.source ? t[entry.source] : t[entry.kind];
-      const accountLabel = entry.debit && entry.credit ? `${t[entry.debit]} → ${t[entry.credit]}` : account ? t[account] : t.unallocated;
-      const incoming = !isTransfer && Number(entry.net) > 0;
-      const detail = !onAssign && entry.kind === "expense" && entry.description;
-      const amount = isTransfer ? money(entry.amount) : `${incoming ? "+" : ""}${money(entry.net)}`;
+      const {account, accountLabel, label, incoming, amount} = movementDisplay(entry, t, money);
+      const detail = entry.kind === "expense" && entry.description;
       return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-3 sm:items-center" key={entry.id}>
         <div className="min-w-0">
           <p className="break-words font-medium">{detail || label}</p>
@@ -324,32 +339,129 @@ function MovementList({entries, dates, money, t, onlyUnassigned, onAssign}: {
             {!detail && entry.description && ` · ${entry.description}`}
           </p>
         </div>
-        <div className="flex max-w-[11rem] flex-col items-end justify-end gap-2 text-right sm:max-w-none sm:flex-row sm:items-center">
-          <strong className={cn("break-words text-sm tabular-nums", incoming && "text-emerald-700 dark:text-emerald-400")}>{amount}</strong>
-          {entry.source && onAssign && <Button variant="outline" size="sm" onClick={() => onAssign(entry)}>{account ? t.changeAccount : t.assign}</Button>}
-        </div>
+        <strong className={cn("max-w-[11rem] break-words text-right text-sm tabular-nums sm:max-w-none", incoming && "text-emerald-700 dark:text-emerald-400")}>{amount}</strong>
       </li>;
     })}
   </ul>;
+}
+
+function monthOptions(openedAt: string, timeZone: string, locale: string) {
+  const siteMonth = new Intl.DateTimeFormat("en-US", {timeZone, year:"numeric", month:"numeric"});
+  const monthIndex = (date: Date) => {
+    const parts = siteMonth.formatToParts(date);
+    return Number(parts.find(part => part.type === "year")?.value) * 12 + Number(parts.find(part => part.type === "month")?.value) - 1;
+  };
+  const first = monthIndex(new Date(openedAt));
+  const last = monthIndex(new Date());
+  const label = new Intl.DateTimeFormat(locale, {timeZone:"UTC", month:"long", year:"numeric"});
+  return Array.from({length: last - first + 1}, (_, offset) => {
+    const index = last - offset;
+    const date = new Date(Date.UTC(Math.floor(index / 12), index % 12, 1));
+    return {value: date.toISOString().slice(0, 7), label: label.format(date)};
+  });
+}
+
+function MovementFilters({filters, update, info, locale, t, loading}: {
+  filters: HistoryFilters; update: (filters: HistoryFilters) => void;
+  info: TreasuryReport; locale: string; t: Copy; loading: boolean;
+}) {
+  const onlyUnassigned = filters.filter === "unallocated";
+  return <div className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(0,1fr))_auto]">
+    <label className="min-w-0 space-y-1.5 text-sm font-medium"><span>{t.period}</span>
+      <select className={field} value={filters.month ?? ""} onChange={event => update({...filters, month: event.target.value || undefined})}>
+        <option value="">{t.allPeriods}</option>
+        {monthOptions(info.openedAt, info.timeZone, locale).map(month => <option key={month.value} value={month.value}>{month.label}</option>)}
+      </select>
+    </label>
+    <label className="min-w-0 space-y-1.5 text-sm font-medium"><span>{t.account}</span>
+      <select className={field} value={filters.account ?? ""} onChange={event => {
+        const account = event.target.value as TreasuryAccount | "";
+        update({...filters, account: account || undefined, filter: account ? "all" : filters.filter});
+      }}>
+        <option value="">{t.allAccounts}</option>
+        {treasuryAccounts.map(account => <option key={account} value={account}>{t[account]}</option>)}
+      </select>
+    </label>
+    <label className="min-w-0 space-y-1.5 text-sm font-medium"><span>{t.movementType}</span>
+      <select className={field} value={filters.kind ?? ""} onChange={event => {
+        const kind = event.target.value as TreasuryMovementKind | "";
+        update({...filters, kind: kind || undefined});
+      }}>
+        <option value="">{t.allTypes}</option>
+        {treasuryMovementKinds.map(kind => <option key={kind} value={kind}>{t[kind]}</option>)}
+      </select>
+    </label>
+    <Button type="button" variant={onlyUnassigned ? "default" : "outline"} aria-pressed={onlyUnassigned}
+      className={cn("min-h-11", !onlyUnassigned && "border-primary/30 text-primary hover:bg-primary/5")}
+      onClick={() => update({...filters, account: undefined, filter: onlyUnassigned ? "all" : "unallocated"})}>
+      <CircleAlert aria-hidden="true" />{t.unallocated}{!loading && ` · ${info.unallocated.count}`}
+    </Button>
+  </div>;
+}
+
+function MovementHistory({entries, dates, money, t, onAssign}: {
+  entries: TreasuryEntry[]; dates: Intl.DateTimeFormat; money: (value: string) => string;
+  t: Copy; onAssign: (entry: TreasuryEntry) => void;
+}) {
+  return <table aria-label={t.history} role="table" className="block w-full text-sm lg:table">
+    <thead className="hidden border-b bg-muted/40 text-left lg:table-header-group">
+      <tr>
+        <th scope="col" className="px-3 py-2.5">{t.movementDate}</th>
+        <th scope="col" className="px-3 py-2.5">{t.movement}</th>
+        <th scope="col" className="px-3 py-2.5">{t.account}</th>
+        <th scope="col" className="px-3 py-2.5 text-right">{t.amount}</th>
+        <th scope="col" className="px-3 py-2.5"><span className="sr-only">{t.actions}</span></th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup" className="block divide-y lg:table-row-group">
+      {entries.map(entry => {
+        const {account, accountLabel, label, incoming, amount} = movementDisplay(entry, t, money);
+        const hasExpenseDescription = entry.kind === "expense" && entry.description;
+        return <tr role="row" key={entry.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-3 py-3 align-middle lg:table-row lg:p-0">
+          <td role="cell" className="col-start-1 row-start-2 text-muted-foreground lg:px-3 lg:py-3">
+            <time dateTime={entry.occurredAt}>{dates.format(new Date(entry.occurredAt))}</time>
+          </td>
+          <td role="cell" className="col-start-1 row-start-1 min-w-0 break-words lg:px-3 lg:py-3">
+            <p className="font-medium">{hasExpenseDescription || label}</p>
+            {entry.description && <p className="text-muted-foreground">{hasExpenseDescription ? label : entry.description}</p>}
+          </td>
+          <td role="cell" className={cn("col-start-1 row-start-3 min-w-0 break-words lg:px-3 lg:py-3", !account && "font-medium text-amber-700 dark:text-amber-400")}>{accountLabel}</td>
+          <td role="cell" className={cn("col-start-2 row-start-1 max-w-[11rem] break-words text-right font-semibold tabular-nums lg:max-w-none lg:px-3 lg:py-3", incoming && "text-emerald-700 dark:text-emerald-400")}>{amount}</td>
+          <td role="cell" className="col-start-2 row-span-2 row-start-2 self-center text-right lg:px-3 lg:py-3">
+            {entry.source && <Button type="button" variant="outline" size="sm" onClick={() => onAssign(entry)}>{account ? t.changeAccount : t.assign}</Button>}
+          </td>
+        </tr>;
+      })}
+    </tbody>
+  </table>;
 }
 
 function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Site; section: "accounts" | "movements"; t: Copy; locale: string; startUnallocated: boolean}) {
   const endpoint = `/api/reports/treasury/${site.id}`;
   const client = useQueryClient();
   const [page, setPage] = useState(0);
-  const [onlyUnallocated, setOnlyUnallocated] = useState(startUnallocated);
+  const [filters, setFilters] = useState<HistoryFilters>({filter: startUnallocated ? "unallocated" : "all"});
   const [movement, setMovement] = useState<"contribution" | "transfer" | null>(null);
   const movementOpener = useRef<HTMLButtonElement | null>(null);
   const [allocation, setAllocation] = useState<TreasuryEntry | null>(null);
   const [message, setMessage] = useState("");
   const isOverview = section === "accounts";
-  const filter = section === "movements" && onlyUnallocated ? "unallocated" : "all";
-  const currentPage = isOverview ? 0 : page;
+  const history: HistoryFilters = isOverview ? {filter: "all"} : filters;
+  const params = new URLSearchParams({offset: String((isOverview ? 0 : page) * treasuryPageSize), filter: history.filter});
+  if (history.month) params.set("month", history.month);
+  if (history.account) params.set("account", history.account);
+  if (history.kind) params.set("kind", history.kind);
+  const search = params.toString();
   const query = useQuery<TreasuryReport | null>({
-    queryKey: [endpoint, filter, currentPage],
-    queryFn: async () => (await apiRequest("GET", `${endpoint}?offset=${currentPage * treasuryPageSize}&filter=${filter}`)).json(),
+    queryKey: [endpoint, search],
+    queryFn: async () => (await apiRequest("GET", `${endpoint}?${search}`)).json(),
+    placeholderData: keepPreviousData,
     staleTime: 0, refetchOnWindowFocus: true,
   });
+  function updateFilters(next: HistoryFilters) {
+    setFilters(next);
+    setPage(0);
+  }
   function saved(text: string) {
     setMessage(text);
     void client.invalidateQueries({queryKey: [endpoint]});
@@ -359,7 +471,7 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
     setMessage("");
     setMovement(kind);
   }
-  if (query.isPending) return <p role="status" className="text-sm">{t.loading}</p>;
+  if (query.isPending || (isOverview && query.isPlaceholderData)) return <p role="status" className="text-sm">{t.loading}</p>;
   if (query.error instanceof ApiResponseError && [401,403].includes(query.error.status)) return <AccessNotice error={query.error} />;
   if (query.isError) return <div role="alert" className="space-y-3"><p>{errorText(query.error, t)}</p><Button variant="outline" onClick={() => void query.refetch()}>{t.retry}</Button></div>;
   const info = query.data;
@@ -378,6 +490,8 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
       onClick={event => openMovement("contribution", event.currentTarget)}><Plus aria-hidden="true" />{t.addContribution}</Button>
   </div>;
   const historyHref = "/pilotage?view=treasury&section=movements";
+  const onlyUnassigned = filters.filter === "unallocated";
+  const hasFilters = !!(filters.month || filters.account || filters.kind || onlyUnassigned);
   return <div className="space-y-4">
     {message && <p role="status" className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{message}</p>}
     {isOverview ? <>
@@ -405,15 +519,12 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
         })}
       </dl>
     </> : <div className="flex flex-wrap items-center justify-end">{actions}</div>}
-    {info.unallocated.count > 0 && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-100">
+    {isOverview && info.unallocated.count > 0 && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-xl border border-amber-300/70 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-100">
       <div className="flex items-start gap-2">
         <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <div>
-          <p className="font-semibold">{info.unallocated.count} {info.unallocated.count === 1 ? t.oneUnassigned : t.manyUnassigned}</p>
-          {!isOverview && <p>{money(info.unallocated.net)} · {t.unallocatedHelp}</p>}
-        </div>
+        <p className="font-semibold">{info.unallocated.count} {info.unallocated.count === 1 ? t.oneUnassigned : t.manyUnassigned}</p>
       </div>
-      {isOverview && <Link href={`${historyHref}&filter=unallocated`} className="inline-flex min-h-9 items-center font-semibold underline underline-offset-4">{t.assign}</Link>}
+      <Link href={`${historyHref}&filter=unallocated`} className="inline-flex min-h-9 items-center font-semibold underline underline-offset-4">{t.assign}</Link>
     </div>}
     {isOverview ? <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 px-4 pb-2 sm:px-6">
@@ -424,19 +535,25 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
       </CardHeader>
       <CardContent className="px-4 sm:px-6"><MovementList entries={info.entries.slice(0, 3)} dates={dates} money={money} t={t} /></CardContent>
     </Card> : <Card>
-      <CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-lg">{t.movements}</CardTitle>
-        <div className="flex flex-wrap gap-2">
-          <Button variant={onlyUnallocated ? "outline" : "default"} onClick={() => {setPage(0); setOnlyUnallocated(false);}}>{t.all}</Button>
-          <Button variant={onlyUnallocated ? "default" : "outline"} onClick={() => {setPage(0); setOnlyUnallocated(true);}}>{t.unallocated}</Button>
+      <CardHeader className="space-y-3 px-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-lg">{t.history}</CardTitle>
+          {hasFilters && <Button type="button" variant="ghost" size="sm" className="text-primary hover:bg-primary/5"
+            onClick={() => updateFilters({filter:"all"})}>{t.resetFilters}</Button>}
         </div>
+        <MovementFilters filters={filters} update={updateFilters} info={info} locale={locale} t={t} loading={query.isPlaceholderData} />
       </CardHeader>
-      <CardContent>
-        <MovementList entries={info.entries} dates={dates} money={money} t={t} onlyUnassigned={onlyUnallocated} onAssign={entry => {setMessage("");setAllocation(entry);}} />
-        {(page > 0 || info.hasMore) && <div className="mt-3 flex justify-end gap-2">
-          <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>{t.back}</Button>
-          <Button variant="outline" disabled={!info.hasMore} onClick={() => setPage(page + 1)}>{t.next}</Button>
-        </div>}
+      <CardContent className="px-4 sm:px-6">
+        {query.isPlaceholderData ? <p role="status" className="text-sm text-muted-foreground">{t.loading}</p> : <>
+          {onlyUnassigned && info.unallocated.count > 0 && <p className="mb-3 text-sm text-muted-foreground">{t.unallocatedHelp}</p>}
+          {info.entries.length ? <div className="overflow-hidden rounded-lg border">
+            <MovementHistory entries={info.entries} dates={dates} money={money} t={t} onAssign={entry => {setMessage("");setAllocation(entry);}} />
+          </div> : <p role="status" className="text-sm text-muted-foreground">{onlyUnassigned ? t.noUnassigned : hasFilters ? t.noMatch : t.noMovements}</p>}
+          {(page > 0 || info.hasMore) && <div className="mt-3 flex justify-end gap-2">
+            <Button variant="outline" disabled={page === 0} onClick={() => setPage(page - 1)}>{t.back}</Button>
+            <Button variant="outline" disabled={!info.hasMore} onClick={() => setPage(page + 1)}>{t.next}</Button>
+          </div>}
+        </>}
       </CardContent>
     </Card>}
     {isOverview && <details className="rounded-lg border bg-card px-4 py-2.5 text-sm text-muted-foreground">
@@ -449,7 +566,7 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
       </dl>
     </details>}
     {movement && <MovementDialog kind={movement} endpoint={endpoint} currency={symbol} close={() => setMovement(null)} t={t} money={money} opener={movementOpener.current}
-      onSaved={() => {setMovement(null);setPage(0);setOnlyUnallocated(false);saved(movement === "transfer" ? t.transferSaved : t.recorded);}} />}
+      onSaved={() => {setMovement(null);setPage(0);saved(movement === "transfer" ? t.transferSaved : t.recorded);}} />}
     {allocation && <AllocationDialog entry={allocation} endpoint={endpoint} close={() => setAllocation(null)} t={t}
       onSaved={() => {setAllocation(null);setPage(0);saved(t.allocated);}} />}
     {!isOverview && <p className="text-xs text-muted-foreground">{t.openingSince} {dates.format(new Date(info.openedAt))}{info.timeZone !== clientZone ? ` · ${info.timeZone}` : ""}</p>}

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import express from "express";
 import { readTreasury, registerSiteTreasuryRoutes } from "./site-treasury";
+import { treasuryPageSize, type TreasuryReport } from "@shared/site-treasury";
 
 test("treasury opening, contributions, transfers and allocation preserve site balances", async () => {
   const db = new PGlite();
@@ -74,13 +75,14 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
     assert.equal((await request("/1", "PUT", opening)).status, 204);
     assert.equal((await request("/1", "PUT", {...opening, bank:"450000"})).status, 409);
 
-    const first = await readTreasury(db, 1, 10, 0, "all");
+    const all = {offset:0, filter:"all" as const};
+    const first = await readTreasury(db, 1, 10, all);
     assert(first);
     assert.deepEqual(Object.fromEntries(Object.entries(first.accounts).map(([key, value]) => [key, Number(value.balance)])),
       {cash:655000,bank:475000,mobile:125000});
     assert.equal(Number(first.balance), 1255000);
     assert.deepEqual(first.unallocated, {count:2,net:"-25000.000000"});
-    assert.equal(await readTreasury(db, 1, 80, 0, "all"), null);
+    assert.equal(await readTreasury(db, 1, 80, all), null);
 
     const transfer = {kind:"transfer",debit:"cash",credit:"bank",amount:"300000",occurredAt:"2024-01-05T10:00:00Z",reference:"DEP-01"};
     const movement = "/1/movements/963c387a-eff0-4137-a0eb-1495047a90ae";
@@ -90,7 +92,7 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
     assert.deepEqual(retries.map(r => r.status).sort(), [201,204]);
     assert.equal((await request(movement, "PUT", {...transfer,amount:"300001"})).status, 409);
 
-    const afterTransfer = await readTreasury(db, 1, 10, 0, "all");
+    const afterTransfer = await readTreasury(db, 1, 10, all);
     assert(afterTransfer);
     assert.equal(afterTransfer.balance, first.balance);
     assert.equal(Number(afterTransfer.accounts.cash.balance), 355000);
@@ -103,11 +105,58 @@ test("treasury opening, contributions, transfers and allocation preserve site ba
     assert.equal((await request("/1/allocation", "PUT", {source:"expense",sourceId:2,account:"cash"})).status, 404);
     assert.equal((await request("/1/allocation", "PUT", {source:"expense",sourceId:1,account:"cash"})).status, 204);
     assert.equal((await request("/1/allocation", "PUT", {source:"expense",sourceId:1,account:"mobile"})).status, 204);
-    const final = await readTreasury(db, 1, 10, 0, "unallocated");
+    const final = await readTreasury(db, 1, 10, {...all, filter:"unallocated"});
     assert(final);
     assert.equal(Number(final.balance), 1420000);
     assert.equal(Number(final.accounts.mobile.balance), 90000);
     assert.deepEqual(final.entries.map(e => [e.source, e.sourceId]), [["order_payment",4]]);
+
+    // The displayed month follows the pressing's timezone. These expenses fall
+    // on opposite sides of midnight in Douala even though both are in January UTC.
+    await db.exec(`
+      INSERT INTO expenditures VALUES
+        (3, 1, '2024-01-31 22:59:59.999999', 100, 'Fin janvier'),
+        (4, 1, '2024-01-31 23:00:00', 100, 'Début février');
+      INSERT INTO site_treasury_movements(site_id,id,kind,debit,credit,amount,occurred_at,created_by)
+      SELECT 1, ('aaaaaaaa-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid, 'transfer', 'cash', 'bank', 1,
+        '2024-02-03T12:00:00Z', 'fixture'
+      FROM generate_series(1, ${treasuryPageSize + 2}) i;
+      INSERT INTO site_treasury_movements(site_id,id,kind,debit,credit,amount,occurred_at,created_by)
+      VALUES (1,'aaaaaaaa-1000-0000-0000-000000000000','transfer','mobile','bank',1,'2024-02-02T12:00:00Z','fixture');
+    `);
+    const getHistory = async (query: string): Promise<TreasuryReport> => {
+      const response = await request(`/1?${query}`);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const january = await getHistory("month=2024-01&kind=expense&filter=unallocated");
+    const february = await getHistory("month=2024-02&kind=expense&filter=unallocated");
+    assert.deepEqual(january.entries.map(entry => entry.sourceId), [3]);
+    assert.deepEqual(february.entries.map(entry => entry.sourceId), [4]);
+    assert.equal(february.unallocated.count, 1);
+    const assignedOnly = await getHistory("month=2024-02&kind=expense&account=cash");
+    assert.equal(assignedOnly.entries.length, 0);
+    assert.equal(assignedOnly.unallocated.count, 1, "the shortcut clears the account filter");
+
+    const transfers = "month=2024-02&kind=transfer";
+    const cashFirst = await getHistory(`${transfers}&account=cash`);
+    const cashNext = await getHistory(`${transfers}&account=cash&offset=${treasuryPageSize}`);
+    const bankNext = await getHistory(`${transfers}&account=bank&offset=${treasuryPageSize}`);
+    assert.equal(cashFirst.entries.length, treasuryPageSize);
+    assert.equal(cashFirst.hasMore, true);
+    assert.equal(cashNext.entries.length, 2);
+    assert.equal(cashNext.hasMore, false);
+    assert.equal(bankNext.entries.length, 3);
+    assert.equal(bankNext.entries.at(-1)?.debit, "mobile");
+    const cashIds = [...cashFirst.entries, ...cashNext.entries].map(entry => entry.id);
+    assert.equal(new Set(cashIds).size, cashIds.length);
+    assert.equal(cashFirst.unallocated.count, 0);
+    assert.equal(cashNext.balance, final.balance);
+    const entireHistory = await getHistory("filter=all");
+    assert.deepEqual(cashNext.accounts, entireHistory.accounts, "history filters do not change balances");
+    for (const query of ["month=2024-13", "month=2024-2", "account=other-site", "kind=income"]) {
+      assert.equal((await request(`/1?${query}`)).status, 400);
+    }
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await db.close();
