@@ -18,7 +18,7 @@ const { PGlite } = await import("@electric-sql/pglite");
 const ledgerDb = new PGlite();
 try {
   await ledgerDb.exec(`
-    CREATE TABLE orders (id int, site_id int, customer_id int, created_at timestamptz, payment_status text, order_reference varchar(32));
+    CREATE TABLE orders (id int, site_id int, customer_id int, created_at timestamptz, payment_status text, order_reference varchar(32), status text NOT NULL DEFAULT 'received');
     CREATE TABLE payments (id int, order_id int, amount numeric, method text, reference text, date timestamp, collected_by_employee_id int);
     CREATE TABLE customers (id int, name text, phone text);
     CREATE TABLE sites (id int, name text);
@@ -44,15 +44,18 @@ try {
     const { text, values } = ledgerPage(filter, page);
     return (await ledgerDb.query<any>(text, values)).rows[0];
   };
+  const noExclusions = { cancelledAmount: 0, cancelledCount: 0, creditAmount: 0, creditCount: 0 };
   const both = await query(ledgerQuery([1], null, october, {}));
   assert.deepEqual(both.payments.map((row: any) => row.orderNumber), ["2", "2"]);
   assert.deepEqual(both.payments.map((row: any) => row.orderId), [50, 50]);
-  assert.deepEqual(both.totals, { count: 2, amount: 2000, byMethod: { Cash: 500, "Bank Transfer": 1500 } });
+  assert.deepEqual(both.totals, { ...noExclusions, count: 2, amount: 2000, revenue: 2000, byMethod: { Cash: 500, "Bank Transfer": 1500 } });
   const filtered = await query(ledgerQuery([1], "qa-user", october, { method: "Bank Transfer" }));
   assert.equal(filtered.totals.count, 1);
   assert.equal(filtered.payments[0].orderNumber, "2");
   assert.equal((await query(ledgerQuery([1], "other", october, {}))).totals.count, 0);
-  assert.equal((await query(ledgerQuery([], null, october, {}))).totals.amount, 0);
+  assert.deepEqual((await query(ledgerQuery([], null, october, {}))).totals, {
+    ...noExclusions, count: 0, amount: 0, revenue: 0, byMethod: {},
+  });
   const later = await query(ledgerQuery([1], null, { ...october, from: "2026-11-01", to: "2026-11-30" }, {}));
   assert.equal(later.payments[0].orderNumber, "3");
   await ledgerDb.exec("UPDATE orders SET order_reference='LP-26-7K4M9AA' WHERE id=50");
@@ -82,9 +85,9 @@ try {
   const local = await query(douala);
   assert.equal(local.totals.amount, 100);
   assert.equal(new Date(local.payments[0].date).toISOString(), "2026-12-17T23:30:00.000Z");
-  const csv = async (filter: ReturnType<typeof ledgerQuery>) => {
+  const csv = async (filter: ReturnType<typeof ledgerQuery>, lang: "fr" | "en" | "pt" = "fr") => {
     let text = "";
-    for await (const chunk of ledgerCsv(db, filter, zone, "fr")) text += chunk;
+    for await (const chunk of ledgerCsv(db, filter, zone, lang)) text += chunk;
     return text.trim().split("\r\n");
   };
   assert.match((await csv(douala))[1], /2026-12-18 00:30:00.*"'=1\+1"/);
@@ -97,7 +100,7 @@ try {
   const large = ledgerQuery([1], "qa-user", { ...day, from: "2026-12-21", to: "2026-12-21" }, {});
   const first = await query(large);
   const last = await query(large, 101);
-  assert.deepEqual(first.totals, { count: 5010, amount: 5010, byMethod: { Cash: 5010 } });
+  assert.deepEqual(first.totals, { ...noExclusions, count: 5010, amount: 5010, revenue: 5010, byMethod: { Cash: 5010 } });
   assert.deepEqual(last.totals, first.totals);
   assert.equal(first.payments.length, 50);
   assert.equal(last.payments.length, 10);
@@ -106,7 +109,55 @@ try {
   const lines = await csv(large);
   assert.equal(lines.length, 5011);
   assert.equal(new Set(lines).size, 5011);
-  console.log("Payment ledger: roles, sites, numbering, Douala boundaries, 5,010 payments and CSV passed");
+  // An already collected payment stays in the journal after cancellation,
+  // even if the order was only partially paid. A pending request still counts.
+  await ledgerDb.exec(`
+    INSERT INTO orders VALUES
+      (60,1,1,'2026-12-01','partial','CANCEL-60','cancelled'),
+      (61,1,1,'2026-12-01','paid','PENDING-61','cancellation_requested');
+    INSERT INTO payments VALUES
+      (10,60,500,'Cash',NULL,'2026-12-01 08:00',1),
+      (11,61,142550,'Cash',NULL,'2026-12-01 09:00',1),
+      (12,99,5000,'Cash',NULL,'2026-12-01 10:00',1);
+  `);
+  const selection = ledgerQuery([1], "qa-user", period, {});
+  const journal = await query(selection);
+  assert.deepEqual(journal.totals, {
+    ...noExclusions, count: 2, amount: 143050, cancelledCount: 1, cancelledAmount: 500,
+    revenue: 142550, byMethod: { Cash: 143050 },
+  });
+  assert.deepEqual(journal.payments.map((p: any) => [p.paymentStatus, p.revenueCategory]),
+    [["paid", "revenue"], ["partial", "cancelled"]]);
+  const exported = await csv(selection);
+  assert.match(exported[1], /"142550","Inclus dans le chiffre d’affaires","142550"$/);
+  assert.match(exported[2], /"Partiel","QA employee","500","Commande annulée","0"$/);
+  assert.match((await csv(selection, "en"))[2], /"Cancelled order","0"$/);
+  assert.match((await csv(selection, "pt"))[2], /"Pedido cancelado","0"$/);
+
+  // Credits on cancelled orders must not be subtracted twice.
+  await ledgerDb.exec(`INSERT INTO payments VALUES
+    (13,60,200,'Client Credit',NULL,'2026-12-01 11:00',1),
+    (14,61,1000,'Client Credit',NULL,'2026-12-01 12:00',1);`);
+  const mixed = await query(selection);
+  assert.deepEqual(mixed.totals, {
+    count: 4, amount: 144250, cancelledCount: 2, cancelledAmount: 700, creditCount: 1,
+    creditAmount: 1000, revenue: 142550, byMethod: { Cash: 143050, "Client Credit": 1200 },
+  });
+  assert.match((await csv(selection))[1], /"1000","Avoir client","0"$/);
+  const onlyCancelled = await query(ledgerQuery([1], null, period, { search: "CANCEL-60", method: "Cash" }));
+  assert.deepEqual(onlyCancelled.totals, {
+    ...noExclusions, count: 1, amount: 500, cancelledCount: 1, cancelledAmount: 500,
+    revenue: 0, byMethod: { Cash: 500 },
+  });
+  assert.equal((await query(ledgerQuery([1], "other", period, {}))).totals.cancelledAmount, 0);
+
+  // The only cancelled payment is on the last page, but affects all totals.
+  await ledgerDb.exec("UPDATE payments SET order_id = 60 WHERE id = 101");
+  const updated = await query(large);
+  assert.equal(updated.totals.revenue, 5009);
+  assert.equal(updated.totals.cancelledAmount, 1);
+  assert.deepEqual(updated.totals, (await query(large, 101)).totals);
+  console.log("Payment ledger: scope, numbering, Douala, pagination, cancellations, credits and CSV passed");
 } finally {
   await ledgerDb.close();
 }
