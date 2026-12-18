@@ -165,7 +165,7 @@ export interface IStorage {
   getStatsBySite(siteId: number | number[] | null): Promise<{ totalOrders: number; totalRevenue: number; pendingOrders: number; activeCustomers: number }>;
   backfillNullSiteIds(): Promise<void>;
 
-  getDashboardData(siteId?: number | number[] | null, allSites?: boolean, timeZone?: string): Promise<any>;
+  getDashboardData(siteId?: number | number[] | null, allSites?: boolean, timeZone?: string, ownerView?: boolean): Promise<any>;
   getAnalyticsKpis(period: string, siteId: number | number[] | null): Promise<any>;
   getWasteAlerts(siteId: number | number[] | null, timeZone?: string): Promise<any[]>;
   getPerformanceScore(siteId: number | number[] | null): Promise<any>;
@@ -1237,7 +1237,7 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getDashboardData(siteId?: number | number[] | null, allSites?: boolean, requestedTimeZone: string = "UTC") {
+  async getDashboardData(siteId?: number | number[] | null, allSites?: boolean, requestedTimeZone: string = "UTC", ownerView = false) {
     const scope = siteId ?? null;
     const now = new Date();
     const timeZone = validReportingTimeZone(requestedTimeZone);
@@ -1281,21 +1281,46 @@ export class DatabaseStorage implements IStorage {
       else if (s.status === "delivered") ordersByStatus.delivered = Number(s.count);
     }
 
-    // One grouped read instead of 30 sequential queries on every refresh.
+    // One calendar for the chart, agency shares and previous period. Keep the
+    // original 30-day series for existing consumers, including staff dashboards.
     const firstDay = shiftReportingDate(today, -29);
-    const historyStart = reportingDateRange(firstDay, firstDay, timeZone).start;
+    const historyStart = reportingDateRange(ownerView ? shiftReportingDate(today, -59) : firstDay, today, timeZone).start;
     const dailyRows = await db.select({
       day: sql<string>`to_char(${payments.date} AT TIME ZONE 'UTC' AT TIME ZONE ${timeZone}, 'YYYY-MM-DD')`,
+      siteId: orders.siteId,
       amount: sql<string>`SUM(${payments.amount})`,
     }).from(payments).innerJoin(orders, eq(payments.orderId, orders.id))
       .where(and(siteWhere, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit"),
         financialRange(payments.date, historyStart, todayEnd)))
-      .groupBy(sql`1`);
-    const dailyTotals = new Map(dailyRows.map(row => [row.day, Number(row.amount)]));
+      .groupBy(sql`1`, orders.siteId);
+    const dailyTotals = new Map<string, number>();
+    for (const row of dailyRows) dailyTotals.set(row.day, (dailyTotals.get(row.day) ?? 0) + Number(row.amount));
     const revenueByDay = Array.from({ length: 30 }, (_, i) => {
       const date = shiftReportingDate(firstDay, i);
       return { date, value: dailyTotals.get(date) ?? 0 };
     });
+
+    let ownerOverview;
+    if (ownerView) {
+      const [costs, [due]] = await Promise.all([
+        db.select({
+          day: sql<string>`to_char(${expenditures.date} AT TIME ZONE 'UTC' AT TIME ZONE ${timeZone}, 'YYYY-MM-DD')`,
+          amount: sql<string>`sum(${expenditures.amount})`,
+        }).from(expenditures).where(and(expSiteWhere, financialRange(expenditures.date, historyStart, todayEnd))).groupBy(sql`1`),
+        // Client credit settles debt even though it isn't new revenue.
+        db.select({
+          amount: sql<string>`coalesce(sum(balance), 0)`,
+          count: sql<number>`count(*) filter (where balance > 0)::int`,
+          late: sql<number>`count(*) filter (where overdue)::int`,
+        }).from(db.select({
+          overdue: sql<boolean>`${orders.status} <> 'delivered' and ${orders.pickupDate}::date < ${today}::date`.as("overdue"),
+          balance: sql<string>`greatest(${orders.totalAmount} - coalesce(sum(${payments.amount}), 0), 0)`.as("balance"),
+        }).from(orders).leftJoin(payments, eq(payments.orderId, orders.id))
+          .where(and(siteWhere, ne(orders.status, "cancelled"), ne(orders.status, "cancellation_requested")))
+          .groupBy(orders.id).as("due")),
+      ]);
+      ownerOverview = { receipts: dailyRows, costs, due: {count: due.count, amount: due.amount}, late: due.late };
+    }
     const kgByDay = revenueByDay.map(({ date }) => ({ date, value: 0 }));
 
     const costPerKg = monthRevenue > 0 ? monthExpenses / Math.max(monthOrders, 1) : 0;
@@ -1348,7 +1373,7 @@ export class DatabaseStorage implements IStorage {
       weekOrders, weekRevenue, weekStartDate, reportingDate: today,
       monthKg: 0, monthOrders, monthRevenue, monthExpenses,
       profit, costPerKg, profitPerKg, dailyTarget, targetAchievement,
-      ordersByStatus, revenueByDay, kgByDay, alerts,
+      ordersByStatus, revenueByDay, kgByDay, alerts, ownerOverview,
       readyForPickup,
       isAllSites: allSites ?? false,
       siteCount: sitesOverview.length,

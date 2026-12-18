@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { Loader2, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useEffect, lazy, Suspense } from "react";
-import LayoutShell from "@/components/layout-shell";
+import LayoutShell, { ToolsPage } from "@/components/layout-shell";
 import { WhatsAppLauncherProvider } from "@/components/whatsapp-launcher";
 import Dashboard from "@/pages/dashboard";
 import MarketingMeasurement from "@/components/marketing-measurement";
@@ -223,6 +223,7 @@ function Router() {
         <Route path="/">
           <RootRoute />
         </Route>
+        <Route path="/tools"><ProtectedRoute component={ToolsPage} /></Route>
         <Route path="/dashboard">
           <ProtectedRoute component={Dashboard} page="dashboard" />
         </Route>

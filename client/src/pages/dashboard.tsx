@@ -1,3 +1,4 @@
+import { OwnerDashboard } from "@/components/owner-overview";
 import { FinancialRefresh } from "@/components/financial-refresh";
 import { financialRefresh } from "@/lib/financial-queries";
 import { CustomerFollowUpNotice } from "@/components/customer-follow-up-notice";
@@ -131,6 +132,15 @@ export default function Dashboard() {
 
   if (statsQuery.isLoading || dashboard.isLoading) return <DashboardSkeleton />;
 
+  const overview = isOwner && !historical && dashData?.reportingDate && dashData.ownerOverview;
+  const overviewSites = currentSite ? [currentSite] : sitesOverview;
+  const refresh = {
+    updatedAt: Math.min(...indicators.map(query => query.dataUpdatedAt)),
+    timeZone: dashData?.timeZone,
+    busy: indicators.some(query => query.isFetching),
+    failed: indicators.some(query => query.isError),
+    refresh: () => indicators.forEach(query => void query.refetch()),
+  };
   const alerts = dashData?.alerts || [];
   const monthProfit = (dashData?.monthRevenue || 0) - (dashData?.monthExpenses || 0);
   const ordersByStatus = dashData?.ordersByStatus;
@@ -140,6 +150,11 @@ export default function Dashboard() {
   return (
     <div className="space-y-5 page-fade-in" data-testid="dashboard-global-redesign">
 
+      {overview && (
+        <OwnerDashboard key={JSON.stringify(scope)} data={overview} today={dashData.reportingDate}
+          sites={overviewSites} refresh={refresh} />
+      )}
+      {!overview && <>
       {/* Header */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#082D5B]/10 bg-card p-4 shadow-[0_1px_3px_rgba(8,45,91,0.05)] sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -158,6 +173,8 @@ export default function Dashboard() {
         )}
       </div>
 
+      </>}
+      {overview && <h2 className="border-t pt-5 text-xl font-bold text-foreground">{t("owner_summary")}</h2>}
       {/* Operations command strip */}
       <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 rounded-xl border border-[#082D5B]/10 bg-card p-1.5 shadow-[0_1px_2px_rgba(8,45,91,0.04)] sm:max-w-3xl sm:grid-cols-4">
         <Link href="/orders?create=true" className="contents">
@@ -187,7 +204,7 @@ export default function Dashboard() {
       </div>
 
       {/* All-sites banner */}
-      {isAllSitesMode && (
+      {!overview && isAllSitesMode && (
         <div className="flex items-center gap-3 px-3.5 py-2 rounded-lg bg-primary/5 border border-primary/15" data-testid="banner-all-sites">
           <Building2 className="w-4 h-4 text-primary flex-shrink-0" />
           <p className="text-sm font-medium text-foreground">{t('all_sites_view')}</p>
@@ -196,13 +213,8 @@ export default function Dashboard() {
         </div>
       )}
 
-      <FinancialRefresh
-        updatedAt={Math.min(...indicators.map(query => query.dataUpdatedAt))}
-        timeZone={dashData?.timeZone}
-        busy={indicators.some(query => query.isFetching)}
-        failed={indicators.some(query => query.isError)}
-        refresh={() => indicators.forEach(query => void query.refetch())}
-      />
+      {!overview && <>
+      <FinancialRefresh {...refresh} />
       {/* Core KPI strip */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="dashboard-core-kpis">
         <MetricCard label={`${t('total_revenue')} · ${t('this_month')}`} value={dashData ? money(dashData.monthRevenue) : "—"} period={monthPeriod} icon={DollarSign} color="green" data-testid="card-month-revenue" />
@@ -210,6 +222,7 @@ export default function Dashboard() {
         <MetricCard href="/orders?status=received" label={t('pending_orders')} value={stats?.pendingOrders ?? "—"} icon={Clock} color="amber" data-testid="card-pending-orders" />
         <MetricCard href="/orders?status=ready" label={t('ready_for_pickup')} value={dashData ? readyForPickup.length : "—"} icon={Package} color="emerald" data-testid="card-ready-count" />
       </div>
+      </>}
 
       {/* Alerts */}
       {(alerts.length > 0 || churnCount > 0) && (
@@ -296,7 +309,7 @@ export default function Dashboard() {
       </div>
 
       {/* Sites overview (owner / all-sites mode) */}
-      {isAllSitesMode && sitesOverview.length > 0 && (
+      {!overview && isAllSitesMode && sitesOverview.length > 0 && (
         <Card className="border-border/50" data-testid="card-sites-overview">
           <CardHeader className="pb-2 pt-4 px-4">
             <div className="flex items-center justify-between">

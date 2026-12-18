@@ -640,6 +640,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
         ? authorizedSiteIds[0] : null;
     }
     if (sessionSite !== currentSiteId) req.session.currentSiteId = currentSiteId;
+    req.isOrganisationOwner = isOrganisationOwner;
     req.siteId = currentSiteId ?? null;
     req.organisationId = user?.organisationId ?? null;
     req.assignedStaffSiteIds = user?.userType === "staff" ? authorizedSiteIds : undefined;

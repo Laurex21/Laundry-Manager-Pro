@@ -26,6 +26,7 @@ try {
       (1,1,'received','2026-10-31 23:05',7000,1),(2,1,'received','2026-11-01 08:00',5000,1),
       (3,1,'cancelled','2026-11-01 08:00',9000,1),(4,1,'delivered','2026-10-15',14000,1),
       (5,2,'received','2026-11-01 08:00',8000,2);
+    UPDATE orders SET pickup_date='2026-10-31' WHERE id IN (2,3,4,5);
     INSERT INTO payments(order_id,amount,method,date,collected_by_employee_id) VALUES
       (4,14000,'Cash','2026-10-31 23:01',1),(1,4000,'Cash','2026-11-01 08:01',NULL),
       (1,3500,'Client Credit','2026-11-01 08:02',1),(3,9000,'Cash','2026-11-01 08:03',1),
@@ -41,6 +42,15 @@ try {
   const zone = "Africa/Douala";
   const { start, end, startDay, endDay } = decisionRange("month", now, zone);
   const dashboard = await storage.getDashboardData([1], false, zone);
+  assert.equal(dashboard.ownerOverview, undefined);
+  const owner = await storage.getDashboardData([1], false, zone, true);
+  assert.equal(Number(owner.ownerOverview!.due.amount), 5000);
+  assert.equal(owner.ownerOverview!.due.count, 1);
+  assert.equal(owner.ownerOverview!.late, 1);
+  assert.equal(Number(owner.ownerOverview!.costs[0].amount), 10000);
+  assert.equal(owner.ownerOverview!.costs[0].day, "2026-11-01");
+  assert.equal(Number(owner.ownerOverview!.receipts.find(r => r.day === "2026-11-01")?.amount), 18000);
+  assert.ok(owner.ownerOverview!.receipts.every(r => r.siteId === 1));
   assert.equal(dashboard.reportingDate, "2026-11-01");
   assert.equal(dashboard.todayRevenue, 18000);
   assert.equal(dashboard.monthRevenue, 18000);
