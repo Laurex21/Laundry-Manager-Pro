@@ -40,6 +40,17 @@ for (const width of [undefined, 80] as const) {
   assert.doesNotMatch(limited, /Situation de l’abonnement|Solde de votre abonnement|QR membre|XP-276|675088116/);
 }
 
+for (const width of [undefined, 58, 80] as const) {
+  const cancelled = generateSubscriberReceiptHTML({
+    ...base, order: { ...base.order, status: "cancelled" },
+    coverage: { ...base.coverage, extraAmount: 1500 },
+    paymentSummary: { status: "partial", subscriptionCost: 36000, amountPaid: 10000, paymentDue: 26000 },
+  }, width);
+  assert.match(cancelled, /COMMANDE ANNULÉE/);
+  assert.match(cancelled, /Aucun montant à régler pour cette commande/);
+  assert.doesNotMatch(cancelled, /Solde restant|Partiellement payé|Supplément à payer/);
+}
+
 const pending = generateSubscriberReceiptHTML({ ...base, paymentSummary: { status: "pending" } }, 58);
 assert.match(pending, /En attente/);
 

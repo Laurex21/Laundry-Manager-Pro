@@ -28,7 +28,7 @@ assert.equal(receiptQuantity('2.125000','fr'), '2,125');
 assert.equal(receiptQuantity('2.125000','en'), '2.125');
 assert.equal(receiptQuantity('0.000001','fr'), '0,000001');
 assert.equal(receiptQuantity('0.000000','fr'), '0');
-const { downloadRecordedPaymentReceipt, generateDepositReceipt, generatePaymentReceipt } = await import('../../client/src/lib/receipt');
+const { downloadRecordedPaymentReceipt, generateDepositReceipt, generatePaymentReceipt, generateThermalDepositReceipt, generateThermalPaymentReceipt } = await import('../../client/src/lib/receipt');
 const { DEFAULT_SETTINGS, receiptSettingsForOrder } = await import('../../client/src/lib/receipt-settings');
 const xpressSite = { id: 14, name: 'Xpress 0' };
 const otherSite = { id: 15, name: 'Autre agence' };
@@ -68,6 +68,7 @@ try {
 
   const order = {
     id: 42,
+    status: 'received',
     orderReference: 'LP-26-3429JM2',
     siteId: 14,
     customer: { name: 'Client fictif' },
@@ -98,6 +99,44 @@ try {
   assert.match(receiptHtml, /Méthode: Virement bancaire/);
   assert.match(receiptHtml, /Réf : VIR-101/);
   assert.match(receiptHtml, /ENTIÈREMENT PAYÉ/);
+  assert.doesNotMatch(receiptHtml, /COMMANDE ANNULÉE/);
+  downloadRecordedPaymentReceipt({ ...order, status: 'cancellation_requested' }, 100, 'FCFA ', englishSettings, 'html');
+  assert.match(receiptHtml, /Solde dû/);
+  assert.doesNotMatch(receiptHtml, /COMMANDE ANNULÉE/);
+
+  const cancelled = {
+    ...order, status: 'cancelled', paymentStatus: 'partial', totalAmount: '10500',
+    items: [{quantity: 7, priceAtOrder: '1500', service: { name: 'Lavage', unit: 'kg' }}],
+    payments: [{ ...order.payments[0], amount: '500' }],
+  };
+  const payment = { ...cancelled.payments[0], newStatus: 'partial', orderStatus: cancelled.status };
+  const settings = { ...englishSettings, receiptLanguage: 'fr', showPickupDate: true, showPaymentHistory: true };
+  function checkCancellation() {
+    assert.equal(receiptHtml.match(/COMMANDE ANNULÉE/g)?.length, 1);
+    assert.match(receiptHtml, /Aucun montant à régler pour cette commande\./);
+    assert.doesNotMatch(receiptHtml, /Solde dû|Solde restant|PARTIEL|IMPAYÉ|ENTIÈREMENT PAYÉ|Retrait prévu|BALANCE DUE|PAID IN FULL|REMBOURSÉ/);
+    assert.match(receiptHtml, /LP-26-3429JM2/);
+    receiptHtml = '';
+  }
+  downloadRecordedPaymentReceipt(cancelled, 100, 'FCFA ', settings, 'html');
+  assert.match(receiptHtml, /Paiement n° 100/);
+  assert.match(receiptHtml, /Historique des paiements[^]*FCFA 500\.00/);
+  assert.doesNotMatch(receiptHtml, /FCFA 10000\.00/);
+  checkCancellation();
+  downloadRecordedPaymentReceipt({ ...order, status: 'cancelled' }, 101, 'FCFA ', settings, 'html');
+  assert.match(receiptHtml, /VIR-101/);
+  checkCancellation();
+  await generateDepositReceipt(cancelled, 'FCFA ', settings, 'html');
+  assert.match(receiptHtml, /FCFA 500\.00/);
+  checkCancellation();
+  const printWindow = { document: { open() {}, write(value: string) { receiptHtml = value; }, close() {}, getElementById: () => null }, focus() {} } as unknown as Window;
+  generateThermalDepositReceipt(cancelled, 'FCFA ', settings, printWindow);
+  checkCancellation();
+  generateThermalPaymentReceipt(cancelled.orderReference!, {}, cancelled.items, [], payment, cancelled.payments, order.entryDate!, 0, 'FCFA ', settings, 0, printWindow);
+  checkCancellation();
+  await generatePaymentReceipt(cancelled.orderReference!, {}, cancelled.items, [], payment, cancelled.payments, order.entryDate!, '', 0, 'FCFA ', englishSettings, 0, 'html');
+  assert.match(receiptHtml, /ORDER CANCELLED/);
+  assert.doesNotMatch(receiptHtml, /Balance Due|Remaining balance|PARTIAL/);
   assert.throws(() => downloadRecordedPaymentReceipt(order, 102, 'FCFA ', englishSettings, 'html'), /Recorded payment unavailable/);
 } finally {delete (globalThis as any).__captureReceiptHtml;}
 console.log('Receipt quantities: integer and fractional precision preserved in FR/EN deposit and payment HTML.');

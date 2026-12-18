@@ -1,3 +1,5 @@
+import { cancellationBanner } from "../../shared/receipt-cancellation";
+
 function esc(value: unknown) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
@@ -19,6 +21,7 @@ function businessQr(settings: any, thermal = false) {
 
 export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80) {
   const { order, customer, subscription, plan, coverage, settings, items, garments = [], card, paymentSummary } = data;
+  const cancelled = order.status === "cancelled";
   const thermal = !!thermalWidth;
   const width = thermal ? `${thermalWidth}mm` : "210mm";
   const receiptNumber = order.orderReference ?? order.orderNumber ?? order.id;
@@ -68,11 +71,12 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   <header>
   ${settings?.logoBase64 && !thermal ? `<img src="${esc(settings.logoBase64)}" alt="" style="max-height:48px">` : ""}
   <h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="member-badge">★ REÇU MEMBRE ${esc(plan.name).toUpperCase()}</div>${data.orderOnly ? "" : `<div>#${esc(subscription.membershipNumber)}</div>`}${qr}<div>Reçu #${esc(receiptNumber)} · ${new Date(order.createdAt || order.entryDate).toLocaleString("fr-FR")}</div></header>
+  ${cancelled ? cancellationBanner("fr", thermal) : ""}
   <section class="customer"><strong>${esc(customer.name)}</strong><br>${esc(customer.phone)}</section>
-  ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div><div class="billing-row"><span>Solde restant</span><strong>${money(paymentDue)}</strong></div><div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
+  ${data.orderOnly || cancelled ? "" : `<section class="section"><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div><div class="billing-row"><span>Solde restant</span><strong>${money(paymentDue)}</strong></div><div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
   <section class="section"><h2 class="section-title">Services pris en charge</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
   ${garmentRows ? `<section class="section"><h2 class="section-title">Vêtements enregistrés</h2><table><thead><tr><th>Article</th><th class="qty">Pièces</th></tr></thead><tbody>${garmentRows}</tbody></table></section>` : ""}
-  ${coverageStatus}
+  ${cancelled ? "" : coverageStatus}
   <section class="section"><h2 class="section-title">Cette commande</h2><div class="usage">${number(coverage.piecesConsumed)} pièces${Number(coverage.kgConsumed || 0) > 0 ? ` · ${number(coverage.kgConsumed)} kg` : ""}</div></section>
   ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Utilisation cumulée</h2>${thermal ? "" : `<div class="progress"><span></span></div>`}<div>Niveau le plus élevé : ${number(primaryRate)} %</div><div style="margin-top:7px">${rateRows || "Non applicable"}</div>${usageWarning}</section>`}
   ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Solde de votre abonnement</h2><div class="stats"><div class="stat"><strong>${subscription.remainingPieces ?? "—"}</strong>pièces restantes</div><div class="stat"><strong>${subscription.remainingOrders ?? "—"}</strong>commandes restantes</div><div class="stat"><strong>${esc(subscription.renewalDate || subscription.expiryDate)}</strong>renouvellement</div></div></section>`}

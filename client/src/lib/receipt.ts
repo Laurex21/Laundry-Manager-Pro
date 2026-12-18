@@ -1,3 +1,4 @@
+import { cancellationBanner } from "@shared/receipt-cancellation";
 import { safeReceiptDocument } from "./receipt-safety";
 import { receiptQuantity } from "./receipt-quantity";
 import { downloadReceiptDocument, type ReceiptFormat } from "./receipt-export";
@@ -208,7 +209,7 @@ function buildPaymentHistoryLines(payments: any[], orderTotal: number, symbol: s
   });
 }
 
-function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: string, lang: string, fallbackDate?: string): string {
+function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: string, lang: string, fallbackDate: string | undefined, cancelled: boolean): string {
   let paidSoFar = 0;
   return chronologicalPayments(payments).map((payment: any) => {
     const amount = Number(payment.amount || 0);
@@ -220,10 +221,10 @@ function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: st
         <span>${formatReceiptDateTime(payment.date || fallbackDate, lang)} &bull; ${escapeHtml(receiptPaymentMethod(payment.method, lang))}${escapeHtml(ref)}</span>
         <span style="color:#16a34a;font-weight:600;white-space:nowrap;">${symbol}${amount.toFixed(2)}</span>
       </div>
-      <div style="display:flex;justify-content:space-between;gap:12px;margin-top:3px;font-size:11px;font-weight:700;color:${remaining > 0 ? "#dc2626" : "#16a34a"};">
+      ${cancelled ? "" : `<div style="display:flex;justify-content:space-between;gap:12px;margin-top:3px;font-size:11px;font-weight:700;color:${remaining > 0 ? "#dc2626" : "#16a34a"};">
         <span>${label("Remaining balance", "Solde restant", lang)}</span>
         <span>${remaining > 0 ? `${symbol}${remaining.toFixed(2)}` : label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span>
-      </div>
+      </div>`}
     </div>`;
   }).join("");
 }
@@ -356,6 +357,7 @@ function buildThermalReceiptHtml(args: {
   orderTotal: number;
   paymentsRestricted?: boolean;
   totalPaid: number;
+  cancelled: boolean;
   balance: number;
   symbol: string;
   footerNote: string;
@@ -449,6 +451,7 @@ function buildThermalReceiptHtml(args: {
       ${args.contactLines.slice(0, 4).map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join("")}
       <div class="title">${escapeHtml(args.title)}</div>
     </section>
+    ${args.cancelled ? cancellationBanner(args.lang, true) : ""}
     ${thermalDivider()}
     ${thermalLine(label("Order No.", "N° Commande", args.lang), `#${args.orderId}`)}
     ${thermalLine(label("Customer", "Client", args.lang), args.customerName || label("N/A", "N/D", args.lang))}
@@ -468,11 +471,11 @@ function buildThermalReceiptHtml(args: {
     ${args.pickupCost > 0 ? thermalLine(label("Transport / Delivery", "Transport / Livraison", args.lang).toUpperCase(), thermalMoney(args.pickupCost, args.symbol)) : ""}
     ${thermalLine("TOTAL", thermalMoney(args.orderTotal, args.symbol), true)}
     ${args.paymentsRestricted ? "" : thermalLine("ADVANCE PAID", thermalMoney(args.totalPaid, args.symbol), true)}
-    ${args.paymentsRestricted ? "" : thermalLine("BALANCE DUE", thermalMoney(args.balance, args.symbol), true)}
+    ${args.cancelled || args.paymentsRestricted ? "" : thermalLine("BALANCE DUE", thermalMoney(args.balance, args.symbol), true)}
     ${Number(args.creditApplied || 0) > 0 ? thermalLine(label("Customer credit used", "Avoir client utilisé", args.lang), `-${thermalMoney(args.creditApplied || 0, args.symbol)}`) : ""}
     ${Number(args.creditAdded || 0) > 0 ? thermalLine(label("Added to customer credit", "Ajouté à l'avoir client", args.lang), `+${thermalMoney(args.creditAdded || 0, args.symbol)}`) : ""}
     ${Number(args.creditBalance || 0) > 0 || Number(args.creditApplied || 0) > 0 || Number(args.creditAdded || 0) > 0 ? thermalLine(label("Available customer credit", "Avoir client disponible", args.lang), thermalMoney(args.creditBalance || 0, args.symbol), true) : ""}
-    ${paidInFull ? `<div class="paid">PAID IN FULL</div>` : ""}
+    ${!args.cancelled && paidInFull ? `<div class="paid">PAID IN FULL</div>` : ""}
     ${thermalDivider()}
     <div class="footer">${escapeHtml(args.footerNote)}</div>
     ${buildReceiptQrHtml({ ...DEFAULT_SETTINGS, receiptQrCodeBase64: args.receiptQrCodeBase64, receiptQrCodeLabel: args.receiptQrCodeLabel }, true)}
@@ -543,6 +546,7 @@ function openReceiptPrintWindow(html: string): void {
 type ReceiptAction = "download" | "print" | ReceiptFormat;
 
 export function generateDepositReceipt(order: any, symbol: string, settings: ReceiptSettings = DEFAULT_SETTINGS, action: ReceiptAction = "download") {
+  const cancelled = order.status === "cancelled";
   const lang = settings.receiptLanguage || "en";
   const displayOrderId = orderDisplayId(order);
   const customer = order.customer || {};
@@ -588,7 +592,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
   const balance = Math.max(0, orderTotal - totalPaid);
   const availableCredit = Number(customer.creditBalance || 0);
   const paymentsHtml = (order.payments || []).length
-    ? buildPaymentHistoryHtml(order.payments || [], orderTotal, symbol, lang, order.entryDate)
+    ? buildPaymentHistoryHtml(order.payments || [], orderTotal, symbol, lang, order.entryDate, cancelled)
     : `<div style="font-size:12px;color:#94a3b8;font-style:italic;">${label("No payments recorded", "Aucun paiement enregistré", lang)}</div>`;
 
   const contactLines = getReceiptContactLines(settings, displayOrderId, lang);
@@ -660,18 +664,19 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
       </div>
     </div>
 
+    ${cancelled ? cancellationBanner(lang) : ""}
     <div class="meta">
       <div class="meta-item"><div class="label">${label("Customer", "Client", lang)}</div><div class="value">${customer.name || emptyValue}</div></div>
       <div class="meta-item"><div class="label">${label("Order Date", "Date de commande", lang)}</div><div class="value">${entryDate}</div></div>
       <div class="meta-item"><div class="label">${label("Phone", "Téléphone", lang)}</div><div class="value">${customer.phone || emptyValue}</div></div>
       <div class="meta-item"><div class="label">${label("Registered by", "Enregistré par", lang)}</div><div class="value">${escapeHtml(registeredBy)}</div></div>
-      ${settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${pickupDate}</div></div>` : ""}
+      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${pickupDate}</div></div>` : ""}
     </div>
 
-    <div class="pipeline-section">
+    ${cancelled ? "" : `<div class="pipeline-section">
       <div class="section-title">${label("Order Pipeline Tracker", "Suivi du pipeline de commande", lang)}</div>
       <div style="display:flex;align-items:center;gap:0;padding:8px 0;">${pipelineHtml}</div>
-    </div>
+    </div>`}
 
     <div class="items-section">
       <div class="section-title">${label("Service Summary", "Résumé des services", lang)}</div>
@@ -701,7 +706,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
         ${pickupCost > 0 ? `<div class="summary-row"><span>${label("Transport / Delivery", "Transport / Livraison", lang)}</span><span style="color:#2563eb;">+${symbol}${pickupCost.toFixed(2)}</span></div>` : ""}
         <div class="summary-row total"><span>${label("Total Amount", "Montant total", lang)}</span><span>${symbol}${orderTotal.toFixed(2)}</span></div>
         ${totalPaid > 0 ? `<div class="summary-row" style="margin-top:6px;"><span>${label("Advance Payment", "Acompte versé", lang)} <span style="font-size:10px;background:#dcfce7;color:#16a34a;padding:2px 7px;border-radius:20px;font-weight:700;margin-left:4px;">${label("PAID", "PAYÉ", lang)}</span></span><span style="color:#16a34a;font-weight:600;">-${symbol}${totalPaid.toFixed(2)}</span></div>` : ""}
-        ${!order.paymentsRestricted && balance > 0
+        ${cancelled ? "" : !order.paymentsRestricted && balance > 0
           ? `<div class="summary-row" style="border-top:2px solid #fca5a5;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#dc2626;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#dc2626;font-weight:700;font-size:15px;">${symbol}${balance.toFixed(2)}</span></div>`
           : totalPaid > 0 ? `<div class="summary-row" style="border-top:2px solid #86efac;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#16a34a;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#16a34a;font-weight:700;">${label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span></div>` : ""}
         ${availableCredit > 0 ? `<div class="summary-row" style="border-top:1px solid #a7f3d0;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#047857;">${label("Available customer credit (not applied)", "Avoir client disponible (non utilisé)", lang)}</span><span style="color:#047857;font-weight:700;">${symbol}${availableCredit.toFixed(2)}</span></div>` : ""}
@@ -713,9 +718,9 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
       <div class="section-title">${label("Payment Records", "Historique des paiements", lang)}</div>
       <div class="payment-box">
         ${paymentsHtml}
-        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+        ${cancelled ? "" : `<div style="margin-top:12px;display:flex;justify-content:flex-end;">
           <span style="display:inline-block;padding:6px 16px;border-radius:20px;font-size:12px;font-weight:700;background:${statusBg};color:${statusColor};">${statusLabel}</span>
-        </div>
+        </div>`}
       </div>
     </div>` : ""}
 
@@ -760,6 +765,7 @@ export function generateThermalDepositReceipt(order: any, symbol: string, settin
   const balance = Math.max(0, orderTotal - totalPaid);
   const availableCredit = Number(customer.creditBalance || 0);
   const html = buildThermalReceiptHtml({
+    cancelled: order.status === "cancelled",
     title: label("Thermal Receipt", "Ticket thermique", lang),
     orderId: displayOrderId,
     businessName: settings.businessName,
@@ -795,12 +801,26 @@ export function printDepositReceipt(order: any, symbol: string, settings: Receip
   generateThermalDepositReceipt(order, symbol, settings);
 }
 
+type ReceiptPayment = {
+  amount: string;
+  method: string;
+  date: string;
+  newStatus: string;
+  orderStatus?: string;
+  agentName?: string;
+  creditApplied?: string;
+  creditAdded?: string;
+  creditBalance?: string;
+  amountReceived?: string;
+  changeReturned?: string;
+};
+
 export function generateThermalPaymentReceipt(
   orderId: number | string,
   customer: any,
   items: any[],
   garments: any[],
-  payment: { amount: string; method: string; date: string; newStatus: string; agentName?: string; creditApplied?: string; creditAdded?: string; creditBalance?: string; amountReceived?: string; changeReturned?: string },
+  payment: ReceiptPayment,
   allPayments: any[],
   entryDate: string,
   discount: number,
@@ -818,6 +838,7 @@ export function generateThermalPaymentReceipt(
     : currentPaymentAmount;
   const balance = Math.max(0, orderTotal - totalPaid);
   const html = buildThermalReceiptHtml({
+    cancelled: payment.orderStatus === "cancelled",
     title: label("Thermal Payment Receipt", "Ticket paiement thermique", lang),
     orderId,
     businessName: settings.businessName,
@@ -858,7 +879,7 @@ type RecordedPayment = Pick<PaymentWithEmployee, "id" | "orderId" | "amount" | "
 };
 
 export type PaymentReceiptOrder = Pick<OrderWithDetails,
-  "id" | "siteId" | "orderReference" | "customer" | "items" | "garmentItems" | "discount" | "pickupCost" | "totalAmount"
+  "id" | "siteId" | "status" | "orderReference" | "customer" | "items" | "garmentItems" | "discount" | "pickupCost" | "totalAmount"
 > & {
   orderNumber?: number | string;
   entryDate: string | null;
@@ -883,7 +904,7 @@ export function downloadRecordedPaymentReceipt(
 
   return generatePaymentReceipt(
     orderDisplayId(order), order.customer, order.items, order.garmentItems,
-    { amount: payment.amount, method: payment.method, date: payment.date, newStatus, agentName: payment.collectedByEmployee?.name },
+    { amount: payment.amount, method: payment.method, date: payment.date, newStatus, orderStatus: order.status, agentName: payment.collectedByEmployee?.name },
     paymentsThroughSelection, order.entryDate || payment.date, order.pickupDate || "", Number(order.discount || 0),
     symbol, { ...settings, receiptLanguage: "fr" }, Number(order.pickupCost || 0), format, undefined,
     { paymentId, orderTotal: order.totalAmount },
@@ -895,7 +916,7 @@ export function generatePaymentReceipt(
   customer: any,
   items: any[],
   garments: any[],
-  payment: { amount: string; method: string; date: string; newStatus: string; agentName?: string; creditApplied?: string; creditAdded?: string; creditBalance?: string; amountReceived?: string; changeReturned?: string },
+  payment: ReceiptPayment,
   allPayments: any[],
   entryDate: string,
   pickupDate: string,
@@ -907,6 +928,7 @@ export function generatePaymentReceipt(
   archiveIdentity?: { orderId: number; paymentId: number },
   recordedCopy?: { paymentId: number; orderTotal: string },
 ) {
+  const cancelled = payment.orderStatus === "cancelled";
   const lang = settings.receiptLanguage || "en";
   const displayEntryDate = dateOnlyParts(entryDate) ? formatReceiptDateOnly(entryDate, lang) : formatReceiptDateTime(entryDate, lang);
   const displayPickupDate = formatReceiptDateOnly(pickupDate, lang);
@@ -947,7 +969,7 @@ export function generatePaymentReceipt(
   const statusBg = payment.newStatus === "paid" ? "#dcfce7" : payment.newStatus === "partial" ? "#fef3c7" : "#fee2e2";
 
   const paymentsHistoryHtml = settings.showPaymentHistory && allPayments.length > 0
-    ? buildPaymentHistoryHtml(allPayments, orderTotal, symbol, lang, payment.date)
+    ? buildPaymentHistoryHtml(allPayments, orderTotal, symbol, lang, payment.date, cancelled)
     : "";
 
   const contactLines = getReceiptContactLines(settings, orderId, lang);
@@ -1013,12 +1035,13 @@ export function generatePaymentReceipt(
       </div>
     </div>
 
+    ${cancelled ? cancellationBanner(lang) : ""}
     <div class="meta">
       <div class="meta-item"><div class="label">${label("Customer", "Client", lang)}</div><div class="value">${escapeHtml(customer.name || emptyValue)}</div></div>
       <div class="meta-item"><div class="label">${label("Order Date", "Date de commande", lang)}</div><div class="value">${displayEntryDate}</div></div>
       <div class="meta-item"><div class="label">${label("Receipt Date", "Date du reçu", lang)}</div><div class="value">${formatReceiptDateTime(payment.date, lang)}</div></div>
       <div class="meta-item"><div class="label">${label("Payment received by", "Paiement reçu par", lang)}</div><div class="value">${escapeHtml(receivedBy)}</div></div>
-      ${settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${displayPickupDate}</div></div>` : ""}
+      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${displayPickupDate}</div></div>` : ""}
     </div>
 
     <div class="section">
@@ -1029,7 +1052,7 @@ export function generatePaymentReceipt(
             <div style="font-size:12px;color:#64748b;margin-bottom:4px;">${label("Method", "Méthode", lang)}: ${escapeHtml(receiptPaymentMethod(payment.method, lang))}</div>
             <div class="payment-amount">${symbol}${Number(payment.amount).toFixed(2)}</div>
           </div>
-          <span style="display:inline-block;padding:6px 16px;border-radius:20px;font-size:12px;font-weight:700;background:${statusBg};color:${statusColor};">${statusLabel}</span>
+          ${cancelled ? "" : `<span style="display:inline-block;padding:6px 16px;border-radius:20px;font-size:12px;font-weight:700;background:${statusBg};color:${statusColor};">${statusLabel}</span>`}
         </div>
       </div>
     </div>
@@ -1052,7 +1075,7 @@ export function generatePaymentReceipt(
         ${Number(payment.creditApplied || 0) > 0 ? `<div class="summary-row"><span>${label("Customer credit used", "Avoir client utilisé", lang)}</span><span>-${symbol}${Number(payment.creditApplied).toFixed(2)}</span></div>` : ""}
         ${Number(payment.creditAdded || 0) > 0 ? `<div class="summary-row"><span>${label("Added to customer credit", "Ajouté à l'avoir client", lang)}</span><span>+${symbol}${Number(payment.creditAdded).toFixed(2)}</span></div>` : ""}
         ${Number(payment.creditBalance || 0) > 0 || Number(payment.creditApplied || 0) > 0 || Number(payment.creditAdded || 0) > 0 ? `<div class="summary-row"><span>${label("Available customer credit", "Avoir client disponible", lang)}</span><span>${symbol}${Number(payment.creditBalance || 0).toFixed(2)}</span></div>` : ""}
-        ${remaining > 0 ? `<div class="summary-row" style="border-top:1px solid #fca5a5;margin-top:6px;padding-top:8px;"><span style="font-weight:700;color:#dc2626;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#dc2626;font-weight:700;">${symbol}${remaining.toFixed(2)}</span></div>` : `<div class="summary-row" style="border-top:1px solid #86efac;margin-top:6px;padding-top:8px;"><span style="font-weight:700;color:#16a34a;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#16a34a;font-weight:700;">${label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span></div>`}
+        ${cancelled ? "" : remaining > 0 ? `<div class="summary-row" style="border-top:1px solid #fca5a5;margin-top:6px;padding-top:8px;"><span style="font-weight:700;color:#dc2626;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#dc2626;font-weight:700;">${symbol}${remaining.toFixed(2)}</span></div>` : `<div class="summary-row" style="border-top:1px solid #86efac;margin-top:6px;padding-top:8px;"><span style="font-weight:700;color:#16a34a;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#16a34a;font-weight:700;">${label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span></div>`}
       </div>
     </div>
 

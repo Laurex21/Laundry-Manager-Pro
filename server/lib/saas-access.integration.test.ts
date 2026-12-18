@@ -1,3 +1,4 @@
+import { cancellationBanner } from '../../shared/receipt-cancellation';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createServer } from 'node:http';
@@ -82,6 +83,16 @@ try{
  assert.equal((await snapshot(limitedCopy,1,restricted)).result.html,limitedCopy);
  assert.equal((await snapshot(limitedCopy)).result.html,original);
  assert.equal((await snapshot(original,2)).status,404,'Receipt archive cannot cross organisation boundaries');
+ const cancelledHtml = `<html><body>${cancellationBanner("fr")}Copy</body></html>`;
+ assert.equal((await snapshot(cancelledHtml)).status,409,'An active order cannot archive a cancelled copy');
+ await query("UPDATE orders SET status='cancelled' WHERE id=1");
+ assert.equal((await snapshot(original)).status,409,'Reject a stale receipt showing a balance');
+ assert.equal((await snapshot(cancelledHtml)).result.html,cancelledHtml);
+ const otherCancelled = cancelledHtml.replace('Copy','Restricted copy');
+ assert.equal((await snapshot(otherCancelled)).result.html,cancelledHtml);
+ assert.equal((await snapshot(otherCancelled,1,restricted)).result.html,otherCancelled);
+ await query("UPDATE orders SET status='received' WHERE id=1");
+ assert.equal((await snapshot(original)).result.html,original,'The pre-cancellation archive is unchanged');
  assert.equal((await access('/api/receipt-snapshots','POST','owner',11)).passed,true,'Historical receipt download remains available');
  // Real signed deposit callbacks identify the invoice through metadata. They
  // reconcile the checkout, never create a second paid entitlement from a body.
