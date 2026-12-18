@@ -39,6 +39,9 @@ import type { Server } from "http";
 import { storage } from "./storage";
 import { api, errorSchemas, createOrderWithItemsSchema } from "@shared/routes";
 import { z } from "zod";
+import { pipeline } from "node:stream/promises";
+import { ledgerCsv, ledgerFilters, ledgerPage, ledgerPeriod, ledgerQuery, pageSize } from "./lib/payment-ledger";
+import { financialTimeZone } from "./lib/financial-time-zone";
 import { setupAuth, registerAuthRoutes, isAuthenticated } from "./replit_integrations/auth";
 import { registerCalculatorRoutes } from "./lib/calculator-routes";
 import { registerDiagnosticRoutes } from "./lib/diagnostic-routes";
@@ -137,6 +140,10 @@ function scopedSites(req: any): number[] {
 
 function reportingTimeZone(req: any): string {
   return validReportingTimeZone(req.get("X-Client-Timezone"));
+}
+
+function financialZone(req: any, sites = scopedSites(req)) {
+  return financialTimeZone(pool, sites, reportingTimeZone(req));
 }
 
 function orgScopedSites(req: any): number[] {
@@ -1058,50 +1065,37 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get("/api/payments/ledger", isAuthenticated, async (req: any, res) => {
-    const parsed = z.object({
-      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      siteId: z.coerce.number().int().positive().optional(),
-      method: z.string().trim().max(50).optional(),
-      search: z.string().trim().max(100).optional(),
-    }).safeParse(req.query);
+    const parsed = ledgerFilters.safeParse(req.query);
     if (!parsed.success) return res.status(400).json({ message: "Invalid payment ledger filters" });
+    const filters = parsed.data;
     const authorised = orgScopedSites(req).filter(Number.isInteger);
-    const siteIds = parsed.data.siteId ? authorised.filter((id) => id === parsed.data.siteId) : authorised;
-    if (!siteIds.length) return res.json({ payments: [], totals: { amount: 0, count: 0, byMethod: {} } });
-    const from = new Date(`${parsed.data.from}T00:00:00.000Z`);
-    const to = new Date(`${parsed.data.to}T23:59:59.999Z`);
-    if (from > to) return res.status(400).json({ message: "Start date must be before end date" });
-    const userId = (req.session as any)?.userId as string;
-    const managerOrOwner = await Promise.all(siteIds.map((siteId) => effectiveSiteRole(req, siteId))).then((roles) => roles.every((role) => role === "owner" || role === "manager"));
-    const params: any[] = [siteIds, from, to];
-    let where = `o.site_id = ANY($1::int[]) AND p.date BETWEEN $2 AND $3`;
-    if (parsed.data.method) { params.push(parsed.data.method); where += ` AND p.method = $${params.length}`; }
-    if (parsed.data.search) { params.push(`%${parsed.data.search}%`); where += ` AND (c.name ILIKE $${params.length} OR c.phone ILIKE $${params.length} OR o.order_reference ILIKE $${params.length} OR CAST(o."orderNumber" AS text) ILIKE $${params.length} OR COALESCE(p.reference, '') ILIKE $${params.length})`; }
-    if (!managerOrOwner && !req.customTeamSite) { params.push(userId); where += ` AND e.user_id = $${params.length}`; }
-    const result = await pool.query(
-      `WITH numbered_orders AS (
-         SELECT o.*, ROW_NUMBER() OVER (PARTITION BY o.site_id ORDER BY o.created_at, o.id) AS "orderNumber"
-         FROM orders o WHERE o.site_id = ANY($1::int[])
-       )
-       SELECT p.id, p.order_id AS "orderId", p.amount, p.method, p.reference, p.date,
-              o.site_id AS "siteId", o.payment_status AS "paymentStatus",
-              COALESCE(o.order_reference, o."orderNumber"::text) AS "orderNumber",
-              c.name AS "customerName", c.phone AS "customerPhone",
-              e.name AS "employeeName", s.name AS "siteName"
-       FROM payments p
-       JOIN numbered_orders o ON o.id = p.order_id
-       JOIN customers c ON c.id = o.customer_id
-       JOIN sites s ON s.id = o.site_id
-       LEFT JOIN employees e ON e.id = p.collected_by_employee_id
-       WHERE ${where}
-       ORDER BY p.date DESC, p.id DESC LIMIT 5000`,
-      params,
-    );
-    const byMethod: Record<string, number> = {};
-    let amount = 0;
-    for (const payment of result.rows) { const value = Number(payment.amount); amount += value; byMethod[payment.method] = (byMethod[payment.method] || 0) + value; }
-    res.json({ payments: result.rows, totals: { amount, count: result.rows.length, byMethod } });
+    const siteIds = authorised.filter(id => !filters.siteId || id === filters.siteId);
+    const zone = await financialZone(req, siteIds);
+    const period = ledgerPeriod(filters, zone);
+    if (period.from > period.to) return res.status(400).json({ message: "Start date must be before end date" });
+    const roles = await Promise.all(siteIds.map(id => effectiveSiteRole(req, id)));
+    const managerOrOwner = roles.every(role => role === "owner" || role === "manager");
+    const restricted = !managerOrOwner && !req.customTeamSite;
+    if (restricted && !req.session?.userId) return res.sendStatus(403);
+    const query = ledgerQuery(siteIds, restricted ? req.session.userId : null, period, filters);
+    res.set("Cache-Control", "private, no-store");
+    if (filters.format === "csv") {
+      const client = await pool.connect();
+      try {
+        res.attachment(`payments-${period.from}-${period.to}.csv`).type("text/csv");
+        await pipeline(ledgerCsv(client, query, zone, filters.lang), res);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
+          console.error("Payment CSV export failed", error);
+          if (!res.destroyed) res.destroy();
+        }
+      } finally {
+        client.release();
+      }
+      return;
+    }
+    const result = await pool.query(ledgerPage(query, filters.page));
+    res.json({ ...period, pageSize, page: filters.page, ...result.rows[0] });
   });
 
   app.get("/api/customers/:id/credit", isAuthenticated, async (req: any, res) => {
@@ -1254,12 +1248,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json({ success: true });
   });
 
+  app.get("/api/reports/calendar", isAuthenticated, async (req: any, res) => {
+    const sites = reportSiteScope(req);
+    if (sites === null) return res.status(403).json({ message: "Forbidden site" });
+    const timeZone = await financialZone(req, sites);
+    res.set("Cache-Control", "private, no-store").json({ today: reportingDateString(new Date(), timeZone), timeZone });
+  });
+
   app.get(api.performance.get.path, isAuthenticated, async (req: any, res) => {
     const reportSites = reportSiteScope(req);
     if (reportSites === null) return res.status(403).json({ message: "Forbidden site" });
     const { start, end } = req.query;
     const now = new Date();
-    const timeZone = reportingTimeZone(req);
+    const timeZone = await financialZone(req, reportSites);
     const today = reportingDateString(now, timeZone);
     const { start: startDate, end: endDate } = reportingDateRange(
       (start as string | undefined) ?? `${today.slice(0, 7)}-01`,
@@ -1276,7 +1277,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (reportSites === null) return res.status(403).json({ message: "Forbidden site" });
     const { start, end } = req.query;
     const now = new Date();
-    const timeZone = reportingTimeZone(req);
+    const timeZone = await financialZone(req, reportSites);
     const today = reportingDateString(now, timeZone);
     const { start: startDate, end: endDate } = reportingDateRange(
       (start as string | undefined) ?? `${today.slice(0, 7)}-01`,
@@ -1307,7 +1308,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         startDay > endDay || endDay.getTime() - startDay.getTime() > 366 * 86400000) {
       return res.status(400).json({ message: "Choose a valid period of at most 366 days" });
     }
-    const timeZone = reportingTimeZone(req);
+    const timeZone = await financialZone(req, reportSites);
     const { start: from, end: to } = reportingDateRange(start, end, timeZone);
     const items = await getBusinessEvolution(from, to, start, end, granularity, reportSites, timeZone);
     res.json({ start, end, granularity, items });
@@ -1320,7 +1321,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get("/api/pilotage/overview", isAuthenticated, async (req: any, res) => {
     try {
-      res.json(await getPilotageOverview(pool, scopedSites(req), new Date(), reportingTimeZone(req)));
+      res.json(await getPilotageOverview(pool, scopedSites(req), new Date(), await financialZone(req)));
     } catch (error) {
       console.error("Pilotage overview failed", error);
       res.status(500).json({ message: "Overview unavailable" });
@@ -1329,7 +1330,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get("/api/pilotage/today", isAuthenticated, async (req: any, res) => {
     const siteIds = scopedSites(req);
-    const timeZone = reportingTimeZone(req);
+    const timeZone = await financialZone(req);
     const date = reportingDateString(new Date(), timeZone);
     if (!siteIds.length) return res.json({ date, ordersCount: 0, recentOrders: [], newCustomersCount: 0, newCustomers: [], collections: 0, expenses: 0 });
     const { start, end } = reportingDateRange(date, date, timeZone);
@@ -1742,7 +1743,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/employees/performance", isAuthenticated, async (req: any, res) => {
     const period = z.enum(["day", "week", "month", "year"]).catch("month").parse(req.query.period);
     const now = new Date();
-    const range = decisionRange(period, now, reportingTimeZone(req));
+    const range = decisionRange(period, now, await financialZone(req));
     const result = await pool.query(employeePerformanceSql, [scopedSites(req), range.start, now, range.startDay, range.endDay]);
     res.json({ period, range, rows: result.rows });
   });
@@ -1945,8 +1946,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       siteId = userRow[0]?.currentSiteId ?? null;
     }
     const allSites = siteId === null || siteId === undefined;
-    const data = await storage.getDashboardData(allSites ? scopedSites(req) : (siteId as number), allSites, reportingTimeZone(req));
-    res.json(data);
+    const timeZone = await financialZone(req, allSites ? scopedSites(req) : [siteId as number]);
+    const data = await storage.getDashboardData(allSites ? scopedSites(req) : (siteId as number), allSites, timeZone);
+    res.set("Cache-Control", "private, no-store").json({ ...data, timeZone });
   });
 
   app.get("/api/analytics/kpis", isAuthenticated, async (req: any, res) => {
@@ -1961,7 +1963,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!siteIds.length) return res.json({ period, metrics: {}, stages: [], confidence: { level: "insufficient", score: 0 } });
 
     const now = new Date();
-    const timeZone = reportingTimeZone(req);
+    const timeZone = await financialZone(req);
     const { start, startDay, endDay } = decisionRange(period, now, timeZone);
     const costBasis = req.query.costBasis === "separate" ? "separate" : "included";
     const categories = (value: unknown, fallback: string[]) => typeof value === "string"
@@ -2477,7 +2479,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       return res.status(403).json({ message: "Business plan required for advanced analytics" });
     }
     const period = (req.query.period as string) || "month";
-    const data = await storage.getAdvancedAnalytics(period, scopedSites(req), planSlug, reportingTimeZone(req));
+    const data = await storage.getAdvancedAnalytics(period, scopedSites(req), planSlug, await financialZone(req));
     res.json(data);
   });
 

@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { useTranslation } from "react-i18next";
 import { accessCopy, failureKind, requireOk } from "@/lib/access-feedback";
 import { recordOnboardingAction } from "@/lib/onboarding-events";
@@ -55,7 +56,7 @@ export function useCreateOrder() {
     onSuccess: () => {
       recordOnboardingAction("order");
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      void invalidateFinancialQueries(queryClient);
       toast({ title: "Success", description: "Order created successfully" });
     },
     onError: (error) => {
@@ -101,9 +102,7 @@ export function useUpdateOrderStatus() {
       recordOnboardingAction("status");
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.orders.get.path, data.id] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/storage-occupancy"] });
+      void invalidateFinancialQueries(queryClient);
       toast({ title: copy.updated });
     },
     onError: (error) => {

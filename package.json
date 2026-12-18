@@ -39,7 +39,7 @@
     "test:payment-registration-time": "tsx server/lib/payment-registration-time.test.ts",
     "test:site-treasury": "node --import tsx --test server/lib/site-treasury.integration.test.ts",
     "test:site-investment": "node --import tsx --test server/lib/site-investment.integration.test.ts",
-    "test:reporting": "tsx server/lib/reporting-date.test.ts && node --import tsx server/lib/financial-reporting.integration.test.ts",
+    "test:reporting": "tsx server/lib/reporting-date.test.ts && node --import tsx server/lib/financial-reporting.integration.test.ts && node --import tsx client/src/lib/financial-queries.test.ts",
     "test:schema-guard": "tsx server/lib/schema-guard.test.ts",
     "test:membership-card": "tsx server/lib/membership-card-generator.test.ts",
     "test:membership-run1-run2": "tsx server/lib/membership-run1-run2.test.ts",

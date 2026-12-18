@@ -1,3 +1,4 @@
+import { financialRange } from "./financial-range";
 import { db } from "../db";
 import { expenditures, orders, payments } from "@shared/schema";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
@@ -22,8 +23,8 @@ export async function getBusinessEvolution(
     .groupBy(orders.customerId) : [];
   const paymentRows = await db.select({ date: payments.date, amount: payments.amount })
     .from(payments).innerJoin(orders, eq(payments.orderId, orders.id))
-    .where(and(siteOrders, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit"), sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`));
+    .where(and(siteOrders, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit"), financialRange(payments.date, startDate, endDate)));
   const expenseRows = await db.select({ date: expenditures.date, amount: expenditures.amount })
-    .from(expenditures).where(and(inArray(expenditures.siteId, siteIds), sql`${expenditures.date} >= ${startDate}`, sql`${expenditures.date} <= ${endDate}`));
+    .from(expenditures).where(and(inArray(expenditures.siteId, siteIds), financialRange(expenditures.date, startDate, endDate)));
   return aggregateBusinessEvolution({ startDay, endDay, granularity, timeZone, orderRows, firstOrders, paymentRows, expenseRows });
 }

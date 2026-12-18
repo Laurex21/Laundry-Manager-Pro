@@ -13,7 +13,7 @@ for (const status of ["received", "washing", "ready", "delivered"]) {
 assert.match(dashboard, /orders\?period=today/, "today order KPI must link to today's orders");
 assert.match(dashboard, /orders\?period=week/, "week order KPI must link to the current calendar week");
 assert.match(dashboard, /orders\?period=month/, "month order KPI must link to the current-month order view");
-assert.match(dashboard, /expenses\?period=\$\{format\(new Date\(\), "yyyy-MM"\)\}/, "month expenses KPI must link to the matching expense period");
+assert.match(dashboard, /expenses\?period=\$\{dashData\?\.reportingDate\?\.slice\(0, 7\)/, "month expenses KPI must link to the matching expense period");
 assert.match(orders, /new URLSearchParams\(window\.location\.search\)/, "orders must read dashboard filters from the URL");
 assert.match(orders, /o\.entryDate \|\| o\.createdAt/, "order periods must filter on the business entry date");
 assert.match(orders, /const daysSinceMonday = \(start\.getDay\(\) \+ 6\) % 7/, "the order week must start on Monday, including on Sundays");

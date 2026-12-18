@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { useAuth } from "@/hooks/use-auth";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -125,6 +126,7 @@ export default function Expenses() {
     mutationFn: (id: number) => apiRequest("DELETE", `/api/expenditures/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/expenditures"] });
+      void invalidateFinancialQueries(queryClient);
       setDeleteExpense(null);
     },
   });
@@ -378,7 +380,11 @@ function ExpenseForm({ onSuccess, expense }: { onSuccess: () => void; expense?: 
   });
   const editMutation = useMutation({
     mutationFn: (data: ExpenseFormValues) => apiRequest("PATCH", `/api/expenditures/${expense!.id}`, data),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/expenditures"] }); onSuccess(); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/expenditures"] });
+      void invalidateFinancialQueries(queryClient);
+      onSuccess();
+    },
   });
   const isPending = createPending || editMutation.isPending;
   return (

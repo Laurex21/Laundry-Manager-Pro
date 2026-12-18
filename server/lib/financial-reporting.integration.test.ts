@@ -40,6 +40,18 @@ try {
   mock.timers.enable({ apis: ["Date"], now });
   const zone = "Africa/Douala";
   const { start, end, startDay, endDay } = decisionRange("month", now, zone);
+  const dashboard = await storage.getDashboardData([1], false, zone);
+  assert.equal(dashboard.reportingDate, "2026-11-01");
+  assert.equal(dashboard.todayRevenue, 18000);
+  assert.equal(dashboard.monthRevenue, 18000);
+  assert.equal(dashboard.weekRevenue, 18300);
+  assert.equal(dashboard.monthExpenses, 10000);
+  assert.equal(dashboard.profit, 8000);
+  assert.equal(dashboard.revenueByDay.length, 30);
+  assert.deepEqual(dashboard.revenueByDay.slice(-2), [
+    { date: "2026-10-31", value: 300 }, { date: "2026-11-01", value: 18000 },
+  ]);
+  assert.equal((await storage.getStatsBySite([1])).totalRevenue, 18300);
   const report = await storage.getReportData(start, end, [1], zone);
   assert.deepEqual([report.totalOrders, report.totalRevenue, report.totalExpenses, report.netProfit], [2, 18000, 10000, 8000]);
   assert.equal(report.topCustomers[0].outstandingBalance, 5000, "An overpayment on one order cannot settle another order");
@@ -72,6 +84,13 @@ try {
   assert.equal(zero.hasCurrentData, true);
   assert.equal(zero.last30Expenses, 0);
   assert.equal(zero.hasPreviousData, false);
+  await pg.exec(`INSERT INTO payments(order_id,amount,method,date) VALUES
+      (1,10,'Cash','2026-11-01 22:59:59.999999'), (1,20,'Cash','2026-11-01 23:00:00')`);
+  const fullDay = reportingDateRange(startDay, endDay, zone);
+  assert.equal((await storage.getReportData(fullDay.start, fullDay.end, [1], zone)).totalRevenue, 18010);
+  const updated = await storage.getDashboardData([1], false, zone);
+  assert.equal(updated.todayRevenue, 18010);
+  assert.equal(updated.revenueByDay.at(-1).value, updated.todayRevenue);
   console.log("Financial reporting passed: collections, settlement, expenses, agency scope, staff, service value and local month boundary.");
 } finally {
   mock.timers.reset();

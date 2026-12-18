@@ -1,3 +1,5 @@
+import { useReportCalendar } from "@/hooks/use-report-calendar";
+import { financialRefresh } from "@/lib/financial-queries";
 import { BusinessEvolutionChart, type EvolutionRow } from "@/components/business-evolution-chart";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
@@ -107,8 +109,9 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const money = useReportMoney();
   const activeDateLocale = dateLocaleFor(i18n.language);
 
-  const today = todayForReport();
   const search = useSearch();
+  const calendar = useReportCalendar(readReportSelection(search, todayForReport())?.site ?? "current");
+  const today = calendar.data?.today ?? todayForReport();
   const [, navigate] = useLocation();
   const path = embedded ? "/pilotage" : "/reports";
   const selection: ReportSelection = readReportSelection(search, today) ?? {
@@ -135,19 +138,22 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const selectPeriod = (period: ReportingPeriod) =>
     updateSelection({ start: reportingPeriodStart(period, today), end: today, preset: period });
   const { data, isLoading, isError } = useQuery<ReportData>({
+    ...financialRefresh,
     queryKey: [`/api/reports?start=${queryParams.start}&end=${queryParams.end}&site=${queryParams.site}`, currentSite?.id ?? "all"],
-    enabled: validDates,
+    enabled: validDates && !!calendar.data,
   });
 
   const { data: perfData, isLoading: perfLoading, isError: perfError } = useQuery<PerformanceData>({
+    ...financialRefresh,
     queryKey: performanceQueryKey(selection, currentSite?.id),
-    enabled: validDates,
+    enabled: validDates && !!calendar.data,
   });
 
   const evolutionRangeValid = validDates && Date.parse(queryParams.end) - Date.parse(queryParams.start) <= 366 * 86400000;
   const evolution = useQuery<EvolutionData>({
+    ...financialRefresh,
     queryKey: [`/api/reports/business-evolution?start=${queryParams.start}&end=${queryParams.end}&granularity=${granularity}&site=${queryParams.site}`, currentSite?.id ?? "all"],
-    enabled: evolutionRangeValid,
+    enabled: evolutionRangeValid && !!calendar.data,
   });
 
   const showHistoricalCharts = validDates && (!evolutionRangeValid || evolution.isError);
@@ -249,6 +255,10 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
   const monthTickAngle = formattedMonthlyComparison.length > 4 ? -35 : 0;
   const monthChartBottomMargin = formattedMonthlyComparison.length > 4 ? 36 : 12;
 
+  if (!calendar.data) return calendar.isError
+    ? <Button variant="outline" onClick={() => void calendar.refetch()}>{t("decision_load_error")} · {t("retry")}</Button>
+    : <Skeleton className="h-40 rounded-xl" />;
+
   return (
     <div className="min-w-0 space-y-3 sm:space-y-8 page-fade-in" data-testid="reports-page-redesign">
       {!embedded && <div className="rounded-2xl border border-primary/10 bg-card p-5 shadow-sm">
@@ -260,6 +270,7 @@ export default function Reports({ embedded = false }: { embedded?: boolean }) {
       </div>}
 
       <div className="rounded-xl border border-primary/10 bg-card px-3 shadow-sm sm:rounded-2xl sm:p-4" data-testid="card-date-filter">
+        <p className="py-1 text-xs text-muted-foreground">{calendar.data.timeZone}</p>
         <div className="flex items-center justify-between gap-2 sm:hidden">
           <p className="min-w-0 break-words py-2 text-sm" data-testid="mobile-filter-summary">
             <strong>{selectedSiteName}</strong> · {periodLabelMobile}

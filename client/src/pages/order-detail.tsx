@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { requestReceipt } from "@/lib/receipt-request";
 import { OrderIdentity } from "@/components/order-identity";
 import { formatExactDecimal, addDecimals } from "@shared/exact-decimal";
@@ -365,6 +366,7 @@ export default function OrderDetail() {
         toast({ title: t("cancellation_requested"), description: t("cancellation_request_sent") });
         queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] });
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
+        void invalidateFinancialQueries(queryClient);
         setCancelDialogOpen(false); setCancelReason("");
       }
     } catch { toast({ title: t("error"), variant: "destructive" }); }
@@ -386,8 +388,7 @@ export default function OrderDetail() {
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/customer-subscription-summaries"] }),
         queryClient.invalidateQueries({ queryKey: ["subscription-dashboard"] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/stats"] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/analytics/dashboard"] }),
+        invalidateFinancialQueries(queryClient),
       ]);
     } catch (error: any) {
       toast({ title: t("error"), description: error?.message, variant: "destructive" });
@@ -411,6 +412,7 @@ export default function OrderDetail() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] }),
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] }),
+        invalidateFinancialQueries(queryClient),
       ]);
       setRejectDialogOpen(false);
       setRejectionNote("");
@@ -435,7 +437,7 @@ export default function OrderDetail() {
         toast({ title: t("mark_as_delivered"), description: t("order_delivered_on", { date: formatBusinessDateTime(new Date()) }) });
         queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] });
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/analytics/storage-occupancy"] });
+        void invalidateFinancialQueries(queryClient);
         setDeliverDialogOpen(false);
       }
     } catch (error: any) { toast({ title: t("error"), description: error?.message, variant: "destructive" }); }
