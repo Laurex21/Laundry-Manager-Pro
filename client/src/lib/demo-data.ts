@@ -502,6 +502,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   if (path === "/api/analytics/performance-score") return { score: 82, label: "Good" };
 
   // Reports
+  if (path === "/api/reports/calendar") return { today: format(now, "yyyy-MM-dd"), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   if (path === "/api/reports/garment-controls") return { items: [], total: 0, page: 1, pageSize: 50 };
   if (["/api/reports", "/api/reports/performance", "/api/reports/business-evolution"].includes(path)) {
     const params = new URLSearchParams(url.split("?")[1]);

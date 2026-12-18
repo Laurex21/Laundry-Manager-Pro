@@ -1,7 +1,7 @@
 import { requireOk } from "./access-feedback";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
-function clientTimeZoneHeaders(): Record<string, string> {
+export function clientTimeZoneHeaders(): Record<string, string> {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return timeZone ? { "X-Client-Timezone": timeZone } : {};
 }

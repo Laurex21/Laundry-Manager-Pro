@@ -25,14 +25,14 @@ assert.doesNotMatch(paymentDate, /T00:00:00/);
 
 assert.match(routes, /date: orderDataToSave\.entryDate/);
 
-assert.match(storage, /sql`\$\{payments\.date\} >= \$\{start\}`/);
-assert.match(storage, /sql`\$\{payments\.date\} <= \$\{end\}`/);
+assert.match(storage, /financialRange\(payments\.date, start, end\)/);
+assert.match(storage, /financialRange\(payments\.date, startDate, endDate\)/);
 assert.match(storage, /innerJoin\(orders, eq\(payments\.orderId, orders\.id\)\)/);
 assert.ok(storage.includes("`SUM(${payments.amount})`"), "payment revenue sums must use payments.amount");
 assert.ok(storage.includes("`SUM(${expenditures.amount})`"), "expense sums must use expenditures.amount");
 assert.doesNotMatch(storage, /from\(payments\)[\s\S]{0,200}SUM\(\$\{expenditures\.amount\}\)/);
 assert.doesNotMatch(storage, /from\(expenditures\)[\s\S]{0,200}SUM\(\$\{payments\.amount\}\)/);
-assert.match(storage, /const paymentWhere = orderSiteWhere/);
+assert.match(storage, /const paymentWhere = and\(orderSiteWhere/);
 assert.match(storage, /formatReportingDay\(payment\.date, timeZone\)/);
 assert.doesNotMatch(storage, /activity\.actionType === "payment_collected"\) stat\.totalPaymentsCollected \+=/);
 assert.doesNotMatch(storage, /stat\.totalRevenueHandled \+= Number\(activity\.amount/);

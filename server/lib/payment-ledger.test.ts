@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { ledgerCsv, ledgerFilters, ledgerPage, ledgerPeriod, ledgerQuery } from "./payment-ledger";
+import { financialTimeZone } from "./financial-time-zone";
+import type { PoolClient } from "pg";
+
 const routes = readFileSync("server/routes.ts", "utf8");
 const page = readFileSync("client/src/pages/payments.tsx", "utf8");
-
-assert.match(routes, /app\.get\("\/api\/payments\/ledger"/);
-assert.match(routes, /o\.site_id = ANY\(\$1::int\[\]\)/);
-assert.match(routes, /AND e\.user_id =/);
-assert.match(routes, /LIMIT 5000/);
-assert.match(routes, /ROW_NUMBER\(\) OVER \(PARTITION BY o\.site_id ORDER BY o\.created_at, o\.id\) AS "orderNumber"/);
-assert.match(routes, /o\.payment_status AS "paymentStatus"/);
-assert.match(page, /data-testid="payment-ledger-redesign"/);
-assert.match(page, /payments-\$\{from\}-\$\{to\}\.csv/);
-assert.match(page, /data\.totals\.byMethod/);
-assert.match(page, /p\.orderNumber/);
-assert.match(page, /current_payment_status/);
-
-console.log("Payment ledger regression checks passed");
+assert.ok(routes.includes('app.get("/api/payments/ledger", isAuthenticated'));
+assert.ok(routes.includes("!managerOrOwner && !req.customTeamSite"));
+assert.ok(page.includes('data-testid="payment-ledger-redesign"'));
+assert.ok(page.includes('current_payment_status'));
 
 // Execute the production query on synthetic data. An unpaid earlier order and
 // multiple payments must not change the site's order numbering.
@@ -25,7 +19,7 @@ const ledgerDb = new PGlite();
 try {
   await ledgerDb.exec(`
     CREATE TABLE orders (id int, site_id int, customer_id int, created_at timestamptz, payment_status text, order_reference varchar(32));
-    CREATE TABLE payments (id int, order_id int, amount numeric, method text, reference text, date timestamptz, collected_by_employee_id int);
+    CREATE TABLE payments (id int, order_id int, amount numeric, method text, reference text, date timestamp, collected_by_employee_id int);
     CREATE TABLE customers (id int, name text, phone text);
     CREATE TABLE sites (id int, name text);
     CREATE TABLE employees (id int, name text, user_id text);
@@ -43,26 +37,76 @@ try {
       (3,51,100,'Cash',NULL,'2026-11-01',1),
       (4,99,999,'Cash',NULL,'2026-10-20',1);
   `);
-  const template = routes.match(/`WITH numbered_orders AS \([\s\S]*?LIMIT 5000`/)?.[0].slice(1,-1);
-  assert.ok(template, "Production ledger query must be available");
-  const where = 'o.site_id = ANY($1::int[]) AND p.date BETWEEN $2 AND $3';
-  const params = [[1], '2026-10-01', '2026-10-31'];
-  const both = await ledgerDb.query<any>(template.replace('${where}', where), params);
-  assert.equal(both.rows.length, 2);
-  assert.deepEqual(both.rows.map(row => Number(row.orderNumber)), [2,2]);
-  assert.deepEqual(both.rows.map(row => row.orderId), [50,50]);
-  const filtered = await ledgerDb.query<any>(template.replace('${where}', where + ' AND p.method = $4 AND e.user_id = $5'), [...params,'Bank Transfer','qa-user']);
-  assert.equal(filtered.rows.length, 1);
-  assert.equal(Number(filtered.rows[0].orderNumber), 2);
-  const later = await ledgerDb.query<any>(template.replace('${where}', where), [[1], '2026-11-01', '2026-11-30']);
-  assert.equal(Number(later.rows[0].orderNumber), 3);
+
+  const db = ledgerDb as unknown as PoolClient;
+  const october = { from: "2026-10-01", to: "2026-10-31", timeZone: "UTC" };
+  const query = async (filter: ReturnType<typeof ledgerQuery>, page = 1) => {
+    const { text, values } = ledgerPage(filter, page);
+    return (await ledgerDb.query<any>(text, values)).rows[0];
+  };
+  const both = await query(ledgerQuery([1], null, october, {}));
+  assert.deepEqual(both.payments.map((row: any) => row.orderNumber), ["2", "2"]);
+  assert.deepEqual(both.payments.map((row: any) => row.orderId), [50, 50]);
+  assert.deepEqual(both.totals, { count: 2, amount: 2000, byMethod: { Cash: 500, "Bank Transfer": 1500 } });
+  const filtered = await query(ledgerQuery([1], "qa-user", october, { method: "Bank Transfer" }));
+  assert.equal(filtered.totals.count, 1);
+  assert.equal(filtered.payments[0].orderNumber, "2");
+  assert.equal((await query(ledgerQuery([1], "other", october, {}))).totals.count, 0);
+  assert.equal((await query(ledgerQuery([], null, october, {}))).totals.amount, 0);
+  const later = await query(ledgerQuery([1], null, { ...october, from: "2026-11-01", to: "2026-11-30" }, {}));
+  assert.equal(later.payments[0].orderNumber, "3");
   await ledgerDb.exec("UPDATE orders SET order_reference='LP-26-7K4M9AA' WHERE id=50");
-  const coded = await ledgerDb.query<any>(template.replace('${where}', where + ' AND o.order_reference ILIKE $4'), [...params, '%lp-26-7k4m9aa%']);
-  assert.equal(coded.rows.length, 2);
-  assert.ok(coded.rows.every(row => row.orderNumber === 'LP-26-7K4M9AA' && row.orderId === 50));
-  const otherSite = await ledgerDb.query<any>(template.replace('${where}', where), [[2], '2026-10-01', '2026-10-31']);
-  assert.ok(otherSite.rows.every(row => row.orderId === 99));
-  console.log("Payment ledger SQL: stable numbering across payments, filters and site boundaries passed");
+  const coded = await query(ledgerQuery([1], null, october, { search: "lp-26-7k4m9aa" }));
+  assert.equal(coded.totals.count, 2);
+  assert.ok(coded.payments.every((row: any) => row.orderNumber === "LP-26-7K4M9AA" && row.orderId === 50));
+  const otherSite = await query(ledgerQuery([2], null, october, {}));
+  assert.deepEqual(otherSite.payments.map((row: any) => row.orderId), [99]);
+
+  assert.equal(ledgerFilters.safeParse({ from: "2026-02-29" }).success, false);
+  assert.equal(ledgerFilters.safeParse({ page: 0 }).success, false);
+  await ledgerDb.exec(`CREATE TABLE site_treasury_books(site_id int, reporting_timezone text);
+    INSERT INTO site_treasury_books VALUES (1, 'Africa/Douala'), (2, 'Europe/Paris');
+    SET TIME ZONE 'America/New_York';
+    INSERT INTO payments VALUES
+      (5,50,100,'Cash','=1+1','2026-12-17 23:30',1),
+      (6,50,300,'Cash',NULL,'2026-12-18 23:30',1);`);
+  const zone = await financialTimeZone(db, [1], "Europe/Paris");
+  assert.equal(zone, "Africa/Douala");
+  assert.equal(await financialTimeZone(db, [1,2], "Asia/Tokyo"), "Asia/Tokyo");
+  assert.equal(await financialTimeZone(db, [3], "invalid"), "UTC");
+  const period = ledgerPeriod({}, zone, new Date("2026-11-30T23:30Z"));
+  assert.equal(period.from, "2026-12-01");
+  assert.equal(period.to, period.from);
+  const day = { timeZone: zone, from: "2026-12-18", to: "2026-12-18" };
+  const douala = ledgerQuery([1], null, day, {});
+  const local = await query(douala);
+  assert.equal(local.totals.amount, 100);
+  assert.equal(new Date(local.payments[0].date).toISOString(), "2026-12-17T23:30:00.000Z");
+  const csv = async (filter: ReturnType<typeof ledgerQuery>) => {
+    let text = "";
+    for await (const chunk of ledgerCsv(db, filter, zone, "fr")) text += chunk;
+    return text.trim().split("\r\n");
+  };
+  assert.match((await csv(douala))[1], /2026-12-18 00:30:00.*"'=1\+1"/);
+  await ledgerDb.exec(`INSERT INTO payments VALUES
+    (7,50,10,'Cash',NULL,'2026-12-17 23:00',1),
+    (8,50,20,'Cash',NULL,'2026-12-18 22:59:59.999999',1),
+    (9,50,40,'Cash',NULL,'2026-12-18 23:00',1);
+    INSERT INTO payments SELECT 100+n,50,1,'Cash','ref-'||n,'2026-12-21 12:00',1 FROM generate_series(1,5010) n;`);
+  assert.equal((await query(douala)).totals.amount, 130);
+  const large = ledgerQuery([1], "qa-user", { ...day, from: "2026-12-21", to: "2026-12-21" }, {});
+  const first = await query(large);
+  const last = await query(large, 101);
+  assert.deepEqual(first.totals, { count: 5010, amount: 5010, byMethod: { Cash: 5010 } });
+  assert.deepEqual(last.totals, first.totals);
+  assert.equal(first.payments.length, 50);
+  assert.equal(last.payments.length, 10);
+  assert.equal(first.payments[0].id, 5110);
+  assert.equal(last.payments.at(-1).id, 101);
+  const lines = await csv(large);
+  assert.equal(lines.length, 5011);
+  assert.equal(new Set(lines).size, 5011);
+  console.log("Payment ledger: roles, sites, numbering, Douala boundaries, 5,010 payments and CSV passed");
 } finally {
   await ledgerDb.close();
 }

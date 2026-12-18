@@ -1,5 +1,5 @@
 import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
-import { todayForReport } from "@/lib/report-selection";
+import { useReportCalendar } from "@/hooks/use-report-calendar";
 import { ComparisonFigures, PeriodComparison } from "@/components/period-comparison";
 import { useReportMoney } from "@/hooks/use-report-money";
 import { ReportingPeriodFilter } from "@/components/reporting-period-filter";
@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { useAuth } from "@/hooks/use-auth";
 import { UpgradePrompt } from "@/components/upgrade-prompt";
 import { Link, useSearch } from "wouter";
+import { useLocationProperty } from "wouter/use-browser-location";
 import { TrendingUp, TrendingDown, Target, AlertTriangle, CheckCircle, Sparkles, Users, Cog, Lightbulb, Wallet, ArrowRight, Banknote, Clock3, Gauge, Activity, ShieldCheck, CalendarRange, Building2, SlidersHorizontal, Radar, CircleAlert, LayoutDashboard, UserRoundSearch, Info, FlaskConical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,12 +43,18 @@ export default function Analytics() {
 function AnalyticsContent() {
   const { t } = useTranslation();
   const [period, setPeriod] = useState<ReportingPeriod>("month");
-  const requestedView=new URLSearchParams(useSearch()).get("view");
-  const [view, setView] = useState<"executive" | "customers" | "operations" | "advanced">(requestedView === "customers" ? "customers" : "executive");
-  useEffect(()=>{if(requestedView === "customers") setView("customers");},[requestedView]);
+  const requestedView = new URLSearchParams(useSearch()).get("view");
+  const targetChurn = useLocationProperty(() => window.location.hash === "#churn-risk", () => false);
+  const [view, setView] = useState<"executive" | "customers" | "operations" | "advanced">(
+    requestedView === "customers" || targetChurn ? "customers" : "executive",
+  );
+  useEffect(() => {
+    if (requestedView === "customers" || targetChurn) setView("customers");
+  }, [requestedView, targetChurn]);
 
   const { currentSite, canAccess } = useAuth();
-  const today = todayForReport();
+  const calendar = useReportCalendar("current", view === "executive" && canAccess("reports"));
+  const today = calendar.data?.today;
 
   return (
     <div className="space-y-5 page-fade-in" data-testid="analytics-page-redesign">
@@ -72,14 +79,15 @@ function AnalyticsContent() {
         ))}
       </div>
 
-      {view === "executive" && canAccess("reports") && (
+      {view === "executive" && canAccess("reports") && calendar.isError && <p role="alert">{t("decision_load_error")}</p>}
+      {view === "executive" && canAccess("reports") && today && (
         <ComparisonFigures selection={{
           start: reportingPeriodStart(period, today), end: today, site: String(currentSite?.id ?? "all"),
           preset: period, granularity: "day",
         }} />
       )}
       {view === "executive" && <ExecutiveDecisionCockpit period={period} />}
-      {view === "customers" && <div className="space-y-6"><CustomerCreditAnalyticsSection /><CustomerBehaviorSection period={period} /></div>}
+      {view === "customers" && <div className="space-y-6"><CustomerCreditAnalyticsSection /><CustomerBehaviorSection period={period} targetChurn={targetChurn} /></div>}
       {view === "operations" && <div className="space-y-6"><p className="text-sm text-muted-foreground">{t("report_operations_scope")}</p><ProductionDelaysSection /><WasteSection /></div>}
       {view === "advanced" && <AdvancedAnalyticsSection period={period} />}
     </div>
@@ -133,7 +141,7 @@ function ExecutiveDecisionCockpit({ period }: { period: string }) {
         {!data.expenseCoverage && <p role="alert" className="text-sm text-amber-700">{t("decision_no_expenses")}</p>}
         {Number(m.unclassifiedCosts)>0 && <p role="alert" className="text-sm text-amber-700">{t("decision_unclassified_costs",{amount:money(m.unclassifiedCosts)})}</p>}
         </details>
-        <p className="text-xs text-muted-foreground">{data.range?.timeZone} · {new Date(data.range.start).toLocaleDateString(i18n.language)} – {new Date(data.range.end).toLocaleDateString(i18n.language)}</p>
+        <p className="text-xs text-muted-foreground">{data.range?.timeZone} · {new Date(data.range.start).toLocaleDateString(i18n.language, { timeZone: data.range.timeZone })} – {new Date(data.range.end).toLocaleDateString(i18n.language, { timeZone: data.range.timeZone })}</p>
       </section>
       <section aria-labelledby="decision-summary-title" className="overflow-hidden rounded-xl border bg-slate-950 text-white shadow-sm">
         <div className="grid gap-5 p-5 lg:grid-cols-[1.5fr_1fr] lg:p-6">
@@ -793,7 +801,7 @@ function riskLabel(score: number | null | undefined, t: ReturnType<typeof useTra
   return t("churn_risk_critical");
 }
 
-function CustomerBehaviorSection({ period }: { period: string }) {
+function CustomerBehaviorSection({ period, targetChurn }: { period: string; targetChurn: boolean }) {
   const { t, i18n } = useTranslation();
   const money = useReportMoney();
   const churnRiskRef = useRef<HTMLDivElement>(null);
@@ -804,13 +812,16 @@ function CustomerBehaviorSection({ period }: { period: string }) {
     queryFn: async () => { const res=await apiRequest("GET", `/api/analytics/customer-behavior?period=${period}`); await requireOk(res); return res.json(); },
   });
 
+  // Do not steal focus on each background refresh of the same card.
+  const focusChurn = targetChurn && !!data && !isError;
   useEffect(() => {
-    if (!data || window.location.hash !== "#churn-risk") return;
-    window.requestAnimationFrame(() => {
+    if (!focusChurn) return;
+    const frame = window.requestAnimationFrame(() => {
       churnRiskRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       churnRiskRef.current?.focus({ preventScroll: true });
     });
-  }, [data]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusChurn]);
 
   if (isLoading) return <Skeleton className="h-96 rounded-xl" />;
   if (isError) return <AccessNotice error={error}/>;

@@ -59,7 +59,7 @@ assert.match(paymentsPage, /surplusDisposition/);
 assert.match(ordersPage, /new-order-customer-credit-alert/);
 assert.match(ordersPage, /customer_credit_payment_prompt/);
 assert.match(paymentHooks, /query\.queryKey\[2\] === "credit"/);
-assert.match(paymentHooks, /analytics\/credit-summary/);
+assert.match(paymentHooks, /invalidateFinancialQueries\(queryClient\)/);
 assert.match(receipt, /Available customer credit \(not applied\)/);
 assert.match(receipt, /creditApplied: Number\(payment\.creditApplied/);
 assert.match(receipt, /creditBalance: Number\(payment\.creditBalance/);

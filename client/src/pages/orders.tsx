@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { CustomerReferrerField } from "@/components/customer-referrer-field";
 import { OrderIdentity } from "@/components/order-identity";
 import { historicalSite, accessCopy } from "@/lib/access-feedback";
@@ -1218,6 +1219,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
         if (!response.ok) throw new Error(result.message || "Unable to correct order");
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
         queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", correctionOrder.id] });
+        void invalidateFinancialQueries(queryClient);
         window.location.assign(`/orders/${correctionOrder.id}`);
       } catch (error) {
         toast({ title: t("order_correction_failed"), description: error instanceof Error ? error.message : undefined, variant: "destructive" });

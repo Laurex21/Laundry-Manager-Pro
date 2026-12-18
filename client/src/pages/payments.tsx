@@ -1,3 +1,6 @@
+import { FinancialRefresh } from "@/components/financial-refresh";
+import { financialRefresh } from "@/lib/financial-queries";
+import { clientTimeZoneHeaders } from "@/lib/queryClient";
 import { requestReceipt } from "@/lib/receipt-request";
 import { ReceiptDownloadMenu } from "@/components/receipt-download-menu";
 import type { ReceiptFormat } from "@/lib/receipt-export";
@@ -87,22 +90,88 @@ type LedgerPayment = {
 };
 
 type LedgerResponse = {
+  from: string;
+  to: string;
+  timeZone: string;
+  pageSize: number;
+  page: number;
   payments: LedgerPayment[];
   totals: { amount: number; count: number; byMethod: Record<string, number> };
 };
 
 function PaymentLedger() {
-  const { t } = useTranslation(); const { getSymbol } = useCurrency(); const symbol = getSymbol();
-  const { allSites, isOwner, planSlug } = useAuth();
+  const { t, i18n } = useTranslation();
+  const { getSymbol } = useCurrency();
+  const symbol = getSymbol();
+  const { allSites, currentSite, isOwner, planSlug, user } = useAuth();
   const { toast } = useToast();
-  const [from, setFrom] = useState(() => { const d = new Date(); d.setDate(1); return d.toISOString().slice(0, 10); });
-  const [to, setTo] = useState(todayInputDate); const [siteId, setSiteId] = useState(""); const [method, setMethod] = useState(""); const [search, setSearch] = useState("");
+  const [period, setPeriod] = useState<{ from: string; to: string }>();
+  const [siteId, setSiteId] = useState(String(currentSite?.id ?? ""));
+  const [method, setMethod] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
   const [downloadingPayment, setDownloadingPayment] = useState<number | null>(null);
   const receiptDownloadLock = useRef(false);
-  const query = new URLSearchParams({ from, to }); if (siteId) query.set("siteId", siteId); if (method) query.set("method", method); if (search.trim()) query.set("search", search.trim());
-  const { data, isLoading, isError } = useQuery<LedgerResponse>({ queryKey: ["/api/payments/ledger", from, to, siteId, method, search], queryFn: async () => { const r = await fetch(`/api/payments/ledger?${query}`, { credentials: "include" }); if (!r.ok) throw new Error(); return r.json(); } });
-  const rows = data?.payments || [];
-  function exportCsv() { const cells = [[t("date"), t("order"), t("customer"), t("site"), t("payment_method"), t("transaction_reference"), t("current_payment_status"), t("employee"), t("amount")], ...rows.map((p) => [p.date, p.orderNumber, p.customerName, p.siteName, t(p.method, { defaultValue: p.method }), p.reference || "", paymentStatusLabel(p.paymentStatus), p.employeeName || "", p.amount])]; const csv = cells.map((row) => row.map((v) => `"${String(v ?? "").replaceAll('"', '""')}"`).join(",")).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = `payments-${from}-${to}.csv`; a.click(); URL.revokeObjectURL(a.href); }
+  const query = new URLSearchParams({ page: String(page), ...period });
+  if (siteId) query.set("siteId", siteId);
+  if (method) query.set("method", method);
+  if (search.trim()) query.set("search", search.trim());
+  const valid = !period || Boolean(period.from && period.to && period.from <= period.to);
+  const ledger = useQuery<LedgerResponse>({
+    ...financialRefresh,
+    queryKey: ["/api/payments/ledger", user?.id, query.toString()],
+    enabled: valid,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`/api/payments/ledger?${query}`, {
+        credentials: "include", headers: clientTimeZoneHeaders(), signal,
+      });
+      if (!response.ok) throw new Error("Payment ledger unavailable");
+      return response.json();
+    },
+  });
+  const { data } = ledger;
+  const rows = data?.payments ?? [];
+  const count = data?.totals?.count ?? 0;
+  const lastPage = data?.pageSize ? Math.max(1, Math.ceil(count / data.pageSize)) : 1;
+  const [defaults, setDefaults] = useState({ from: "", to: "" });
+  useEffect(() => {
+    if (data?.from && !period) setDefaults({ from: data.from, to: data.to });
+  }, [data?.from, data?.to, period]);
+  useEffect(() => {
+    if (data && page > lastPage) setPage(lastPage);
+  }, [data, page, lastPage]);
+  const { from, to } = period ?? (data?.from ? data : defaults);
+  const dateFormat = new Intl.DateTimeFormat(i18n.language, {
+    timeZone: data?.timeZone, dateStyle: "short", timeStyle: "medium",
+  });
+
+  async function exportCsv() {
+    if (!data?.totals?.count || exporting) return;
+    setExporting(true);
+    try {
+      const params = new URLSearchParams(query);
+      params.delete("page");
+      params.set("from", data.from);
+      params.set("to", data.to);
+      params.set("format", "csv");
+      const language = i18n.language.split("-")[0];
+      params.set("lang", ["en", "pt"].includes(language) ? language : "fr");
+      const response = await fetch(`/api/payments/ledger?${params}`, {
+        credentials: "include", headers: clientTimeZoneHeaders(),
+      });
+      if (!response.ok || !response.headers.get("Content-Type")?.includes("text/csv")) throw new Error("CSV unavailable");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = `payments-${data.from}-${data.to}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch {
+      toast({ title: t("ledger_export_failed"), variant: "destructive" });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function downloadFrenchReceipt(payment: LedgerPayment) {
     if (receiptDownloadLock.current) return;
@@ -132,7 +201,69 @@ function PaymentLedger() {
   }
 
   const paymentStatusLabel = (status: string) => status === "paid" ? t("paid") : status === "partial" ? t("partial") : t("unpaid");
-  return <div className="space-y-5" data-testid="payment-ledger-redesign"><div className="grid gap-4 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5"><div><label className="text-xs font-medium">{t("start_date")}</label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div><div><label className="text-xs font-medium">{t("end_date")}</label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>{(isOwner || allSites.length > 1) && <div><label className="text-xs font-medium">{t("site")}</label><Select value={siteId || "all"} onValueChange={(v) => setSiteId(v === "all" ? "" : v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("all_sites")}</SelectItem>{allSites.map((s: any) => <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>)}</SelectContent></Select></div>}<div><label className="text-xs font-medium">{t("payment_method")}</label><Select value={method || "all"} onValueChange={(v) => setMethod(v === "all" ? "" : v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("all")}</SelectItem>{PAYMENT_METHODS.map((m) => <SelectItem key={m.value} value={m.value}>{t(m.label, { defaultValue: m.label })}</SelectItem>)}</SelectContent></Select></div><div><label className="text-xs font-medium">{t("search")}</label><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("search_order_placeholder")} /></div></div><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm"><p className="text-xs text-muted-foreground">{t("total")}</p><p className="text-xl font-bold">{symbol}{Number(data?.totals?.amount || 0).toLocaleString()}</p></div><div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm"><p className="text-xs text-muted-foreground">{t("payments")}</p><p className="text-xl font-bold">{data?.totals?.count || 0}</p></div><Button variant="outline" className="h-full min-h-14" onClick={exportCsv} disabled={!rows.length}><Download className="mr-2 h-4 w-4" />CSV</Button></div>{data?.totals?.byMethod && <div className="flex flex-wrap gap-2">{Object.entries(data.totals.byMethod).map(([key, value]) => <Badge key={key} variant="secondary">{t(key, { defaultValue: key })}: {symbol}{Number(value).toLocaleString()}</Badge>)}</div>}{isLoading ? <p>{t("loading")}</p> : isError ? <p className="text-destructive">{t("error")}</p> : (
+  return <div className="space-y-5" data-testid="payment-ledger-redesign">
+    <div className="grid gap-4 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
+      <label className="text-xs font-medium">{t("start_date")}
+        <Input type="date" value={from} onChange={e => { setPage(1); setPeriod({ from: e.target.value, to }); }} />
+      </label>
+      <label className="text-xs font-medium">{t("end_date")}
+        <Input type="date" value={to} onChange={e => { setPage(1); setPeriod({ from, to: e.target.value }); }} />
+      </label>
+      {(isOwner || allSites.length > 1) && <div>
+        <label id="ledger-site" className="text-xs font-medium">{t("site")}</label>
+        <Select value={siteId || "all"} onValueChange={v => { setPage(1); setSiteId(v === "all" ? "" : v); }}>
+          <SelectTrigger aria-labelledby="ledger-site"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("all_sites")}</SelectItem>
+            {allSites.map(s => <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>}
+      <div>
+        <label id="ledger-method" className="text-xs font-medium">{t("payment_method")}</label>
+        <Select value={method || "all"} onValueChange={v => { setPage(1); setMethod(v === "all" ? "" : v); }}>
+          <SelectTrigger aria-labelledby="ledger-method"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t("all")}</SelectItem>
+            {PAYMENT_METHODS.map(m => <SelectItem key={m.value} value={m.value}>{t(m.label, { defaultValue: m.label })}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <label className="text-xs font-medium">{t("search")}
+        <Input value={search} maxLength={100} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder={t("search_order_placeholder")} />
+      </label>
+    </div>
+    {!valid ? <p role="alert" className="text-destructive">{t("ledger_invalid_period")}</p> :
+      <FinancialRefresh updatedAt={ledger.dataUpdatedAt} timeZone={data?.timeZone} busy={ledger.isFetching}
+        failed={ledger.isError} refresh={() => void ledger.refetch()} />}
+    {ledger.isLoading && <p role="status">{t("loading")}</p>}
+    {valid && data?.totals && <>
+    <div className="grid gap-3 sm:grid-cols-3">
+      <div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm">
+        <p className="text-xs text-muted-foreground">{t("total")}</p>
+        <p className="text-xl font-bold">{symbol}{data.totals.amount.toLocaleString(i18n.language)}</p>
+      </div>
+      <div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm">
+        <p className="text-xs text-muted-foreground">{t("payments")}</p>
+        <p className="text-xl font-bold">{count.toLocaleString(i18n.language)}</p>
+      </div>
+      <Button variant="outline" className="h-full min-h-14" onClick={exportCsv} disabled={!count || exporting}>
+        {exporting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Download className="mr-2 size-4" />}
+        {t("export_csv")} ({count})
+      </Button>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {Object.entries(data.totals.byMethod).map(([key, value]) => (
+        <Badge key={key} variant="secondary">{t(key, { defaultValue: key })}: {symbol}{value.toLocaleString(i18n.language)}</Badge>
+      ))}
+    </div>
+    {lastPage > 1 && <div className="flex flex-wrap items-center justify-between gap-2">
+      <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t("ui_previous")}</Button>
+      <span role="status" className="text-sm">{t("ledger_range", {
+        start: (page - 1) * data.pageSize + 1, end: Math.min(count, page * data.pageSize), count,
+      })}</span>
+      <Button variant="outline" size="sm" disabled={page >= lastPage} onClick={() => setPage(page + 1)}>{t("ui_next")}</Button>
+    </div>}
     <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-card shadow-sm">
       <table className="w-full min-w-[1000px] text-sm">
         <thead className="bg-[#082D5B] text-white">
@@ -145,7 +276,7 @@ function PaymentLedger() {
         <tbody>
           {rows.map(p => (
             <tr key={p.id} className="border-t">
-              <td className="p-3">{new Date(p.date).toLocaleString()}</td>
+              <td className="p-3">{dateFormat.format(new Date(p.date))}</td>
               <td className="p-3">
                 <div>#{p.orderNumber}</div>
                 <Button
@@ -180,7 +311,8 @@ function PaymentLedger() {
       </table>
       {!rows.length && <p className="p-8 text-center text-muted-foreground">{t("no_payments")}</p>}
     </div>
-  )}</div>;
+    </>}
+  </div>;
 }
 
 export default function Payments() {
@@ -480,7 +612,7 @@ export default function Payments() {
           <span className="sm:hidden">{t("history_short")}</span><span className="hidden sm:inline">{t("payment_history")}</span>
         </Button>
       </div>
-      {!canRecord || view === "history" ? <PaymentLedger /> : <>
+      {!canRecord || view === "history" ? <PaymentLedger key={currentSite?.id ?? "all"} /> : <>
 
       {successPayment && (
         <div

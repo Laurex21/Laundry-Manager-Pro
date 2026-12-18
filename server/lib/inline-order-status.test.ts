@@ -17,9 +17,8 @@ assert.match(ordersPage, /nextStatus === "delivered" \|\| isBackward/, "delivery
 assert.match(ordersPage, /order\.paymentStatus === "paid"/, "delivery confirmation must warn when payment is incomplete");
 assert.match(ordersPage, /disabled=\{isPending\}/, "the active row control must prevent duplicate updates");
 assert.match(ordersPage, /<Card key=\{order\.id\}[\s\S]*<InlineOrderStatus order=\{order\} mobile \/>/, "mobile cards must expose the inline control without wrapping the card in a link");
-assert.match(ordersHook, /invalidateQueries\(\{ queryKey: \["\/api\/analytics\/dashboard"\] \}\)/, "status changes must refresh dashboard counters");
-assert.match(ordersHook, /invalidateQueries\(\{ queryKey: \["\/api\/analytics\/storage-occupancy"\] \}\)/, "status changes must refresh garments waiting in storage");
-assert.match(orderDetail, /handleMarkDelivered[\s\S]*invalidateQueries\(\{ queryKey: \["\/api\/analytics\/storage-occupancy"\] \}\)/, "direct delivery must refresh garments waiting in storage");
+assert.match(ordersHook, /recordOnboardingAction\("status"\)[\s\S]*invalidateFinancialQueries\(queryClient\)/, "status changes must refresh indicators");
+assert.match(orderDetail, /handleMarkDelivered[\s\S]*invalidateFinancialQueries\(queryClient\)/, "direct delivery must refresh indicators");
 assert.match(ordersHook, /onError:/, "network failures must be visible to the operator");
 assert.match(routes, /VALID_PIPELINE_STATUSES[\s\S]*canAccessOrder/, "the existing API must validate status and tenant access");
 assert.match(storage, /getStorageOccupancyAlerts[\s\S]*orders\.deliveredAt} IS NULL/, "storage alerts must exclude orders already marked as delivered");

@@ -1,3 +1,5 @@
+import { FinancialRefresh } from "@/components/financial-refresh";
+import { financialRefresh } from "@/lib/financial-queries";
 import { CustomerFollowUpNotice } from "@/components/customer-follow-up-notice";
 import { AccessNotice } from "@/components/access-notice";
 import { historicalSite, requireOk } from "@/lib/access-feedback";
@@ -55,12 +57,20 @@ export default function Dashboard() {
   const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
   const historical = historicalSite(user);
   const canAnalyze = hasFeature("reports") && !historical;
-  const { data: stats, isLoading: statsLoading } = useStats();
+  const scope = [user?.id, currentSite?.id ?? "all"] as const;
+  const statsQuery = useStats(scope);
+  const stats = statsQuery.data;
   const { data: recentOrders, isLoading: ordersLoading } = useOrders(userRole !== "custom" || canAccess("orders"));
-  const { data: dashData } = useQuery<any>({ queryKey: ["/api/analytics/dashboard"] });
+  const dashboard = useQuery<any>({
+    ...financialRefresh,
+    queryKey: ["/api/analytics/dashboard", ...scope],
+  });
+  const dashData = dashboard.data;
 
-  const followUp = useQuery<{count:number}>({
-    queryKey:["/api/analytics/customer-follow-up-summary",currentSite?.id??"all"], enabled:!historical && (userRole !== "custom" || canAccess("customerFollowUps")),
+  const showFollowUp = !historical && (userRole !== "custom" || canAccess("customerFollowUps"));
+  const followUp = useQuery<{ count: number }>({
+    queryKey: ["/api/analytics/customer-follow-up-summary", ...scope],
+    enabled: showFollowUp,
     queryFn:async()=>{const res=await fetch("/api/analytics/customer-follow-up-summary",{credentials:"include"});await requireOk(res);return res.json();},
     refetchInterval:60_000,refetchOnWindowFocus:true,
   });
@@ -73,14 +83,18 @@ export default function Dashboard() {
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   });
-  const { data: creditSummary } = useQuery<any>({
-    enabled: userRole !== "custom" || canAccess("analytics"),
-    queryKey: ["/api/analytics/credit-summary"],
+  const showCredit = userRole !== "custom" || canAccess("analytics");
+  const creditQuery = useQuery<any>({
+    ...financialRefresh,
+    enabled: showCredit,
+    queryKey: ["/api/analytics/credit-summary", ...scope],
     queryFn: () => fetch("/api/analytics/credit-summary", { credentials: "include" }).then((res) => {
       if (!res.ok) throw new Error("Failed to load credit summary");
       return res.json();
     }),
   });
+  const creditSummary = creditQuery.data;
+  const indicators = showCredit ? [dashboard, statsQuery, creditQuery] : [dashboard, statsQuery];
   const { data: garmentReturns = [] } = useQuery<any[]>({
     enabled: userRole !== "custom" || canAccess("qualityOperations"),
     queryKey: ["/api/garment-returns", currentSite?.id ?? "all"],
@@ -111,11 +125,11 @@ export default function Dashboard() {
   const readyForPickup: any[] = dashData?.readyForPickup ?? [];
   const overduePickupById = new Map(((canAnalyze ? storage.data : undefined) ?? []).map((order: any) => [order.id, order]));
   const overduePickupCount = overduePickupById.size;
-  const churnCount = historical ? 0 : (followUp.data?.count ?? 0);
+  const churnCount = showFollowUp ? (followUp.data?.count ?? 0) : 0;
   const openReturnCount = garmentReturns.filter((item) => !["rejected", "resolved"].includes(item.returnCase.status)).length;
   const unacknowledgedReportCount = dailyReports.filter((item) => item.report.status === "submitted").length;
 
-  if (statsLoading) return <DashboardSkeleton />;
+  if (statsQuery.isLoading || dashboard.isLoading) return <DashboardSkeleton />;
 
   const alerts = dashData?.alerts || [];
   const monthProfit = (dashData?.monthRevenue || 0) - (dashData?.monthExpenses || 0);
@@ -132,7 +146,7 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold tracking-tight text-[#082D5B] dark:text-foreground" data-testid="text-dashboard-title">
             {t('dashboard')}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">{format(new Date(), "EEEE, MMMM d, yyyy", { locale: dateLocaleFor(i18n.language) })}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{format(dashData?.reportingDate ? new Date(`${dashData.reportingDate}T12:00:00`) : new Date(), "EEEE, MMMM d, yyyy", { locale: dateLocaleFor(i18n.language) })}</p>
         </div>
         {!isAllSitesMode && currentSite && (
           <div className="flex items-center gap-1.5" data-testid="banner-current-site">
@@ -182,12 +196,19 @@ export default function Dashboard() {
         </div>
       )}
 
+      <FinancialRefresh
+        updatedAt={Math.min(...indicators.map(query => query.dataUpdatedAt))}
+        timeZone={dashData?.timeZone}
+        busy={indicators.some(query => query.isFetching)}
+        failed={indicators.some(query => query.isError)}
+        refresh={() => indicators.forEach(query => void query.refetch())}
+      />
       {/* Core KPI strip */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="dashboard-core-kpis">
-        <MetricCard label={`${t('total_revenue')} · ${t('this_month')}`} value={money(dashData?.monthRevenue ?? 0)} period={monthPeriod} icon={DollarSign} color="green" data-testid="card-month-revenue" />
-        <MetricCard label={`${t('net_profit')} · ${t('this_month')}`} value={money(monthProfit)} period={monthPeriod} icon={TrendingUp} color={monthProfit >= 0 ? "green" : "red"} data-testid="card-month-profit" />
-        <MetricCard href="/orders?status=received" label={t('pending_orders')} value={stats?.pendingOrders || 0} icon={Clock} color="amber" data-testid="card-pending-orders" />
-        <MetricCard href="/orders?status=ready" label={t('ready_for_pickup')} value={readyForPickup.length} icon={Package} color="emerald" data-testid="card-ready-count" />
+        <MetricCard label={`${t('total_revenue')} · ${t('this_month')}`} value={dashData ? money(dashData.monthRevenue) : "—"} period={monthPeriod} icon={DollarSign} color="green" data-testid="card-month-revenue" />
+        <MetricCard label={`${t('net_profit')} · ${t('this_month')}`} value={dashData ? money(monthProfit) : "—"} period={monthPeriod} icon={TrendingUp} color={monthProfit >= 0 ? "green" : "red"} data-testid="card-month-profit" />
+        <MetricCard href="/orders?status=received" label={t('pending_orders')} value={stats?.pendingOrders ?? "—"} icon={Clock} color="amber" data-testid="card-pending-orders" />
+        <MetricCard href="/orders?status=ready" label={t('ready_for_pickup')} value={dashData ? readyForPickup.length : "—"} icon={Package} color="emerald" data-testid="card-ready-count" />
       </div>
 
       {/* Alerts */}
@@ -252,12 +273,12 @@ export default function Dashboard() {
 
       {/* Supporting period metrics */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" data-testid="dashboard-supporting-kpis">
-        <MetricCard href="/orders?period=today" label={t('today_orders')} value={dashData?.todayOrders ?? 0} icon={ShoppingBag} color="neutral" data-testid="card-today-orders" />
-        <MetricCard label={t('today_revenue')} value={money(dashData?.todayRevenue)} icon={DollarSign} color="green" data-testid="card-today-revenue" />
-        <MetricCard href="/orders?period=week" label={t('week_orders')} value={dashData?.weekOrders ?? 0} period={weekPeriod} icon={ShoppingBag} color="neutral" data-testid="card-week-orders" />
-        <MetricCard label={t('week_revenue')} value={money(dashData?.weekRevenue)} period={weekPeriod} icon={DollarSign} color="green" data-testid="card-week-revenue" />
-        <MetricCard href="/orders?period=month" label={`${t('total_orders')} · ${t('this_month')}`} value={dashData?.monthOrders ?? stats?.totalOrders ?? 0} period={monthPeriod} icon={ShoppingBag} color="neutral" data-testid="card-month-orders" />
-        <MetricCard href={`/expenses?period=${format(new Date(), "yyyy-MM")}`} label={`${t('total_expenses_label')} · ${t('this_month')}`} value={money(dashData?.monthExpenses)} period={monthPeriod} icon={DollarSign} color="red" data-testid="card-month-expenses" />
+        <MetricCard href="/orders?period=today" label={t('today_orders')} value={dashData?.todayOrders ?? "—"} icon={ShoppingBag} color="neutral" data-testid="card-today-orders" />
+        <MetricCard label={t('today_revenue')} value={dashData ? money(dashData.todayRevenue) : "—"} icon={DollarSign} color="green" data-testid="card-today-revenue" />
+        <MetricCard href="/orders?period=week" label={t('week_orders')} value={dashData?.weekOrders ?? "—"} period={weekPeriod} icon={ShoppingBag} color="neutral" data-testid="card-week-orders" />
+        <MetricCard label={t('week_revenue')} value={dashData ? money(dashData.weekRevenue) : "—"} period={weekPeriod} icon={DollarSign} color="green" data-testid="card-week-revenue" />
+        <MetricCard href="/orders?period=month" label={`${t('total_orders')} · ${t('this_month')}`} value={dashData?.monthOrders ?? "—"} period={monthPeriod} icon={ShoppingBag} color="neutral" data-testid="card-month-orders" />
+        <MetricCard href={`/expenses?period=${dashData?.reportingDate?.slice(0, 7) ?? format(new Date(), "yyyy-MM")}`} label={`${t('total_expenses_label')} · ${t('this_month')}`} value={dashData ? money(dashData.monthExpenses) : "—"} period={monthPeriod} icon={DollarSign} color="red" data-testid="card-month-expenses" />
       </div>
       <div className="space-y-3">
         {Number(creditSummary?.totalCreditBalance ?? 0) > 0 && (

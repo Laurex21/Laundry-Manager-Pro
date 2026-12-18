@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { requireOk } from "@/lib/access-feedback";
 import { recordOnboardingAction } from "@/lib/onboarding-events";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -52,9 +53,7 @@ export function useCreatePayment() {
         predicate: (query) => query.queryKey[0] === "/api/customers" && query.queryKey[2] === "credit",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/credit-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/payments/ledger"] });
+      void invalidateFinancialQueries(queryClient);
       toast({ title: t("success"), description: t("payment_recorded_success") });
     },
     onError: (error) => {

@@ -1,3 +1,4 @@
+import { financialRange } from "./lib/financial-range";
 import { decisionRange } from "./lib/decision-support";
 import { canDeliverGarments } from "@shared/garment-delivery";
 import { matchingInvitationCredential } from "@shared/team-invitation";
@@ -878,18 +879,12 @@ export class DatabaseStorage implements IStorage {
     const [ordersCount] = siteFilter
       ? await db.select({ count: sql<number>`count(*)` }).from(orders).where(and(orderSiteWhere!, ne(orders.status, "cancelled")))
       : await db.select({ count: sql<number>`count(*)` }).from(orders).where(ne(orders.status, "cancelled"));
-    const siteOrderIds = siteFilter
-      ? (await db.select({ id: orders.id }).from(orders).where(and(orderSiteWhere!, ne(orders.status, "cancelled")))).map(o => o.id)
-      : null;
-    let totalRevenue = 0;
-    if (!siteFilter) {
-      const [revenueResult] = await db.select({ total: sql<string>`sum(amount)` }).from(payments);
-      totalRevenue = Number(revenueResult?.total || 0);
-    } else if (siteOrderIds && siteOrderIds.length > 0) {
-      const [revenueResult] = await db.select({ total: sql<string>`sum(amount)` }).from(payments)
-        .where(sql`${payments.orderId} IN (${sql.join(siteOrderIds.map(id => sql`${id}`), sql`, `)})`);
-      totalRevenue = Number(revenueResult?.total || 0);
-    }
+    // Avoid materialising every order id on each refresh and apply the same
+    // exclusions as the dashboard's revenue cards.
+    const [revenueResult] = await db.select({ total: sql<string>`SUM(${payments.amount})` })
+      .from(payments).innerJoin(orders, eq(payments.orderId, orders.id))
+      .where(and(orderSiteWhere, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit")));
+    const totalRevenue = Number(revenueResult?.total || 0);
     const [pendingCount] = siteFilter
       ? await db.select({ count: sql<number>`count(*)` }).from(orders).where(and(orderSiteWhere!, eq(orders.status, "received")))
       : await db.select({ count: sql<number>`count(*)` }).from(orders).where(eq(orders.status, "received"));
@@ -916,8 +911,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         ne(payments.method, "Client Credit"),
         sql`${payments.date} IS NOT NULL`,
-        sql`${payments.date} >= ${start}`,
-        sql`${payments.date} <= ${end}`,
+        financialRange(payments.date, start, end),
         siteWhere,
         ne(orders.status, "cancelled")
       ));
@@ -930,8 +924,7 @@ export class DatabaseStorage implements IStorage {
       .from(expenditures)
       .where(and(
         sql`${expenditures.date} IS NOT NULL`,
-        sql`${expenditures.date} >= ${start}`,
-        sql`${expenditures.date} <= ${end}`,
+        financialRange(expenditures.date, start, end),
         siteWhere
       ));
     return result?.total == null ? null : Number(result.total);
@@ -1003,9 +996,8 @@ export class DatabaseStorage implements IStorage {
     const totalOrders = reportOrders.length;
 
     const orderIds = reportOrders.map(o => o.id);
-    const paymentWhere = orderSiteWhere
-      ? and(ne(payments.method, "Client Credit"), sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, orderSiteWhere, ne(orders.status, "cancelled"))
-      : and(ne(payments.method, "Client Credit"), sql`${payments.date} IS NOT NULL`, sql`${payments.date} >= ${startDate}`, sql`${payments.date} <= ${endDate}`, ne(orders.status, "cancelled"));
+    const paymentWhere = and(orderSiteWhere, ne(payments.method, "Client Credit"),
+      financialRange(payments.date, startDate, endDate), ne(orders.status, "cancelled"));
     const filteredPayments = await db.select({
       id: payments.id,
       orderId: payments.orderId,
@@ -1017,9 +1009,7 @@ export class DatabaseStorage implements IStorage {
       .where(paymentWhere);
     const totalRevenue = filteredPayments.reduce((sum, p) => sum + Number(p.amount), 0);
 
-    const siteExpenseWhere = expenseSiteWhere
-      ? and(sql`${expenditures.date} >= ${startDate}`, sql`${expenditures.date} <= ${endDate}`, expenseSiteWhere)
-      : and(sql`${expenditures.date} >= ${startDate}`, sql`${expenditures.date} <= ${endDate}`);
+    const siteExpenseWhere = and(expenseSiteWhere, financialRange(expenditures.date, startDate, endDate));
     const filteredExpenses = await db.select().from(expenditures).where(siteExpenseWhere);
     const totalExpenses = filteredExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
 
@@ -1291,15 +1281,22 @@ export class DatabaseStorage implements IStorage {
       else if (s.status === "delivered") ordersByStatus.delivered = Number(s.count);
     }
 
-    const revenueByDay: { date: string; value: number }[] = [];
-    const kgByDay: { date: string; value: number }[] = [];
-    for (let i = 29; i >= 0; i--) {
-      const dateStr = shiftReportingDate(today, -i);
-      const { start: dayStart, end: dayEnd } = reportingDateRange(dateStr, dateStr, timeZone);
-      const rev = await this.sumPaymentsInRangeBySite(dayStart, dayEnd, scope);
-      revenueByDay.push({ date: dateStr, value: rev });
-      kgByDay.push({ date: dateStr, value: 0 });
-    }
+    // One grouped read instead of 30 sequential queries on every refresh.
+    const firstDay = shiftReportingDate(today, -29);
+    const historyStart = reportingDateRange(firstDay, firstDay, timeZone).start;
+    const dailyRows = await db.select({
+      day: sql<string>`to_char(${payments.date} AT TIME ZONE 'UTC' AT TIME ZONE ${timeZone}, 'YYYY-MM-DD')`,
+      amount: sql<string>`SUM(${payments.amount})`,
+    }).from(payments).innerJoin(orders, eq(payments.orderId, orders.id))
+      .where(and(siteWhere, ne(orders.status, "cancelled"), ne(payments.method, "Client Credit"),
+        financialRange(payments.date, historyStart, todayEnd)))
+      .groupBy(sql`1`);
+    const dailyTotals = new Map(dailyRows.map(row => [row.day, Number(row.amount)]));
+    const revenueByDay = Array.from({ length: 30 }, (_, i) => {
+      const date = shiftReportingDate(firstDay, i);
+      return { date, value: dailyTotals.get(date) ?? 0 };
+    });
+    const kgByDay = revenueByDay.map(({ date }) => ({ date, value: 0 }));
 
     const costPerKg = monthRevenue > 0 ? monthExpenses / Math.max(monthOrders, 1) : 0;
     const profitPerKg = monthRevenue > 0 ? profit / Math.max(monthOrders, 1) : 0;

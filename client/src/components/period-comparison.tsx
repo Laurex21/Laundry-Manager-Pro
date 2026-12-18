@@ -1,3 +1,4 @@
+import { financialRefresh } from "@/lib/financial-queries";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -42,7 +43,7 @@ export function ComparisonFigures({ selection }: { selection: ReportSelection })
   const money = useReportMoney();
   const { data, isLoading, error } = useQuery<Performance>({
     queryKey: performanceQueryKey(selection, currentSite?.id),
-    staleTime: 0,
+    ...financialRefresh,
   });
   if (error) return <AccessNotice error={error} />;
   if (isLoading || !data) return <Skeleton className="h-52 rounded-xl" />;

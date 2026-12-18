@@ -1,3 +1,4 @@
+import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { requireOk } from "@/lib/access-feedback";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@shared/routes";
@@ -34,7 +35,7 @@ export function useCreateExpenditure() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.expenditures.list.path] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      void invalidateFinancialQueries(queryClient);
       toast({ title: "Recorded", description: "Expenditure saved successfully" });
     },
     onError: (error) => {
