@@ -39,12 +39,17 @@ export function ledgerQuery(
     clauses.push(`(c.name ILIKE ${value} OR c.phone ILIKE ${value} OR o.order_reference ILIKE ${value}
       OR o."orderNumber"::text ILIKE ${value} OR COALESCE(p.reference, '') ILIKE ${value})`);
   }
+  // Match dashboard revenue. A credit applied to a cancelled order must be
+  // excluded only once, under cancellations. Pending cancellation still counts.
   const sql = `WITH numbered_orders AS (
     SELECT o.*, ROW_NUMBER() OVER (PARTITION BY o.site_id ORDER BY o.created_at, o.id) AS "orderNumber"
     FROM orders o WHERE o.site_id = ANY($1::int[])
   ), filtered AS (
     SELECT p.id, p.order_id AS "orderId", p.amount, p.method, p.reference, p.date AT TIME ZONE 'UTC' AS date,
            o.site_id AS "siteId", o.payment_status AS "paymentStatus",
+           CASE WHEN o.status = 'cancelled' THEN 'cancelled'
+                WHEN p.method = 'Client Credit' THEN 'credit'
+                ELSE 'revenue' END AS "revenueCategory",
            COALESCE(o.order_reference, o."orderNumber"::text) AS "orderNumber",
            c.name AS "customerName", c.phone AS "customerPhone",
            e.name AS "employeeName", s.name AS "siteName"
@@ -62,13 +67,24 @@ export function ledgerQuery(
 export function ledgerPage({ sql, params }: ReturnType<typeof ledgerQuery>, page: number) {
   return {
     text: `${sql}, methods AS (
-      SELECT method, SUM(amount) AS amount, COUNT(*) AS count FROM filtered GROUP BY method
+      SELECT method, SUM(amount) AS amount, COUNT(*) AS count,
+             SUM(amount) FILTER (WHERE "revenueCategory" = 'revenue') AS revenue,
+             SUM(amount) FILTER (WHERE "revenueCategory" = 'cancelled') AS cancelled_amount,
+             COUNT(*) FILTER (WHERE "revenueCategory" = 'cancelled') AS cancelled_count,
+             SUM(amount) FILTER (WHERE "revenueCategory" = 'credit') AS credit_amount,
+             COUNT(*) FILTER (WHERE "revenueCategory" = 'credit') AS credit_count
+      FROM filtered GROUP BY method
     ), visible AS (
       SELECT * FROM filtered ORDER BY date DESC, id DESC LIMIT ${pageSize} OFFSET $${params.length + 1}
     )
     SELECT COALESCE((SELECT json_agg(to_jsonb(v) || jsonb_build_object('amount', v.amount::text)
                                     ORDER BY v.date DESC, v.id DESC) FROM visible v), '[]') AS payments,
            json_build_object('amount', COALESCE(SUM(amount), 0), 'count', COALESCE(SUM(count), 0),
+                             'revenue', COALESCE(SUM(revenue), 0),
+                             'cancelledAmount', COALESCE(SUM(cancelled_amount), 0),
+                             'cancelledCount', COALESCE(SUM(cancelled_count), 0),
+                             'creditAmount', COALESCE(SUM(credit_amount), 0),
+                             'creditCount', COALESCE(SUM(credit_count), 0),
                              'byMethod', COALESCE(json_object_agg(method, amount), '{}')) AS totals
     FROM methods`,
     values: [...params, (page - 1) * pageSize],
@@ -77,15 +93,18 @@ export function ledgerPage({ sql, params }: ReturnType<typeof ledgerQuery>, page
 
 const labels = {
   fr: {
-    headers: ["Date", "Commande", "Client", "Site", "Mode de paiement", "Référence de transaction", "Statut actuel", "Employé", "Montant"],
+    headers: ["Date", "Commande", "Client", "Site", "Mode de paiement", "Référence de transaction", "Statut actuel", "Employé", "Montant", "Traitement du paiement", "Chiffre d’affaires"],
+    cancelled: "Commande annulée", credit: "Avoir client", revenue: "Inclus dans le chiffre d’affaires",
     paid: "Payé", partial: "Partiel", unpaid: "Impayé", cash: "Espèces", bank: "Virement bancaire",
   },
   en: {
-    headers: ["Date", "Order", "Customer", "Site", "Payment Method", "Transaction Reference", "Current status", "Employee", "Amount"],
+    headers: ["Date", "Order", "Customer", "Site", "Payment Method", "Transaction Reference", "Current status", "Employee", "Amount", "Payment treatment", "Revenue"],
+    cancelled: "Cancelled order", credit: "Customer credit", revenue: "Included in revenue",
     paid: "Paid", partial: "Partial", unpaid: "Unpaid", cash: "Cash", bank: "Bank transfer",
   },
   pt: {
-    headers: ["Data", "Pedido", "Cliente", "Local", "Método de pagamento", "Referência da transação", "Estado atual", "Funcionário", "Valor"],
+    headers: ["Data", "Pedido", "Cliente", "Local", "Método de pagamento", "Referência da transação", "Estado atual", "Funcionário", "Valor", "Tratamento do pagamento", "Faturação"],
+    cancelled: "Pedido cancelado", credit: "Crédito do cliente", revenue: "Incluído na faturação",
     paid: "Pago", partial: "Parcial", unpaid: "Não pago", cash: "Numerário", bank: "Transferência bancária",
   },
 };
@@ -114,9 +133,11 @@ export async function* ledgerCsv(
       const { rows } = await client.query("FETCH FORWARD 500 FROM ledger_export");
       yield rows.map(p => csvLine([
         p.local_date, p.orderNumber, p.customerName, p.siteName,
-        p.method === "Cash" ? t.cash : p.method === "Bank Transfer" ? t.bank : p.method,
+        p.method === "Cash" ? t.cash : p.method === "Bank Transfer" ? t.bank : p.method === "Client Credit" ? t.credit : p.method,
         p.reference, p.paymentStatus === "paid" ? t.paid : p.paymentStatus === "partial" ? t.partial : t.unpaid,
         p.employeeName, p.amount,
+        p.revenueCategory === "cancelled" ? t.cancelled : p.revenueCategory === "credit" ? t.credit : t.revenue,
+        p.revenueCategory === "revenue" ? p.amount : 0,
       ])).join("");
       if (rows.length < 500) break;
     }

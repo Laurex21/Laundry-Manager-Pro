@@ -25,6 +25,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { useSearch } from "wouter";
 import {
+  Ban,
   CreditCard,
   CheckCircle2,
   Download,
@@ -85,6 +86,7 @@ type LedgerPayment = {
   method: string;
   reference: string | null;
   paymentStatus: string;
+  revenueCategory: "revenue" | "cancelled" | "credit";
   employeeName: string | null;
   amount: string;
 };
@@ -96,7 +98,16 @@ type LedgerResponse = {
   pageSize: number;
   page: number;
   payments: LedgerPayment[];
-  totals: { amount: number; count: number; byMethod: Record<string, number> };
+  totals: {
+    amount: number;
+    count: number;
+    revenue: number;
+    cancelledAmount: number;
+    cancelledCount: number;
+    creditAmount: number;
+    creditCount: number;
+    byMethod: Record<string, number>;
+  };
 };
 
 function PaymentLedger() {
@@ -200,6 +211,7 @@ function PaymentLedger() {
     }
   }
 
+  const money = (amount: number) => `${symbol}${amount.toLocaleString(i18n.language)}`;
   const paymentStatusLabel = (status: string) => status === "paid" ? t("paid") : status === "partial" ? t("partial") : t("unpaid");
   return <div className="space-y-5" data-testid="payment-ledger-redesign">
     <div className="grid gap-4 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
@@ -238,24 +250,45 @@ function PaymentLedger() {
         failed={ledger.isError} refresh={() => void ledger.refetch()} />}
     {ledger.isLoading && <p role="status">{t("loading")}</p>}
     {valid && data?.totals && <>
-    <div className="grid gap-3 sm:grid-cols-3">
-      <div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm">
-        <p className="text-xs text-muted-foreground">{t("total")}</p>
-        <p className="text-xl font-bold">{symbol}{data.totals.amount.toLocaleString(i18n.language)}</p>
+    <div className={data.totals.creditCount ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-4" : "grid gap-3 md:grid-cols-3"}>
+      <div className="min-w-0 rounded-2xl border border-primary/10 bg-card p-4 shadow-sm" data-testid="ledger-gross">
+        <p className="text-sm font-medium">{t("ledger_gross")}</p>
+        <p className="my-1 break-words text-xl font-bold tabular-nums">{money(data.totals.amount)}</p>
+        <p className="text-xs text-muted-foreground">{t("ledger_count", { count })}</p>
       </div>
-      <div className="rounded-2xl border border-primary/10 bg-card p-4 shadow-sm">
-        <p className="text-xs text-muted-foreground">{t("payments")}</p>
-        <p className="text-xl font-bold">{count.toLocaleString(i18n.language)}</p>
+      <div className="min-w-0 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" data-testid="ledger-cancelled">
+        <p className="flex items-start gap-2 text-sm font-medium">
+          <Ban className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{t("ledger_cancelled")}
+        </p>
+        <p className="my-1 break-words text-xl font-bold tabular-nums">{money(data.totals.cancelledAmount)}</p>
+        <p className="text-xs">{t("ledger_count", { count: data.totals.cancelledCount })} · {t("ledger_excluded")}</p>
       </div>
-      <Button variant="outline" className="h-full min-h-14" onClick={exportCsv} disabled={!count || exporting}>
+      {data.totals.creditCount > 0 && (
+        <div className="min-w-0 rounded-2xl border bg-muted/40 p-4" data-testid="ledger-credits">
+          <p className="text-sm font-medium">{t("ledger_credits")}</p>
+          <p className="my-1 break-words text-xl font-bold tabular-nums">{money(data.totals.creditAmount)}</p>
+          <p className="text-xs text-muted-foreground">{t("ledger_count", { count: data.totals.creditCount })} · {t("ledger_excluded")}</p>
+        </div>
+      )}
+      <div className="min-w-0 rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="ledger-revenue">
+        <p className="text-sm font-medium">{t("ledger_revenue")}</p>
+        <p className="my-1 break-words text-xl font-bold tabular-nums">{money(data.totals.revenue)}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("ledger_count", { count: count - data.totals.cancelledCount - data.totals.creditCount })}
+        </p>
+      </div>
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {count > 0 && <span className="text-xs text-muted-foreground">{t("ledger_by_method")}</span>}
+        {Object.entries(data.totals.byMethod).map(([key, value]) => (
+          <Badge key={key} variant="secondary">{t(key, { defaultValue: key })} · {money(value)}</Badge>
+        ))}
+      </div>
+      <Button variant="outline" onClick={exportCsv} disabled={!count || exporting}>
         {exporting ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Download className="mr-2 size-4" />}
         {t("export_csv")} ({count})
       </Button>
-    </div>
-    <div className="flex flex-wrap gap-2">
-      {Object.entries(data.totals.byMethod).map(([key, value]) => (
-        <Badge key={key} variant="secondary">{t(key, { defaultValue: key })}: {symbol}{value.toLocaleString(i18n.language)}</Badge>
-      ))}
     </div>
     {lastPage > 1 && <div className="flex flex-wrap items-center justify-between gap-2">
       <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t("ui_previous")}</Button>
@@ -275,8 +308,16 @@ function PaymentLedger() {
         </thead>
         <tbody>
           {rows.map(p => (
-            <tr key={p.id} className="border-t">
-              <td className="p-3">{dateFormat.format(new Date(p.date))}</td>
+            <tr key={p.id} className={p.revenueCategory === "cancelled"
+              ? "border-t bg-amber-50 dark:bg-amber-950/30" : "border-t"}>
+              <td className="p-3">
+                {p.revenueCategory === "cancelled" && (
+                  <Badge className="mb-1 flex w-fit gap-1 whitespace-nowrap bg-amber-200 text-amber-950 hover:bg-amber-200">
+                    <Ban className="size-3.5" aria-hidden="true" />{t("ledger_cancelled_badge")}
+                  </Badge>
+                )}
+                {dateFormat.format(new Date(p.date))}
+              </td>
               <td className="p-3">
                 <div>#{p.orderNumber}</div>
                 <Button
@@ -304,7 +345,12 @@ function PaymentLedger() {
               <td className="p-3">{p.reference || "—"}</td>
               <td className="p-3"><Badge variant={p.paymentStatus === "paid" ? "default" : "secondary"}>{paymentStatusLabel(p.paymentStatus)}</Badge></td>
               <td className="p-3">{p.employeeName || "—"}</td>
-              <td className="p-3 font-mono font-semibold">{symbol}{Number(p.amount).toLocaleString()}</td>
+              <td className="p-3">
+                <span className="whitespace-nowrap font-mono font-semibold">{money(Number(p.amount))}</span>
+                {p.revenueCategory !== "revenue" && (
+                  <span className="mt-1 block text-xs font-medium">{t("ledger_excluded")}</span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
