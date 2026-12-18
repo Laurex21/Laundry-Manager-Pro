@@ -584,6 +584,7 @@ export default function Payments() {
         method: successPayment.method,
         date: successPayment.date,
         newStatus: successPayment.newStatus,
+        orderStatus: orderDetails?.status ?? allOrders?.find(order => order.id === successPayment.orderId)?.status,
         agentName: currentPayment?.collectedByEmployee?.name,
         creditApplied: successPayment.creditApplied,
         creditAdded: successPayment.creditAdded,

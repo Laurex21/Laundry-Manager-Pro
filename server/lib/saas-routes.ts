@@ -1,3 +1,4 @@
+import { cancellationMarker } from "../../shared/receipt-cancellation";
 import { permits } from "../../shared/team-access";
 import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
 import { promoCode } from "../../shared/saas-promos";
@@ -177,7 +178,7 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
     if (!saasOrganisationEnabled(req.organisationId) || !req.saas) return res.status(404).json({ code: "SAAS_DISABLED" });
     try {
       const data = z.object({ orderId: z.number().int().positive(), paymentId: z.number().int().positive().optional(), kind: z.enum(["deposit","payment","subscriber"]), html: z.string().min(20).max(2_000_000) }).strict().parse(req.body);
-      const row = (await saasStore.db.query(`SELECT o.site_id FROM orders o JOIN sites s ON s.id=o.site_id WHERE o.id=$1 AND s.organisation_id=$2`, [data.orderId, req.organisationId])).rows[0];
+      const row = (await saasStore.db.query(`SELECT o.site_id, o.status FROM orders o JOIN sites s ON s.id=o.site_id WHERE o.id=$1 AND s.organisation_id=$2`, [data.orderId, req.organisationId])).rows[0];
       if (!row || !req.authorizedSiteIds.includes(row.site_id)) return res.sendStatus(404);
       if (data.kind === "payment") {
         if (!data.paymentId || !(await saasStore.db.query("SELECT id FROM payments WHERE id=$1 AND order_id=$2", [data.paymentId,data.orderId])).rows.length) return res.sendStatus(404);
@@ -189,7 +190,11 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       const scope = restrictedCopy
         ? `:team:${customers ? "customer" : "name"}:${payments ? "payments" : "order"}`
         : "";
-      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${scope}`;
+      // Preserve the original. Freeze a separate copy after cancellation, and
+      // reject stale documents if the order changed while it was being rendered.
+      const cancelled = row.status === "cancelled";
+      if (cancelled !== data.html.includes(cancellationMarker)) return res.sendStatus(409);
+      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${scope}${cancelled ? ":cancelled" : ""}`;
       // Client-rendered business document, never a proof of SaaS payment. JSON only;
       // this HTML is never served as active markup on the application's origin.
       await saasStore.db.query(`INSERT INTO saas_receipt_snapshots (organisation_id,order_id,receipt_key,html) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [req.organisationId,data.orderId,key,data.html]);
