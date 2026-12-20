@@ -1,3 +1,4 @@
+import { isReceptionRole } from "@/lib/reception";
 import { AgencyAlertBell } from "@/components/agency-alert-bell";
 import { useQueryClient } from "@tanstack/react-query";
 import { BrandLogo } from "@/components/brand-logo";
@@ -14,7 +15,7 @@ import { useCurrency, type Currency } from "@/hooks/use-currency";
 import { CURRENCIES, currencyName } from "@/lib/currency-registry";
 import {
   LayoutDashboard, ShoppingBag, Users, Menu, LogOut, Shirt, Receipt, House, Store, Search, RotateCcw, MessageCircle, Wallet, FileText, Pencil, LayoutGrid,
-  Globe, Banknote, CreditCard, BarChart3, Check, Cog, UserCheck, TrendingUp,
+  PackageCheck, UserPlus, Globe, Banknote, CreditCard, BarChart3, Check, Cog, UserCheck, TrendingUp,
   Settings, Building2, ChevronDown, MoreHorizontal, ChevronRight, ArrowLeft,
   ListChecks, CircleHelp, Download, Boxes, Handshake, GraduationCap,
 } from "lucide-react";
@@ -112,7 +113,9 @@ const ACCOUNT_TOOLS: NavItem[] = [
 const BOTTOM_NAV_HREFS = ["/", "/orders", "/customers", "/payments"];
 
 function useWorkspace() {
-  const { user, userRole, canAccess, hasFeature } = useAuth();
+  const { user, userRole, canAccess, canWrite, currentSite, hasFeature } = useAuth();
+  const reception = !!currentSite && !historicalSite(user) && canAccess("dashboard") && canAccess("orders")
+    && isReceptionRole(userRole, user?.accessProfile?.title);
   const ambassador = useAmbassador();
   function permitted({ page }: NavItem) {
     if (user?.saasSuspended || user?.agencyAccessRevoked) return false;
@@ -131,7 +134,20 @@ function useWorkspace() {
     return canAccess(page);
   }
   const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(permitted) })).filter((g) => g.items.length);
+  const deskTools: NavItem[] = [];
+  if (reception) {
+    if (canWrite("customers")) deskTools.push({icon:UserPlus,href:"/customers?create=true",page:"new-customer",labelKey:"register_new_customer"});
+    if (canWrite("orders")) deskTools.push({icon:FileText,href:"/orders?draft=true",page:"draft",labelKey:"desk_draft"});
+    if (canAccess("payments")) deskTools.push({icon:Receipt,href:"/payments?view=history",page:"receipts",labelKey:"desk_receipts_link"});
+    groups.push({key:"desk_area", icon:PackageCheck, color:"bg-teal-100 text-teal-700",
+      items:[{icon:PackageCheck,href:"/orders?status=ready",page:"pickups",labelKey:"desk_pickups"}, ...deskTools]});
+  }
   const items = groups.flatMap((g) => g.items);
+  const primary = ["dashboard","orders","customers","payments","pickups"];
+  const frontDesk = reception ? items.filter(i => primary.includes(i.page)).map(i =>
+    i.page === "customers" ? {...i,labelKey:"customers"} :
+    i.page === "payments" && canWrite("payments") ? {...i,labelKey:"nav_collect",icon:Banknote} : i) : [];
+  const pinnable = (item: NavItem) => !frontDesk.some(i => i.page === item.page);
   const account = ACCOUNT_TOOLS.filter(permitted);
   const key = `xpresspro-shortcuts-v1:${user?.id}:${userRole}:${user?.organisationId}`;
   const [saved, setSaved] = useState<{ key: string; pages: string[] }>();
@@ -142,10 +158,10 @@ function useWorkspace() {
     } catch {
       /* Storage may be unavailable. */
     }
-    return ["payments", "treasury", "reports"];
-  }, [key]);
+    return reception ? ["new-customer","draft","receipts"] : ["payments", "treasury", "reports"];
+  }, [key, reception]);
   const selection: string[] = saved?.key === key ? saved.pages : stored;
-  const shortcuts = items.filter((item) => selection.includes(item.page)).slice(0, 4);
+  const shortcuts = items.filter((item) => pinnable(item) && selection.includes(item.page)).slice(0, 4);
   function toggle(page: string) {
     const pages = shortcuts.map((item) => item.page);
     const next = pages.includes(page) ? pages.filter((p) => p !== page) : [...pages, page];
@@ -157,7 +173,7 @@ function useWorkspace() {
       /* In-memory only. */
     }
   }
-  return { groups, items, account, shortcuts, toggle };
+  return { groups, items, account, shortcuts, toggle, frontDesk, reception, pinnable };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -168,7 +184,7 @@ const normalize = (text: string) =>
     .replace(/[\u0300-\u036f]/g, "");
 
 export function ToolsPage() {
-  const { groups, account, shortcuts, toggle } = useContext(Workspace)!;
+  const { groups, account, shortcuts, toggle, pinnable } = useContext(Workspace)!;
   const { t } = useTranslation();
   const searchParams = useSearch();
   const params = new URLSearchParams(searchParams);
@@ -185,7 +201,7 @@ export function ToolsPage() {
   const matches = (item: NavItem) =>
     normalize(t(item.labelKey) + (item.page === "treasury" ? " " + t("nav_treasury_note") : "")).includes(query);
   const filtered = groups
-    .map((g) => ({ ...g, items: normalize(t(g.key)).includes(query) ? g.items : g.items.filter(matches) }))
+    .map((g) => ({ ...g, items: g.items.filter(item => (!edit || pinnable(item)) && (normalize(t(g.key)).includes(query) || matches(item))) }))
     .filter((g) => g.items.length);
   const personal = edit ? [] : account.filter(matches);
   const row = (item: NavItem) => {
@@ -301,11 +317,16 @@ export function ToolsPage() {
 }
 
 function SidebarLinks({ close }: { close: () => void }) {
-  const { groups, shortcuts, account } = useContext(Workspace)!;
+  const { groups, shortcuts, account, frontDesk, reception } = useContext(Workspace)!;
   const { t } = useTranslation();
   const [path] = useLocation();
-  const view = new URLSearchParams(useSearch()).get("view");
+  const params = new URLSearchParams(useSearch());
+  const view = params.get("view");
   const active = (item: NavItem) => {
+    if (reception && path === "/orders" && params.has("draft")) return item.page === "draft";
+    if (reception && path === "/orders" && params.get("status") === "ready") return item.page === "pickups";
+    if (reception && path === "/payments" && params.get("view") === "history") return item.page === "receipts";
+    if (reception && path === "/customers" && params.get("create") === "true") return item.page === "new-customer";
     if (item.page === "dashboard") return path === "/dashboard" || path === "/";
     if (path === "/pilotage")
       return item.href === (view ? "/pilotage?view=" + (view === "investment" ? "treasury" : view) : "/pilotage");
@@ -334,7 +355,7 @@ function SidebarLinks({ close }: { close: () => void }) {
   return (
     <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3" data-testid="grouped-navigation">
       <p className={label}>{t("nav_workspace")}</p>
-      {groups.map((g) =>
+      {reception ? frontDesk.map(i=>itemLink(i)) : groups.map((g) =>
         g.key === "nav_home" ? (
           itemLink(g.items[0])
         ) : (
@@ -643,7 +664,7 @@ function DemoBanner() {
 export default function LayoutShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { user, logout, planSlug, canAccess, currentSite, allSites, userRole } = useAuth();
+  const { user, logout, planSlug, canAccess, canWrite, currentSite, allSites, userRole } = useAuth();
   const alertSite = currentSite ?? (allSites.length === 1 ? allSites[0] : null);
   const client = useQueryClient();
   const staffScope = user?.userType === "staff" ? JSON.stringify([user.id, user.currentSite?.id, user.role, user.accessProfile, user.saasSuspended, user.agencyAccessRevoked]) : "";
@@ -702,7 +723,7 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
   const bottomNavItems = workspace.items.filter(item => BOTTOM_NAV_HREFS.includes(item.href))
     .map(item => item.page === "payments" && financeTab
       ? {page:"finances", href:"/tools?group=nav_finance", labelKey:"nav_finance", icon:Wallet}
-      : {...item, labelKey: ({dashboard:"nav_home",customers:"customers",payments:"nav_collect"} as Record<string,string>)[item.page] ?? item.labelKey});
+      : {...item, labelKey: ({dashboard:"nav_home",customers:"customers",payments:canWrite("payments") ? "nav_collect" : "payments"} as Record<string,string>)[item.page] ?? item.labelKey});
   const params = new URLSearchParams(useSearch());
   const activeFinance = !!financeTab && (params.get("group") === "nav_finance" ||
     location === "/payments" || location === "/expenses" ||

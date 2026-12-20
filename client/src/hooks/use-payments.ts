@@ -17,6 +17,7 @@ export function usePaymentsByOrder(orderId: number) {
       return res.json();
     },
     enabled: !!orderId,
+    staleTime: 0,
   });
 }
 

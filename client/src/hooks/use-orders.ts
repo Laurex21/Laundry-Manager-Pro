@@ -12,6 +12,7 @@ type CreateOrderInput = z.infer<typeof createOrderWithItemsSchema>;
 export function useOrders(enabled = true) {
   return useQuery({
     queryKey: [api.orders.list.path],
+    staleTime: 15000,
     enabled,
     queryFn: async () => {
       const res = await fetch(api.orders.list.path, { credentials: "include" });
@@ -21,7 +22,7 @@ export function useOrders(enabled = true) {
   });
 }
 
-export function useOrder(id: number) {
+export function useOrder(id: number, fresh = false) {
   return useQuery({
     queryKey: [api.orders.get.path, id],
     queryFn: async () => {
@@ -31,6 +32,7 @@ export function useOrder(id: number) {
       return api.orders.get.responses[200].parse(await res.json());
     },
     enabled: !!id,
+    refetchOnMount: fresh ? "always" : true,
   });
 }
 

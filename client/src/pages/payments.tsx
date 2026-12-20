@@ -362,7 +362,7 @@ function PaymentLedger() {
 }
 
 export default function Payments() {
-  const { data: allOrders, isLoading: ordersLoading } = useOrders();
+  const { data: allOrders, isLoading: ordersLoading, isFetching: refreshingOrders, isError: ordersFailed } = useOrders();
   const { currentSite, allSites, planSlug, canWrite } = useAuth();
   const canRecord = canWrite("payments");
   const { t, i18n } = useTranslation();
@@ -399,6 +399,9 @@ export default function Payments() {
   const searchParams = new URLSearchParams(useSearch());
   const requestedView = searchParams.get("view");
   const requestedCustomerId = Number(searchParams.get("customerId"));
+  const requestedOrderId = Number(searchParams.get("orderId"));
+  const handledOrder = useRef<number | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [view, setView] = useState<"register" | "history">(!canRecord || requestedView === "history" ? "history" : "register");
 
   useEffect(() => {
@@ -406,15 +409,29 @@ export default function Payments() {
   }, [requestedView, canRecord]);
 
   useEffect(() => {
-    if (!Number.isInteger(requestedCustomerId) || requestedCustomerId <= 0 || !allOrders) return;
+    if (!canRecord || !requestedOrderId || refreshingOrders || ordersFailed || !allOrders || requestedOrderId === handledOrder.current) return;
+    handledOrder.current = requestedOrderId;
+    const target = allOrders.find(o => o.id === requestedOrderId && o.siteId === currentSite?.id);
+    if (target && target.paymentStatus !== "paid" && !NON_PAYABLE_ORDER_STATUSES.has(target.status)) {
+      setUnavailable(false);
+      setSelectedOrderId(target.id);
+      setOrderSearch(String(orderDisplayId(target)));
+    } else {
+      setUnavailable(true);
+      setSelectedOrderId(null);
+    }
+  }, [allOrders, requestedOrderId, currentSite?.id, canRecord, refreshingOrders, ordersFailed]);
+
+  useEffect(() => {
+    if (requestedOrderId || !Number.isInteger(requestedCustomerId) || requestedCustomerId <= 0 || !allOrders) return;
     const customerOrder = allOrders.find((order: any) => Number(order.customerId ?? order.customer?.id) === requestedCustomerId && order.paymentStatus !== "paid" && !NON_PAYABLE_ORDER_STATUSES.has(order.status));
     if (customerOrder) {
       setOrderSearch(customerOrder.customer?.name || customerOrder.customer?.phone || "");
       setSelectedOrderId(customerOrder.id);
     }
-  }, [allOrders, requestedCustomerId]);
+  }, [allOrders, requestedCustomerId, requestedOrderId]);
 
-  const { data: orderPayments } = usePaymentsByOrder(selectedOrderId || 0);
+  const { data: orderPayments, isFetching: checkingPayments, isError: paymentsFailed } = usePaymentsByOrder(selectedOrderId || 0);
   const { mutate: createPayment, isPending } = useCreatePayment();
 
   const unpaidOrders = useMemo(() => {
@@ -463,6 +480,7 @@ export default function Payments() {
   const surplus = Math.max(0, amountReceived - remainingAfterCredit);
 
   const handleSelectOrder = useCallback((orderId: number) => {
+    setUnavailable(false);
     setSelectedOrderId(orderId);
     setAmount("");
     setCreditToApply("0");
@@ -477,7 +495,7 @@ export default function Payments() {
   }, [amount, t]);
 
   function recordPayment(disposition: "return" | "credit") {
-    if (!selectedOrderId || !selectedOrder || NON_PAYABLE_ORDER_STATUSES.has(selectedOrder.status) || amountError || !paymentDate) return;
+    if (!orderPayments || checkingPayments || paymentsFailed || !selectedOrderId || !selectedOrder || NON_PAYABLE_ORDER_STATUSES.has(selectedOrder.status) || amountError || !paymentDate) return;
     if (amountReceived <= 0 && appliedCredit <= 0) return;
     if (paymentSubmissionLock.current || isPending) return;
     paymentSubmissionLock.current = true;
@@ -661,6 +679,7 @@ export default function Payments() {
       </div>
       {!canRecord || view === "history" ? <PaymentLedger key={currentSite?.id ?? "all"} /> : <>
 
+      {unavailable && <p role="status" className="rounded-xl border bg-muted p-3">{t("desk_unavailable")}</p>}
       {successPayment && (
         <div
           className="flex flex-col sm:flex-row items-start sm:items-center gap-3 p-4 rounded-lg border border-green-200 dark:border-green-900/40 bg-green-50/60 dark:bg-green-950/10"
@@ -708,8 +727,9 @@ export default function Payments() {
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-start">
+        {paymentsFailed && <p role="alert" className="text-destructive lg:col-span-3">{t("financial_refresh_failed")}</p>}
         {/* Payment form - 2/3 */}
-        <div className="order-2 overflow-hidden rounded-2xl border border-primary/10 bg-card shadow-sm lg:order-1 lg:col-span-2">
+        <div className={`${requestedOrderId && selectedOrder ? "order-first" : "order-2"} overflow-hidden rounded-2xl border border-primary/10 bg-card shadow-sm lg:order-1 lg:col-span-2`}>
           <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-[#082D5B] text-white">
             <CreditCard className="w-4 h-4 text-violet-200" />
             <span className="font-semibold text-sm">{t("register_payment")}</span>
@@ -936,7 +956,7 @@ export default function Payments() {
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={isPending || (amountReceived <= 0 && appliedCredit <= 0) || !paymentDate || !!amountError}
+                  disabled={!orderPayments || checkingPayments || paymentsFailed || isPending || (amountReceived <= 0 && appliedCredit <= 0) || !paymentDate || !!amountError}
                   data-testid="button-submit-payment"
                 >
                   {isPending

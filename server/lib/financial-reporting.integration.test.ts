@@ -3,6 +3,7 @@ import { mock } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api";
 import * as schema from "../../shared/schema";
+import { getReception } from "./reception";
 import { decisionRange } from "./decision-support";
 import { reportingDateRange } from "./reporting-date";
 
@@ -101,6 +102,32 @@ try {
   const updated = await storage.getDashboardData([1], false, zone);
   assert.equal(updated.todayRevenue, 18010);
   assert.equal(updated.revenueByDay.at(-1).value, updated.todayRevenue);
+  await pg.exec(`
+    UPDATE employees SET auth_user_id='agent' WHERE id=1;
+    UPDATE orders SET created_by_employee_id=1, created_at='2026-10-31 23:05' WHERE id IN (1,3,5);
+    UPDATE orders SET status='ready' WHERE id IN (1,2,5);
+    UPDATE orders SET pickup_date='2026-10-31 23:00' WHERE id=1;
+    UPDATE orders SET delivered_at='2026-11-01 08:02' WHERE id=4;
+    INSERT INTO employee_activities(employee_id,actor_user_id,site_id,action_type,order_id,action_date) VALUES
+      (1,'agent',1,'order_delivered',4,'2026-11-01 08:02'),(1,'agent',1,'order_delivered',4,'2026-11-01 08:03');
+    INSERT INTO payments(order_id,amount,method,date,collected_by_employee_id) VALUES
+      (2,750,'Cash','2026-11-01 08:02',2),(2,250,'Client Credit','2026-11-01 08:02',1);
+  `);
+  const desk = await getReception(pool, 1, "agent", zone, true, now);
+  assert.equal(desk.today, "2026-11-01");
+  assert.equal(desk.ready, 2);
+  assert.equal(desk.late, 1);
+  assert.equal(desk.queue[1].pickupDay, "2026-11-01");
+  assert.equal(desk.dayStart, Date.parse("2026-10-31T23:00:00Z"));
+  assert.equal((await storage.getDashboardData([1], false, zone, true)).ownerOverview.late, desk.late);
+  assert.deepEqual(desk.queue.map(r => [r.id,r.reference,Number(r.balance)]), [[2,"3",4000],[1,"1",0]]);
+  assert.equal(Number(desk.queue[1].kg), 1.5);
+  assert.deepEqual([desk.deposits,desk.withdrawals,Number(desk.receipts)], [1,1,14000]);
+  const restricted = await getReception(pool, 1, "other", zone, false, now);
+  assert.equal(restricted.receipts, null);
+  assert.ok(restricted.queue.every(r => r.balance === null));
+  assert.equal(restricted.withdrawals + restricted.deposits, 0);
+  assert.equal((await getReception(pool, 3, "agent", zone, true, now)).queue.length, 0);
   console.log("Financial reporting passed: collections, settlement, expenses, agency scope, staff, service value and local month boundary.");
 } finally {
   mock.timers.reset();

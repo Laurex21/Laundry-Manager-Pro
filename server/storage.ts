@@ -1313,13 +1313,13 @@ export class DatabaseStorage implements IStorage {
           count: sql<number>`count(*) filter (where balance > 0)::int`,
           late: sql<number>`count(*) filter (where overdue)::int`,
         }).from(db.select({
-          overdue: sql<boolean>`${orders.status} <> 'delivered' and ${orders.pickupDate}::date < ${today}::date`.as("overdue"),
+          overdue: sql<boolean>`${orders.status} <> 'delivered' and ${orders.pickupDate} < ${todayStart.toISOString()}::timestamp`.as("overdue"),
           balance: sql<string>`greatest(${orders.totalAmount} - coalesce(sum(${payments.amount}), 0), 0)`.as("balance"),
         }).from(orders).leftJoin(payments, eq(payments.orderId, orders.id))
           .where(and(siteWhere, ne(orders.status, "cancelled"), ne(orders.status, "cancellation_requested")))
           .groupBy(orders.id).as("due")),
       ]);
-      ownerOverview = { receipts: dailyRows, costs, due: {count: due.count, amount: due.amount}, late: due.late };
+      ownerOverview = { dayStart: todayStart.getTime(), receipts: dailyRows, costs, due: {count: due.count, amount: due.amount}, late: due.late };
     }
     const kgByDay = revenueByDay.map(({ date }) => ({ date, value: 0 }));
 

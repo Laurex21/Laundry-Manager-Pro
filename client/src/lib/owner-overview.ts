@@ -4,6 +4,7 @@ import type { TreasuryReport } from "@shared/site-treasury";
 
 type Amount = { day: string; amount: string };
 export type OwnerOverview = {
+  dayStart?: number;
   late: number;
   receipts: (Amount & { siteId: number })[];
   costs: Amount[];
@@ -58,10 +59,12 @@ export function consolidate(books: (Balance | undefined | null)[]) {
 }
 
 type Order = { status: string; pickupDate?: string | Date | null };
-export function isOverdue(order: Order, today: string) {
+export function isOverdue(order: Order, today: string, dayStart?: number) {
   if (!order.pickupDate || ["cancelled", "cancellation_requested", "delivered"].includes(order.status))
     return false;
   const day = order.pickupDate instanceof Date ? order.pickupDate.toISOString() : order.pickupDate;
+  // Timestamp pickups are instants. Older date-only orders already carry the business day.
+  if (dayStart && Number.isFinite(dayStart) && day.length > 10) return Date.parse(day) < dayStart;
   return day.slice(0, 10) < today;
 }
 
