@@ -1,3 +1,4 @@
+import { isOverdue, isUnpaid } from "@/lib/owner-overview";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { CustomerReferrerField } from "@/components/customer-referrer-field";
 import { OrderIdentity } from "@/components/order-identity";
@@ -127,7 +128,7 @@ const STATUS_SELECT_COLORS: Record<string, string> = {
   ready: "border-indigo-200 bg-indigo-100 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400",
   delivered: "border-green-200 bg-green-100 text-green-700 dark:border-green-800 dark:bg-green-900/30 dark:text-green-400",
 };
-type OrderStatusFilter = "all" | "active" | "ready" | "unpaid" | "received" | "washing" | "delivered";
+type OrderStatusFilter = "late" | "all" | "active" | "ready" | "unpaid" | "received" | "washing" | "delivered";
 type OrderPeriodFilter = "all" | "today" | "week" | "month";
 
 function dashboardOrderFilters(): { status: OrderStatusFilter; period: OrderPeriodFilter; discounted: boolean } {
@@ -135,7 +136,7 @@ function dashboardOrderFilters(): { status: OrderStatusFilter; period: OrderPeri
   const statusParam = params.get("status") || "all";
   const periodParam = params.get("period") || "all";
   const status: OrderStatusFilter =
-    statusParam === "active" || statusParam === "unpaid" || PIPELINE_STATUSES.has(statusParam)
+    statusParam === "active" || statusParam === "late" || statusParam === "unpaid" || PIPELINE_STATUSES.has(statusParam)
       ? statusParam as OrderStatusFilter
       : "all";
   const period: OrderPeriodFilter =
@@ -343,6 +344,7 @@ export default function Orders() {
   const [search, setSearch] = useState("");
   const [savedDraft, setSavedDraft] = useState<any | null>(null);
   const initialDashboardFilters = useMemo(dashboardOrderFilters, []);
+  const dueDay = useMemo(() => new URLSearchParams(window.location.search).get("day") || format(new Date(),"yyyy-MM-dd"), []);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>(initialDashboardFilters.status);
   const [periodFilter, setPeriodFilter] = useState<OrderPeriodFilter>(initialDashboardFilters.period);
   const [discountedOnly, setDiscountedOnly] = useState(initialDashboardFilters.discounted);
@@ -421,7 +423,7 @@ export default function Orders() {
       total: orders.length,
       active: orders.filter((o: any) => ACTIVE_STATUSES.has(o.status)).length,
       ready: orders.filter((o: any) => o.status === "ready").length,
-      unpaid: orders.filter((o: any) => o.paymentStatus === "unpaid" || o.paymentStatus === "partial").length,
+      unpaid: orders.filter(isUnpaid).length,
     };
   }, [orders]);
 
@@ -438,7 +440,8 @@ export default function Orders() {
     }
     if (statusFilter === "active") result = result.filter((o: any) => ACTIVE_STATUSES.has(o.status));
     if (statusFilter === "ready") result = result.filter((o: any) => o.status === "ready");
-    if (statusFilter === "unpaid") result = result.filter((o: any) => o.paymentStatus === "unpaid" || o.paymentStatus === "partial");
+    if (statusFilter === "unpaid") result = result.filter(isUnpaid);
+    if (statusFilter === "late") result = result.filter(o => isOverdue(o, dueDay));
     if (PIPELINE_STATUSES.has(statusFilter) && statusFilter !== "ready") {
       result = result.filter((o: any) => o.status === statusFilter);
     }
@@ -464,7 +467,7 @@ export default function Orders() {
       });
     }
     return result;
-  }, [orders, search, statusFilter, periodFilter, discountedOnly]);
+  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay]);
 
   const chips: { key: OrderStatusFilter; labelKey: string; count: number; color: string }[] = [
     { key: "all",    labelKey: "all",           count: summary.total,  color: "bg-muted text-foreground" },
@@ -476,6 +479,9 @@ export default function Orders() {
     ? t("no_orders_for_site", "Aucune commande trouvée pour le site {{site}}.", { site: currentSite.name })
     : t("no_orders_found");
   const canViewAllSites = isOwner && currentSite && allSites?.length > 1;
+  if (initialDashboardFilters.status === "late") {
+    chips.push({key:"late", labelKey:"owner_late_filter", count:orders?.filter(o=>isOverdue(o,dueDay)).length ?? 0, color:"bg-red-50 text-red-700"});
+  }
   if (PIPELINE_STATUSES.has(statusFilter) && !chips.some((chip) => chip.key === statusFilter)) {
     chips.push({
       key: statusFilter,

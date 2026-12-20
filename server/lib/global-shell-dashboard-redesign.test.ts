@@ -8,7 +8,7 @@ const dashboard = fs.readFileSync(path.join(root, "client/src/pages/dashboard.ts
 const i18n = fs.readFileSync(path.join(root, "client/src/lib/i18n.ts"), "utf8");
 const storage = fs.readFileSync(path.join(root, "server/storage.ts"), "utf8");
 
-for (const group of ["operations", "production", "management", "administration"]) {
+for (const group of ["nav_home", "operations", "customers", "nav_finance", "pilotage", "management"]) {
   assert.match(shell, new RegExp(`key: "${group}"`), `Missing navigation group: ${group}`);
   assert.match(i18n, new RegExp(`"${group}"`), `Missing translations for: ${group}`);
 }

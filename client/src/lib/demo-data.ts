@@ -1,5 +1,6 @@
 // Fixture data for demo mode. No real backend calls are made.
 
+import { isOverdue } from "./owner-overview";
 import { previousReportingDays } from "@shared/reporting-period";
 import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
 
@@ -266,18 +267,36 @@ const makeStats = (siteId?: number | null) => {
 const makeDashboard = (siteId?: number | null) => {
   const orders = ordersForSite(siteId);
   const expenses = expensesForSite(siteId);
-  const revenue = moneySum(orders);
-  const expensesTotal = moneySum(expenses);
-  const weekOrders = orders.filter((order) => orderReportDate(order) >= new Date(now.getTime() - 7 * 86400000));
+  const collected = paymentsForSite(siteId);
+  const receipts = collected.map(p => ({
+    day: format(parseISO(p.createdAt), "yyyy-MM-dd"), amount:p.amount,
+    siteId: orders.find(order => order.id === p.orderId)!.siteId,
+  }));
+  const outstanding = orders.map(order => Math.max(0,Number(order.totalAmount) -
+    moneySum(collected.filter(p => p.orderId === order.id)))).filter(amount => amount > 0);
+  const today = format(now,"yyyy-MM-dd");
+  const month = today.slice(0,7);
+  const week = format(startOfWeek(now,{weekStartsOn:1}),"yyyy-MM-dd");
+  const revenue = moneySum(receipts.filter(p=>p.day.startsWith(month)));
+  const expensesTotal = moneySum(expenses.filter(e=>format(parseISO(e.date),"yyyy-MM")===month));
+  const weekOrders = orders.filter((order) => format(orderReportDate(order),"yyyy-MM-dd")>=week);
   const todayOrders = orders.filter((order) => orderReportDate(order).toDateString() === now.toDateString());
 
   return {
+    reportingDate: format(now,"yyyy-MM-dd"),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ownerOverview: {
+      late: orders.filter(order => isOverdue(order,format(now,"yyyy-MM-dd"))).length,
+      receipts, costs: expenses.map(e=>({day: format(parseISO(e.date),"yyyy-MM-dd"), amount:e.amount})),
+      due: {count: outstanding.length, amount:String(outstanding.reduce((sum,v)=>sum+v,0))},
+    },
     siteCount: DEMO_USER.allSites.length,
     todayOrders: todayOrders.length,
-    todayRevenue: moneySum(todayOrders),
+    todayRevenue: moneySum(receipts.filter(p=>p.day===today)),
     weekOrders: weekOrders.length,
-    weekRevenue: moneySum(weekOrders),
-    monthOrders: orders.length,
+    weekStartDate: week,
+    weekRevenue: moneySum(receipts.filter(p=>p.day>=week)),
+    monthOrders: orders.filter(order=>format(orderReportDate(order),"yyyy-MM")===month).length,
     monthRevenue: revenue,
     monthExpenses: expensesTotal,
     ordersByStatus: statusCounts(orders),
@@ -291,7 +310,7 @@ const makeDashboard = (siteId?: number | null) => {
         id: site.id,
         name: site.name,
         city: site.city,
-        revenue: moneySum(siteOrders),
+        revenue: moneySum(receipts.filter(p=>p.siteId===site.id && p.day.startsWith(month))),
         orders: siteOrders.length,
         memberCount: site.memberCount,
         isActive: site.isActive,
@@ -495,6 +514,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   if (path === "/api/subscriptions/notifications/due") return [];
 
   // Analytics
+  if (/^\/api\/reports\/treasury\/\d+$/.test(path)) return null;
   if (path === "/api/analytics/dashboard") return makeDashboard(selectedSiteId);
   if (path.startsWith("/api/analytics/kpis")) return makeKpis(selectedSiteId);
   if (path === "/api/analytics/waste") return [];

@@ -1947,7 +1947,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     const allSites = siteId === null || siteId === undefined;
     const timeZone = await financialZone(req, allSites ? scopedSites(req) : [siteId as number]);
-    const data = await storage.getDashboardData(allSites ? scopedSites(req) : (siteId as number), allSites, timeZone);
+    const data = await storage.getDashboardData(allSites ? scopedSites(req) : (siteId as number), allSites, timeZone,
+      (req as any).isOrganisationOwner === true && (allSites || scopedSites(req).includes(siteId as number)));
     res.set("Cache-Control", "private, no-store").json({ ...data, timeZone });
   });
 
