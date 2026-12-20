@@ -39,6 +39,9 @@ assert.equal(consolidate([]).balance, null);
 const order = { paymentStatus: "partial", status: "washing", pickupDate: "2026-12-25T00:00:00Z" };
 assert.ok(isOverdue(order, "2026-12-26"));
 assert.ok(!isOverdue(order, "2026-12-25"));
+const cutoff = Date.parse("2026-12-24T23:00:00Z");
+assert.ok(!isOverdue({...order,pickupDate:"2026-12-24T23:00Z"}, "2026-12-25", cutoff));
+assert.ok(isOverdue({...order,pickupDate:"2026-12-24T22:59Z"}, "2026-12-25", cutoff));
 assert.ok(isUnpaid(order));
 for (const status of ["cancelled", "cancellation_requested"]) {
   assert.ok(!isOverdue({ ...order, status }, "2026-12-26"));

@@ -1,7 +1,8 @@
 import { readAgencyAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
-import { teamAssignment } from "@shared/team-access";
+import { getReception } from "./lib/reception";
+import { permits, teamAssignment } from "@shared/team-access";
 import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
 import { registerConsultingPromosAdmin } from "./lib/consulting-promos";
 import { courseMode } from "./lib/consulting-course-payments";
@@ -1931,6 +1932,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
   app.post("/api/subscriptions/pay", isAuthenticated, (_req, res) => {
     res.status(410).json({ message: "This simulated payment flow is closed. Refresh the app to activate a plan without payment." });
+  });
+
+  app.get("/api/reception", isAuthenticated, async (req: any, res) => {
+    const sites = scopedSites(req);
+    if (sites.length !== 1 || sites[0] !== req.siteId || !req.session.userId) return res.sendStatus(403);
+    const data = await getReception(pool, sites[0], req.session.userId, await financialZone(req, sites),
+      !req.customTeamSite || permits(req.teamProfile, "payments"));
+    res.set("Cache-Control", "private, no-store").json(data);
   });
 
   app.get("/api/analytics/dashboard", isAuthenticated, async (req, res) => {

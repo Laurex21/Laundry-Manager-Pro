@@ -16,7 +16,7 @@ import { createOrderWithItemsSchema } from "@shared/routes";
 import { insertCustomerSchema, type Service } from "@shared/schema";
 import { PRODUCTION_STAGE_KEYS, normalizeProductionStatus } from "@shared/production-workflow";
 import { z } from "zod";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
 import { generateDepositReceipt } from "@/lib/receipt";
@@ -180,8 +180,7 @@ function ServiceCombobox({
 }) {
   const { t } = useTranslation();
   const { i18n } = useTranslation();
-  const [open, setOpen] = useState(shouldOpenCreateOrderFromUrl);
-  const [savedDraft, setSavedDraft] = useState<any | null>(null);
+  const [open, setOpen] = useState(false);
   const selectedService = services.find((service) => service.id === value);
   const groupedServices = useMemo(() => {
     const groups = new Map<string, Service[]>();
@@ -343,12 +342,22 @@ export default function Orders() {
   const { currentSite, allSites, switchSite, isOwner, planSlug, canWrite } = useAuth() as any;
   const [search, setSearch] = useState("");
   const [savedDraft, setSavedDraft] = useState<any | null>(null);
-  const initialDashboardFilters = useMemo(dashboardOrderFilters, []);
-  const dueDay = useMemo(() => new URLSearchParams(window.location.search).get("day") || format(new Date(),"yyyy-MM-dd"), []);
+  const query = useSearch();
+  const initialDashboardFilters = useMemo(dashboardOrderFilters, [query]);
+  const dayStart = Number(new URLSearchParams(query).get("before"));
+  const dueDay = useMemo(() => new URLSearchParams(window.location.search).get("day") || format(new Date(),"yyyy-MM-dd"), [query]);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>(initialDashboardFilters.status);
   const [periodFilter, setPeriodFilter] = useState<OrderPeriodFilter>(initialDashboardFilters.period);
   const [discountedOnly, setDiscountedOnly] = useState(initialDashboardFilters.discounted);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(shouldOpenCreateOrderFromUrl);
+  const drafts = new URLSearchParams(query).get("draft") === "true" && canWrite("orders");
+  const [draftLoading, setDraftLoading] = useState(true);
+  useEffect(() => {
+    setStatusFilter(initialDashboardFilters.status);
+    setPeriodFilter(initialDashboardFilters.period);
+    setDiscountedOnly(initialDashboardFilters.discounted);
+    setSearch("");
+  }, [initialDashboardFilters]);
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { openWhatsApp } = useWhatsAppLauncher();
@@ -379,11 +388,15 @@ export default function Orders() {
   }, [correctionOrderId]);
 
   useEffect(() => {
+    let cancelled = false;
+    setDraftLoading(true);
     fetch("/api/order-drafts/current", { credentials: "include" })
       .then(async (response) => response.ok ? response.json() : null)
-      .then(setSavedDraft)
-      .catch(() => setSavedDraft(null));
-  }, [open]);
+      .then(draft => { if (!cancelled) setSavedDraft(draft); })
+      .catch(() => { if (!cancelled) setSavedDraft(null); })
+      .finally(() => { if (!cancelled) setDraftLoading(false); });
+    return () => { cancelled = true; };
+  }, [open, currentSite?.id, drafts]);
 
   async function deleteSavedDraft() {
     if (!window.confirm(t("delete_draft_confirm", "Supprimer définitivement ce brouillon ?"))) return;
@@ -441,7 +454,7 @@ export default function Orders() {
     if (statusFilter === "active") result = result.filter((o: any) => ACTIVE_STATUSES.has(o.status));
     if (statusFilter === "ready") result = result.filter((o: any) => o.status === "ready");
     if (statusFilter === "unpaid") result = result.filter(isUnpaid);
-    if (statusFilter === "late") result = result.filter(o => isOverdue(o, dueDay));
+    if (statusFilter === "late") result = result.filter(o => isOverdue(o, dueDay, dayStart));
     if (PIPELINE_STATUSES.has(statusFilter) && statusFilter !== "ready") {
       result = result.filter((o: any) => o.status === statusFilter);
     }
@@ -467,7 +480,7 @@ export default function Orders() {
       });
     }
     return result;
-  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay]);
+  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart]);
 
   const chips: { key: OrderStatusFilter; labelKey: string; count: number; color: string }[] = [
     { key: "all",    labelKey: "all",           count: summary.total,  color: "bg-muted text-foreground" },
@@ -480,7 +493,7 @@ export default function Orders() {
     : t("no_orders_found");
   const canViewAllSites = isOwner && currentSite && allSites?.length > 1;
   if (initialDashboardFilters.status === "late") {
-    chips.push({key:"late", labelKey:"owner_late_filter", count:orders?.filter(o=>isOverdue(o,dueDay)).length ?? 0, color:"bg-red-50 text-red-700"});
+    chips.push({key:"late", labelKey:"owner_late_filter", count:orders?.filter(o=>isOverdue(o,dueDay,dayStart)).length ?? 0, color:"bg-red-50 text-red-700"});
   }
   if (PIPELINE_STATUSES.has(statusFilter) && !chips.some((chip) => chip.key === statusFilter)) {
     chips.push({
@@ -537,6 +550,7 @@ export default function Orders() {
         </Dialog>
       </div>
 
+      {drafts && !savedDraft && <p className="rounded-xl border bg-card p-4" role="status">{t(draftLoading ? "loading" : "desk_no_draft")}</p>}
       {savedDraft && !correctionOrderId && <div className="flex flex-col gap-3 rounded-2xl border border-violet-200 bg-violet-50 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="saved-order-draft-banner">
         <div>
           <p className="font-semibold text-[#082D5B]">{t("order_draft_available", "Brouillon de commande disponible")}</p>

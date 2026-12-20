@@ -365,7 +365,7 @@ export function OwnerDashboard({
   if (late)
     actions.push({
       title: t("owner_late", { count: late }),
-      href: "/orders?status=late&day=" + today,
+      href: "/orders?status=late&day=" + today + (data.dayStart ? "&before=" + data.dayStart : ""),
       icon: AlarmClock,
       tone: "red",
     });

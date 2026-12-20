@@ -1,5 +1,5 @@
 import { CustomerReferrerField } from "@/components/customer-referrer-field";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useCustomers, useCreateCustomer } from "@/hooks/use-customers";
 import { z } from "zod";
@@ -59,10 +59,18 @@ export default function Customers() {
   const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({ queryKey: ["/api/customer-subscription-summaries"] });
   const { data: loyaltyProgram } = useQuery<{ rewardPointsRequired?: number; isActive?: boolean }>({ queryKey: ["/api/loyalty-program"] });
   const [loyaltySort, setLoyaltySort] = useState<"default" | "points_desc" | "points_asc" | "nearest_reward">("default");
+  const createRequested = canWrite("customers") && searchParams.get("create") === "true";
   const [open, setOpen] = useState(false);
   const { t } = useTranslation();
   const symbol = useCurrency((state) => state.getSymbol());
   const [, navigate] = useLocation();
+
+  useEffect(() => {
+    if (createRequested) {
+      setOpen(true);
+      navigate("/customers", { replace: true });
+    }
+  }, [createRequested, navigate]);
 
   const rewardThreshold = Math.max(1, Number(loyaltyProgram?.rewardPointsRequired ?? 100));
   const filteredCustomers = useMemo(() => customers?.filter((c) => {
@@ -105,7 +113,7 @@ export default function Customers() {
           <h1 className="text-2xl font-display font-bold leading-tight text-[#082D5B] sm:text-3xl">{t("customers")}</h1>
           <p className="text-muted-foreground text-sm mt-0.5">{t("clients_subtitle")}</p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog open={open && canWrite("customers")} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button disabled={!canWrite("customers")} size="sm" className="h-10 shrink-0 rounded-xl px-4 shadow-sm shadow-primary/20" data-testid="onboarding-add-customer">
               <Plus className="w-4 h-4 mr-1.5" /> {t("add_customer")}

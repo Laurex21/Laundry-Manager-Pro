@@ -14,6 +14,6 @@ export const financialRefresh = {
 export function invalidateFinancialQueries(client: QueryClient) {
   return client.invalidateQueries({
     predicate: ({ queryKey: [path] }) => typeof path === "string" &&
-      /^\/api\/(stats|payments\/ledger|analytics|reports|pilotage|employees\/performance)(?:[/?]|$)/.test(path),
+      /^\/api\/(stats|reception|payments\/ledger|analytics|reports|pilotage|employees\/performance)(?:[/?]|$)/.test(path),
   });
 }

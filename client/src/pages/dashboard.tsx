@@ -1,3 +1,5 @@
+import { ReceptionDashboard, ReceptionSitePicker } from "@/components/reception-overview";
+import { isReceptionRole } from "@/lib/reception";
 import { OwnerDashboard } from "@/components/owner-overview";
 import { FinancialRefresh } from "@/components/financial-refresh";
 import { financialRefresh } from "@/lib/financial-queries";
@@ -54,6 +56,16 @@ const QUEUE_STAGES = [
 ];
 
 export default function Dashboard() {
+  const { user, userRole, currentSite, canAccess } = useAuth();
+  if (!historicalSite(user) && canAccess("dashboard") && canAccess("orders")
+      && isReceptionRole(userRole, user?.accessProfile?.title)) {
+    if (!currentSite) return <ReceptionSitePicker />;
+    return <ReceptionDashboard key={JSON.stringify([user?.id, currentSite.id, user?.accessProfile])} />;
+  }
+  return <GeneralDashboard />;
+}
+
+function GeneralDashboard() {
   const { openWhatsApp } = useWhatsAppLauncher();
   const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
   const historical = historicalSite(user);

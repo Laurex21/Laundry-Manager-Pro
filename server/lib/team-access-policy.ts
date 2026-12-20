@@ -62,6 +62,7 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   if (!parsed.success) return false;
   const allowed = (module: TeamModule, write = false) => permits(parsed.data, module, write);
   if (method === "GET") {
+    if (path === "/api/reception") return allowed("dashboard") && allowed("orders");
     if (path === "/api/settings") return true; // Shared business preferences for currency and receipt rendering.
     if (/^\/api\/customers\/\d+\/(?:subscription(?:\/(?:status|active|card))?|loyalty(?:\/card)?)$/.test(path)) {
       return allowed("memberships") && allowed("customers");

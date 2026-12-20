@@ -1,13 +1,13 @@
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { requestReceipt } from "@/lib/receipt-request";
 import { OrderIdentity } from "@/components/order-identity";
-import { formatExactDecimal, addDecimals } from "@shared/exact-decimal";
+import { formatExactDecimal, addDecimals, compareDecimals } from "@shared/exact-decimal";
 import { accessCopy, failureKind, historicalSite } from "@/lib/access-feedback";
 import { canDeliverGarments } from "@shared/garment-delivery";
 import { ReceiptDownloadMenu } from "@/components/receipt-download-menu";
 import { downloadReceiptDocument, type ReceiptFormat } from "@/lib/receipt-export";
-import { useState } from "react";
-import { useRoute, Link } from "wouter";
+import { useState, useEffect, useRef } from "react";
+import { useRoute, useSearch, Link } from "wouter";
 import { useOrder, useUpdateOrderStatus } from "@/hooks/use-orders";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
@@ -100,7 +100,8 @@ export default function OrderDetail() {
   const { openWhatsApp } = useWhatsAppLauncher();
   const [, params] = useRoute("/orders/:id");
   const orderId = Number(params?.id);
-  const { data: order, error, isLoading } = useOrder(orderId);
+  const handover = new URLSearchParams(useSearch()).get("handover") === "1";
+  const { data: order, error, isLoading, isFetching } = useOrder(orderId, handover);
   const { mutate: updateStatus, isPending: isUpdating } = useUpdateOrderStatus();
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
@@ -121,6 +122,21 @@ export default function OrderDetail() {
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectionNote, setRejectionNote] = useState("");
   const [deliverDialogOpen, setDeliverDialogOpen] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  const reviewed = useRef<number>();
+  useEffect(() => {
+    if (!handover || !order || order.id !== orderId || isFetching || error || reviewed.current === orderId) return;
+    reviewed.current = orderId;
+    if (order.status !== "ready" || order.siteId !== currentSite?.id || !canWrite("orders")
+        || !canAccess("payments") || historicalSite(user, order.siteId)) return;
+    const paid = addDecimals(...(order.payments ?? []).map((p: { amount: string }) => p.amount));
+    if (compareDecimals(order.totalAmount, paid) <= 0 &&
+        (!order.requiresGarmentVerification || canDeliverGarments(order.garmentItems ?? []))) {
+      setDeliverDialogOpen(true);
+    } else {
+      toast({ title: t("desk_check") });
+    }
+  }, [handover, order, orderId, isFetching, error, canWrite, canAccess, currentSite, user, t, toast]);
   const [stageMachineId, setStageMachineId] = useState("");
   const [stageWeightKg, setStageWeightKg] = useState("");
   const [stageDurationMinutes, setStageDurationMinutes] = useState("");
@@ -424,6 +440,8 @@ export default function OrderDetail() {
   }
 
   async function handleMarkDelivered() {
+    if (delivering || order?.status !== "ready" || readOnly || !deliveryAllowed) return;
+    setDelivering(true);
     try {
       const res = await fetch(`/api/orders/${orderId}/deliver`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
@@ -441,6 +459,7 @@ export default function OrderDetail() {
         setDeliverDialogOpen(false);
       }
     } catch (error: any) { toast({ title: t("error"), description: error?.message, variant: "destructive" }); }
+    finally { setDelivering(false); }
   }
 
   return (
@@ -1097,7 +1116,8 @@ export default function OrderDetail() {
         <DialogContent>
           <DialogHeader><DialogTitle>{t("mark_as_delivered")}</DialogTitle></DialogHeader>
           <div className="space-y-4 pt-2">
-            <p className="text-sm text-muted-foreground">La livraison sera enregistrée automatiquement avec l'heure actuelle du serveur.</p>
+            <p className="break-words font-semibold">{order.customer?.name} · {orderDisplayId(order)}</p>
+            <p className="text-sm text-muted-foreground">{t("desk_confirm")}</p>
 
             {order.pickupDate && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted/50 rounded-lg px-3 py-2">
@@ -1108,7 +1128,7 @@ export default function OrderDetail() {
 
             <div className="flex gap-2 justify-end">
               <Button variant="outline" onClick={() => setDeliverDialogOpen(false)}>{t("cancel")}</Button>
-              <Button onClick={handleMarkDelivered} disabled={!deliveryAllowed || isUpdating || readOnly} data-testid="button-confirm-deliver">
+              <Button onClick={handleMarkDelivered} disabled={!deliveryAllowed || isUpdating || delivering || readOnly} data-testid="button-confirm-deliver">
                 <CalendarCheck className="w-4 h-4 mr-1" /> {t("confirm_delivery")}
               </Button>
             </div>
