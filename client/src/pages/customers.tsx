@@ -1,3 +1,6 @@
+import { MembershipEnrollment, useCanEnroll } from "@/components/membership-enrollment";
+import { lazy } from "react";
+import { ChartColumn, Contact, UserPlus } from "lucide-react";
 import { CustomerReferrerField } from "@/components/customer-referrer-field";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -47,16 +50,24 @@ import { useCurrency } from "@/hooks/use-currency";
 import { useAuth } from "@/hooks/use-auth";
 import { CustomerFollowUpEntry } from "@/components/customer-follow-up-revenue";
 
+const SubscriptionDashboardPage = lazy(() => import("./subscription-dashboard"));
+
 export default function Customers() {
-  const { hasFeature, canWrite } = useAuth();
+  const { hasFeature, canWrite, canAccess } = useAuth();
   const { data: customers, isLoading } = useCustomers();
   const searchParams = new URLSearchParams(useSearch());
+  const canEnroll = useCanEnroll();
+  const [enrolling, setEnrolling] = useState(false);
+  const memberships = canAccess("memberships");
+  const requested = searchParams.get("view");
+  const view = memberships && (requested === "subscribers" || requested === "revenue") ? requested : "customers";
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "active" | "expired" | "vip" | "credit" | "none" | "points" | "reward">(
     searchParams.get("filter") === "credit" ? "credit" : "all",
   );
-  const [showMembershipColumns, setShowMembershipColumns] = useState(false);
-  const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({ queryKey: ["/api/customer-subscription-summaries"] });
+  const [membershipColumns, setShowMembershipColumns] = useState(false);
+  const showMembershipColumns = memberships && membershipColumns;
+  const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({ queryKey: ["/api/customer-subscription-summaries"], enabled: memberships });
   const { data: loyaltyProgram } = useQuery<{ rewardPointsRequired?: number; isActive?: boolean }>({ queryKey: ["/api/loyalty-program"] });
   const [loyaltySort, setLoyaltySort] = useState<"default" | "points_desc" | "points_asc" | "nearest_reward">("default");
   const createRequested = canWrite("customers") && searchParams.get("create") === "true";
@@ -95,7 +106,7 @@ export default function Customers() {
   const totalCount = customers?.length ?? 0;
   const customerFilters = [
     ["all", t("all")],
-    ["active", t("active_subscription")],
+    ...(memberships ? [["active", t("active_subscription")] as const] : []),
     ["vip", "VIP"],
     ["credit", t("customer_credit")],
     ["points", t("customers_with_points")],
@@ -104,15 +115,9 @@ export default function Customers() {
 
   return (
     <div className="space-y-5 page-fade-in" data-testid="customers-page-redesign">
-      <div className="flex flex-col gap-4 rounded-2xl border border-primary/10 bg-card p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
-            <Users className="h-4 w-4" aria-hidden="true" />
-            {t("customers")}
-          </div>
-          <h1 className="text-2xl font-display font-bold leading-tight text-[#082D5B] sm:text-3xl">{t("customers")}</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">{t("clients_subtitle")}</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-xl font-bold text-[#082D5B] dark:text-white sm:text-3xl">{t(memberships ? "clients_members" : "customers")}</h1>
+        {view === "customers" ? (
         <Dialog open={open && canWrite("customers")} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button disabled={!canWrite("customers")} size="sm" className="h-10 shrink-0 rounded-xl px-4 shadow-sm shadow-primary/20" data-testid="onboarding-add-customer">
@@ -126,8 +131,28 @@ export default function Customers() {
             <CustomerForm onSuccess={() => setOpen(false)} />
           </DialogContent>
         </Dialog>
+        ) : canEnroll && <Button aria-label={t("member_new")} onClick={()=>setEnrolling(true)} data-testid="new-membership">
+          <UserPlus size={17}/><span className="hidden sm:inline">{t("member_new")}</span>
+        </Button>}
       </div>
-
+      {memberships && <nav aria-label={t("clients_members")} className="flex items-center justify-between gap-1 border-b text-xs font-semibold sm:justify-start sm:gap-5 sm:text-sm">
+        {([
+          ["customers", Contact, "nav_customer_list", "customers"],
+          ["subscribers", Users, "members_short", "members_short"],
+          ["revenue", ChartColumn, "member_revenue", "revenue_short"],
+        ] as const).map(([id, Icon, label, short]) =>
+          <button key={id} onClick={() => navigate(id === "customers" ? "/customers" : "/customers?view="+id)}
+            aria-current={view===id ? "page" : undefined} data-testid={`customers-${id}`}
+            className={"flex min-h-11 items-center gap-1 border-b-2 sm:gap-2 "+(view===id?"border-primary text-primary":"border-transparent text-muted-foreground")}>
+            <Icon size={16} className="hidden min-[350px]:block"/><span className="sm:hidden">{t(short)}</span><span className="hidden sm:inline">{t(label)}</span>
+          </button>)}
+      </nav>}
+      {enrolling && <MembershipEnrollment customers={customers ?? []} onClose={()=>setEnrolling(false)}
+        onSaved={()=>{setEnrolling(false); navigate("/customers?view=subscribers");}}/>}
+      {view !== "customers" ? <>
+        <SubscriptionDashboardPage key={searchParams.get("plan")} embedded viewOverride={view}/>
+        <Button variant="outline" className="w-full" onClick={()=>navigate(canAccess("services") ? "/services?view=plans" : "/membership-plans")}>{t("member_browse")}</Button>
+      </> : <>
       <CustomerFollowUpEntry canAnalyze={hasFeature('analytics')} />
 
       <div className="space-y-3 rounded-2xl border border-primary/10 bg-card p-3 shadow-sm">
@@ -176,7 +201,7 @@ export default function Customers() {
           {customerFilters.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
         <div className="hidden min-w-0 flex-wrap gap-1 rounded-xl border border-primary/10 bg-background p-1 sm:flex">{customerFilters.map(([value,label])=><Button key={value} type="button" variant={filter === value ? "secondary" : "ghost"} size="sm" className="h-8 rounded-lg px-3 text-xs" onClick={() => setFilter(value)}>{label}</Button>)}</div>
-        <Button
+        {memberships && <Button
           className="hidden xl:inline-flex"
           variant={showMembershipColumns ? "secondary" : "outline"}
           size="sm"
@@ -184,7 +209,7 @@ export default function Customers() {
           onClick={() => setShowMembershipColumns((visible) => !visible)}
         >
           {showMembershipColumns ? t("hide_subscription_details") : t("show_subscription_details")}
-        </Button>
+        </Button>}
         </div>
       </div>
 
@@ -256,9 +281,9 @@ export default function Customers() {
                     {t("customer_credit")} {symbol}{Number((customer as any).creditBalance).toLocaleString()}
                   </Badge>
                 )}
-                <Badge variant={subscription?.status === "active" ? "default" : "secondary"} className="mt-1 ml-1 h-5 px-1.5 text-[10px] sm:hidden">
-                  {subscription?.status === "active" ? t("active_subscription") : subscription ? t("expired_subscription") : t("no_subscription")}
-                </Badge>
+                {memberships && <Badge variant={subscription?.status === "active" ? "default" : "secondary"} className="mt-1 ml-1 h-5 px-1.5 text-[10px] sm:hidden">
+                  {subscription?.status === "active" ? t("active_subscription") : subscription ? t("membership_status_"+subscription.status, {defaultValue:subscription.status}) : t("no_subscription")}
+                </Badge>}
                 {points > 0 && (
                   <Badge
                     variant="secondary"
@@ -269,7 +294,7 @@ export default function Customers() {
                   </Badge>
                 )}
               </div>
-              {showMembershipColumns && (() => { const sub = subscriptionSummaries[String(customer.id)]; return <div className="hidden xl:grid min-w-[430px] grid-cols-4 gap-3 text-xs"><span><Badge variant={sub?.status === "active" ? "default" : "secondary"}>{sub?.status === "active" ? t("active_subscription") : sub ? t("expired_subscription") : t("no_subscription")}</Badge></span><span className="truncate">{sub?.planName || "—"}</span><span>{sub?.renewalDate || sub?.expiryDate || "—"}</span><span>{sub?.remainingKg != null ? `${sub.remainingKg} kg` : sub?.remainingPieces != null ? `${sub.remainingPieces} pcs` : sub?.remainingOrders != null ? `${sub.remainingOrders} cmd` : "—"}</span></div>; })()}
+              {showMembershipColumns && (() => { const sub = subscriptionSummaries[String(customer.id)]; return <div className="hidden xl:grid min-w-[430px] grid-cols-4 gap-3 text-xs"><span><Badge variant={sub?.status === "active" ? "default" : "secondary"}>{sub?.status === "active" ? t("active_subscription") : sub ? t("membership_status_"+sub.status, {defaultValue:sub.status}) : t("no_subscription")}</Badge></span><span className="truncate">{sub?.planName || "—"}</span><span>{sub?.renewalDate || sub?.expiryDate || "—"}</span><span>{sub?.remainingKg != null ? `${sub.remainingKg} kg` : sub?.remainingPieces != null ? `${sub.remainingPieces} pcs` : sub?.remainingOrders != null ? `${sub.remainingOrders} cmd` : "—"}</span></div>; })()}
 
               <div className="hidden min-w-[190px] lg:block">
                 {points <= 0 ? (
@@ -324,6 +349,7 @@ export default function Customers() {
           </Button>
         </div>
       )}
+    </>}
     </div>
   );
 }

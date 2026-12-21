@@ -5,7 +5,7 @@ import { TRAINING_VISIBLE } from "@/lib/training-availability";
 import FormationHub from "@/pages/formation-hub";
 import MyCourses, { CoachingPage, ConsultationPage, LaunchPage } from "@/pages/mes-formations";
 import TrainingPage from "@/pages/training";
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Switch, Route, Redirect, useSearch, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -106,9 +106,22 @@ function AccessDenied({ agencyAccessRevoked = false }: { agencyAccessRevoked?: b
   );
 }
 
+function MembershipEntry() {
+  const { canAccess } = useAuth();
+  const params = new URLSearchParams(useSearch());
+  const view = params.get("view");
+  if (view === "revenue" || view === "subscribers") {
+    if (canAccess("customers")) return <Redirect to={`/customers?${params}`} replace />;
+  } else if (canAccess("services")) {
+    return <Redirect to="/services?view=plans" replace />;
+  }
+  // Some staff can read plans without having access to services or customer records.
+  return <MembershipPlans />;
+}
+
 function LegacySubscriptionDashboardRoute() {
   const [, setLocation] = useLocation();
-  useEffect(() => setLocation("/membership-plans?view=revenue"), [setLocation]);
+  useEffect(() => setLocation("/membership-plans?view=revenue", { replace: true }), [setLocation]);
   return <PageSkeleton />;
 }
 
@@ -283,7 +296,7 @@ function Router() {
           <ProtectedRoute component={Subscriptions} page="subscriptions" />
         </Route>
         <Route path="/membership-plans">
-          <ProtectedRoute component={MembershipPlans} page="memberships" />
+          <ProtectedRoute component={MembershipEntry} page="memberships" />
         </Route>
         <Route path="/subscription-dashboard">
           <ProtectedRoute component={LegacySubscriptionDashboardRoute} page="memberships" />

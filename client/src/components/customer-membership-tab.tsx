@@ -82,6 +82,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
     enabled: !!subscription?.id,
   });
   const refresh = () => {
+    void queryClient.invalidateQueries({queryKey: ["subscription-dashboard"]});
     queryClient.invalidateQueries({ queryKey: key });
     queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
     queryClient.invalidateQueries({

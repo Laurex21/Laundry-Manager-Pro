@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const routes = readFileSync("server/lib/membership-routes.ts", "utf8");
 const ui = readFileSync("client/src/components/customer-membership-tab.tsx", "utf8");
 
-assert.match(routes, /const amountDue = Number\(plan\.recurringPrice\) \+ Number\(plan\.activationFee \?\? 0\)/, "activation must include the recurring price and activation fee");
+assert.match(routes, /const amountDue = Number\(addDecimals\(plan\.recurringPrice, plan\.activationFee \?\? "0"\)\)/, "activation must include the recurring price and activation fee");
 assert.match(routes, /const paymentStatus = input\.paymentAmount <= 0 \? "pending" : input\.paymentAmount < amountDue \? "partial" : "completed"/, "activation payment status must be derived from the amount");
 assert.match(routes, /const hasConfirmedAdvance = paymentStatus !== "pending"/, "a positive activation advance must activate benefits");
 assert.match(routes, /status: hasConfirmedAdvance \? "active" : "pending"/, "only confirmed positive activation payments may activate benefits");

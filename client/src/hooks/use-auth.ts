@@ -101,6 +101,7 @@ export function useAuth() {
       return hasSaasFeature(state.plan, (mapped[feature] || feature) as any);
     }
     const featureMap: Record<string, string[]> = {
+      memberships: ["pro", "business", "enterprise"],
       analytics:   ["pro", "business", "enterprise"],
       employeeAnalytics: ["pro", "business", "enterprise"],
       machineAnalytics: ["pro", "business", "enterprise"],

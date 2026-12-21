@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useParams, useLocation } from "wouter";
+import { Link, useParams, useLocation, useSearch } from "wouter";
 import { useCustomer, useUpdateCustomer } from "@/hooks/use-customers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -89,6 +89,7 @@ function useCustomerOrders(customerId: number) {
 }
 
 export default function CustomerDetail() {
+  const requestedTab = new URLSearchParams(useSearch()).get("tab");
   const params = useParams<{ id: string }>();
   const customerId = Number(params.id);
   const [, navigate] = useLocation();
@@ -410,7 +411,7 @@ export default function CustomerDetail() {
         </Card>
       )}
 
-      <Tabs defaultValue="contact" className="w-full">
+      <Tabs defaultValue={requestedTab === "membership" && canAccess("memberships") ? "membership" : "contact"} className="w-full">
         {/* WCAG 2.2 reflow: show every tab in a two-row mobile grid instead of clipping it. */}
         <TabsList
           className="grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:h-10 sm:w-auto"

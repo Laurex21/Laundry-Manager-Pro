@@ -133,7 +133,13 @@ function useWorkspace() {
       return false;
     return canAccess(page);
   }
-  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(permitted) })).filter((g) => g.items.length);
+  const groups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter(permitted)
+      .filter(item => item.page !== "memberships" || !canAccess("customers"))
+      .map(item => item.page === "customers" && canAccess("memberships")
+        ? { ...item, labelKey: "clients_members" } : item),
+  })).filter((g) => g.items.length);
   const deskTools: NavItem[] = [];
   if (reception) {
     if (canWrite("customers")) deskTools.push({icon:UserPlus,href:"/customers?create=true",page:"new-customer",labelKey:"register_new_customer"});

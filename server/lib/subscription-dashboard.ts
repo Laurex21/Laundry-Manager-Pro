@@ -9,7 +9,9 @@ import {
   subscriptionPlans, subscriptionTransactions,
 } from "@shared/schema";
 import { monthlyEquivalent, percentage, type MembershipBillingCycle } from "./subscription-formulas";
-import { currentCycleFinancials, individualUtilizationPct, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
+import { currentSubscriptionPaymentCycle } from "./subscription-payment-cycle";
+import { addDecimals } from "@shared/exact-decimal";
+import { individualUtilizationPct, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
 import { rateLimit } from "./rate-limit";
 
 const periodSchema = z.enum(["month", "quarter", "year"]);
@@ -59,7 +61,8 @@ async function buildDashboard(organisationId: number, period: "month" | "quarter
       `).then((result: any) => Array.from(result.rows ?? result) as any[])
     : [];
 
-  const active = all.filter((row) => row.subscription.status === "active");
+  const today = dateOnly(now);
+  const active = all.filter((row) => row.subscription.status === "active" && row.subscription.expiryDate >= today);
   const planRevenue = new Map<number, { planId: number; planName: string; subscriberCount: number; monthlyRevenue: number }>();
   for (const row of active) {
     const value = planRevenue.get(row.plan.id) ?? { planId: row.plan.id, planName: row.plan.name, subscriberCount: 0, monthlyRevenue: 0 };
@@ -76,7 +79,7 @@ async function buildDashboard(organisationId: number, period: "month" | "quarter
   }).length;
   const expiringSoonRows = active.filter((row) => {
     const expiry = asDate(row.subscription.expiryDate)!;
-    return expiry >= now && expiry <= new Date(now.getTime() + 7 * 86_400_000);
+    return row.subscription.expiryDate >= today && expiry <= new Date(now.getTime() + 7 * 86_400_000);
   });
   const expiredThisPeriod = all.filter((row) => inRange(row.subscription.expiryDate, periodStart, now)).length;
   const receivedPayments = payments.filter((payment) => isReceivedSubscriptionPayment(payment.status));
@@ -119,11 +122,12 @@ async function buildDashboard(organisationId: number, period: "month" | "quarter
   const spendBySubscription = new Map<number, number>();
   for (const payment of receivedPayments) spendBySubscription.set(payment.subscriptionId, (spendBySubscription.get(payment.subscriptionId) ?? 0) + Number(payment.amount));
   const utilizationById = new Map(active.map((row) => [row.subscription.id, individualUtilizationPct(row.subscription, row.plan)]));
-  const receivedBySubscription = new Map<number, number>();
-  for (const payment of receivedPayments) {
-    receivedBySubscription.set(payment.subscriptionId, (receivedBySubscription.get(payment.subscriptionId) ?? 0) + Number(payment.amount));
+  const paymentsBySubscription = new Map<number, typeof payments>();
+  for (const payment of payments) {
+    const cycle = paymentsBySubscription.get(payment.subscriptionId) ?? [];
+    cycle.push(payment);
+    paymentsBySubscription.set(payment.subscriptionId, cycle);
   }
-  const renewedSubscriptionIds = new Set(payments.filter((payment) => payment.status === "renewal_completed" || payment.status === "renewal_partial").map((payment) => payment.subscriptionId));
 
   const months = Array.from({ length: 12 }, (_, index) => {
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + index, 1));
@@ -152,36 +156,39 @@ async function buildDashboard(organisationId: number, period: "month" | "quarter
 
   const collectedRevenueThisPeriod = receivedPayments.filter((payment) => inRange(payment.paymentDate, periodStart, now)).reduce((sum, payment) => sum + Number(payment.amount), 0);
   const advanceCredit = payments.filter((payment) => payment.status === "advance_available").reduce((sum, payment) => sum + Number(payment.amount), 0);
-  const pendingSubscriptions = all.filter((row) => row.subscription.status === "pending");
-  const outstandingBalance = pendingSubscriptions.reduce((sum, row) => {
-    const due = Number(row.plan.recurringPrice) + Number(row.plan.activationFee ?? 0);
-    const received = receivedPayments.filter((payment) => payment.subscriptionId === row.subscription.id).reduce((subtotal, payment) => subtotal + Number(payment.amount), 0);
-    return sum + Math.max(0, due - received);
-  }, 0);
-  const pendingSubscriberList = pendingSubscriptions.map((row) => {
-    const due = Number(row.plan.recurringPrice) + Number(row.plan.activationFee ?? 0);
-    const received = receivedPayments.filter((payment) => payment.subscriptionId === row.subscription.id).reduce((subtotal, payment) => subtotal + Number(payment.amount), 0);
-    return { clientId: row.client.id, clientName: row.client.name, planName: row.plan.name, balance: Number(Math.max(0, due - received).toFixed(2)) };
-  }).filter((row) => row.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 10);
-
   const subscribers = all
     .filter((row) => row.subscription.status !== "cancelled")
     .map((row) => {
-      const hasCompletedRenewal = renewedSubscriptionIds.has(row.subscription.id);
-      const financials = currentCycleFinancials(row.subscription, row.plan, receivedBySubscription.get(row.subscription.id) ?? 0, hasCompletedRenewal);
+      // Keep the same cycle allocation as the payment dialog and receipts.
+      const cycle = currentSubscriptionPaymentCycle(
+        paymentsBySubscription.get(row.subscription.id) ?? [],
+        Number(addDecimals(row.plan.recurringPrice, row.plan.activationFee ?? "0")), Number(row.plan.recurringPrice),
+      );
       return {
+        planId: row.plan.id,
+        remainingKg: row.subscription.remainingKg, remainingPieces: row.subscription.remainingPieces,
+        remainingOrders: row.subscription.remainingOrders, includedWeightKg: row.plan.includedWeightKg,
+        includedPieces: row.plan.includedPieces, maxOrders: row.plan.maxOrders,
         subscriptionId: row.subscription.id,
         clientId: row.client.id,
         clientName: row.client.name,
         membershipNumber: row.subscription.membershipNumber,
         planName: row.plan.name,
-        status: row.subscription.status,
+        status: row.subscription.status === "active" && row.subscription.expiryDate < today ? "expired" : row.subscription.status,
         expiryDate: row.subscription.expiryDate,
         utilizationPct: Number(individualUtilizationPct(row.subscription, row.plan).toFixed(2)),
-        ...financials,
+        subscriptionCost: Number(cycle.cost.toFixed(2)),
+        amountPaid: Number(cycle.paid.toFixed(2)),
+        paymentDue: Number(cycle.due.toFixed(2)),
       };
     })
     .sort((a, b) => b.paymentDue - a.paymentDue || b.utilizationPct - a.utilizationPct || a.clientName.localeCompare(b.clientName));
+
+  const pendingSubscriptions = subscribers.filter(s => s.paymentDue > 0);
+  const outstandingBalance = pendingSubscriptions.reduce((sum, s) => sum + s.paymentDue, 0);
+  const pendingSubscriberList = pendingSubscriptions.slice(0, 10).map(s => ({
+    clientId: s.clientId, clientName: s.clientName, planName: s.planName, balance: s.paymentDue,
+  }));
 
   return {
     mrr: Number(mrr.toFixed(2)), arr: Number((mrr * 12).toFixed(2)), activeSubscribers: active.length,

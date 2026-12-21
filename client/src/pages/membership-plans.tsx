@@ -1,7 +1,9 @@
+import { monthlyEquivalent, type MembershipBillingCycle } from "@shared/membership-price";
+import { historicalSite } from "@/lib/access-feedback";
 import { useAuth } from "@/hooks/use-auth";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Copy, MoreHorizontal, Plus, Users } from "lucide-react";
+import { ArrowRight, Copy, MoreHorizontal, Plus, Users, Layers, Shirt, Weight, Truck, ClipboardList } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
 import { useLocation, useSearch } from "wouter";
@@ -46,13 +48,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import SubscriptionDashboardPage from "@/pages/subscription-dashboard";
+import { lazy } from "react";
 
 type Plan = Record<string, any> & {
   id: number;
   name: string;
   recurringPrice: string;
-  billingCycle: string;
+  billingCycle: MembershipBillingCycle;
   status: string;
   subscriberCount: number;
   services: { id: number; name: string }[];
@@ -93,9 +95,14 @@ const optionalPositiveInput = (value: unknown) =>
 const optionalPositiveNumber = (value: unknown) =>
   value == null || value === "" || Number(value) === 0 ? null : Number(value);
 
-export default function MembershipPlansPage() {
-  const { userRole } = useAuth();
-  const manage = userRole === "owner" || userRole === "manager";
+const SubscriptionDashboardPage = lazy(() => import("@/pages/subscription-dashboard"));
+
+export default function MembershipPlansPage({ renderHeader }: {
+  renderHeader?: (create?: () => void) => React.ReactNode;
+} = {}) {
+  const { userRole, canAccess, user, hasFeature } = useAuth();
+  const upgrade = !!user?.saas && !hasFeature("memberships");
+  const manage = !upgrade && !historicalSite(user) && (userRole === "owner" || userRole === "manager");
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { toast } = useToast();
@@ -116,8 +123,8 @@ export default function MembershipPlansPage() {
     viewParam === "subscribers" || viewParam === "revenue"
       ? viewParam
       : "plans";
-  const { data: plans = [] } = useQuery<Plan[]>({
-    queryKey: ["/api/subscription-plans"],
+  const { data: plans = [], isLoading, isError, refetch } = useQuery<Plan[]>({
+    queryKey: ["/api/subscription-plans"], staleTime: 0,
   });
   const { data: services = [] } = useQuery<any[]>({
     queryKey: ["/api/services"],
@@ -164,6 +171,8 @@ export default function MembershipPlansPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/subscription-plans"] });
+      for (const key of ["subscription-dashboard", "customer-subscription-status", "customer-subscription", "/api/customer-subscription-summaries"])
+        void queryClient.invalidateQueries({ queryKey: [key] });
       setFieldError(null);
       setOpen(false);
       toast({ title: editing ? t("membership_plan_updated") : t("membership_plan_created") });
@@ -231,15 +240,15 @@ export default function MembershipPlansPage() {
         .filter((p) => p.status === "active")
         .reduce(
           (n, p) =>
-            n + Number(p.recurringPrice) * Number(p.subscriberCount || 0),
+            n + monthlyEquivalent(Number(p.recurringPrice), p.billingCycle) * Number(p.subscriberCount || 0),
           0,
         ),
     [plans],
   );
   const money = (value: unknown) =>
-    `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${getSymbol()}`;
+    `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 2 })} ${getSymbol()}`;
   const copy = i18n.language.startsWith("fr")
-    ? { plans: "Plans", subscribers: "Abonnés", revenue: "Revenus", titleSubscribers: "Suivi des abonnés", titleRevenue: "Revenus des abonnements", plansHelp: "Configurez et gérez les offres clients de votre organisation.", subscribersHelp: "Plans, utilisation et situation de paiement actuelle des abonnés.", revenueHelp: "Revenus récurrents, paiements et performance des abonnements.", tabsLabel: "Vues de gestion des abonnements", activePlans: "Plans actifs" }
+    ? { plans: "Plans", subscribers: "Abonnés", revenue: "Revenus", titleSubscribers: "Suivi des abonnés", titleRevenue: "Revenus des abonnements", plansHelp: "Configurez et gérez les offres clients de votre organisation.", subscribersHelp: "Plans, utilisation et situation de paiement actuelle des abonnés.", revenueHelp: "Revenus récurrents, paiements et performance des abonnements.", tabsLabel: "Vues de gestion des abonnements", activePlans: "Formules actives" }
     : i18n.language.startsWith("pt")
       ? { plans: "Planos", subscribers: "Assinantes", revenue: "Receita", titleSubscribers: "Acompanhamento dos assinantes", titleRevenue: "Receita das assinaturas", plansHelp: "Configure e gerencie as ofertas de clientes da sua organização.", subscribersHelp: "Planos, utilização e situação atual de pagamento dos assinantes.", revenueHelp: "Receita recorrente, pagamentos e desempenho das assinaturas.", tabsLabel: "Vistas de gestão das assinaturas", activePlans: "Planos ativos" }
       : { plans: "Plans", subscribers: "Subscribers", revenue: "Revenue", titleSubscribers: "Subscriber overview", titleRevenue: "Subscription revenue", plansHelp: "Configure and manage the customer offers sold by your organization.", subscribersHelp: "Customer plans, usage and current-cycle payment position.", revenueHelp: "Recurring revenue, payments and subscription performance.", tabsLabel: "Subscription management views", activePlans: "Active plans" };
@@ -308,6 +317,7 @@ export default function MembershipPlansPage() {
   );
   return (
     <div className="space-y-6 page-fade-in" data-testid="membership-management-redesign">
+      {renderHeader ? renderHeader(manage ? () => edit() : undefined) : <>
       <div className="flex flex-col gap-4 rounded-2xl border border-primary/10 bg-card p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">{t("administration")}</p>
@@ -350,68 +360,46 @@ export default function MembershipPlansPage() {
           <TabsTrigger value="revenue">{copy.revenue}</TabsTrigger>
         </TabsList>
       </Tabs>
+      </>}
       {view === "plans" ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Card>
-              <CardContent className="p-4">
-                <p className="text-xs text-muted-foreground">{copy.activePlans}</p>
-                <p className="text-2xl font-bold text-[#082D5B]">
-                  {plans.filter((p) => p.status === "active").length}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <p className="text-xs text-muted-foreground">
-                  {t("active_subscribers")}
-                </p>
-                <p className="text-2xl font-bold text-[#082D5B]">
-                  {plans.reduce(
-                    (n, p) => n + Number(p.subscriberCount || 0),
-                    0,
-                  )}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <p className="text-xs text-muted-foreground">
-                  {t("monthly_revenue")}
-                </p>
-                <p className="text-2xl font-bold text-[#082D5B]">{money(revenue)}</p>
-              </CardContent>
-            </Card>
-          </div>
+          {upgrade && <p className="rounded-xl border p-3 text-sm">{t("member_upgrade")}</p>}
+          {isLoading ? <p role="status">{t("loading")}</p> : isError ?
+            <Button variant="outline" onClick={() => refetch()}>{t("member_unavailable")} · {t("retry")}</Button>
+            : !plans.length && <p className="rounded-xl border border-dashed p-6 text-center">{t("member_no_plans")}</p>}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {plans.map((plan) => (
-              <Card key={plan.id} className="overflow-hidden border-primary/10 shadow-sm">
-                <CardHeader className="border-b border-primary/10 bg-[#082D5B] pb-4 text-white">
-                  <div className="flex items-start justify-between">
-                    <div>
-                        <CardTitle className="text-white">{plan.name}</CardTitle>
-                        <p className="mt-1 text-sm text-white/70">
-                          {money(plan.recurringPrice)} /{" "}
-                        {t(plan.billingCycle)}
-                      </p>
-                    </div>
-                      <Badge variant="secondary">{t(`membership_status_${plan.status}`, plan.status)}</Badge>
+              <Card key={plan.id} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border-t-[3px] border-t-primary shadow-sm even:border-t-emerald-500" data-testid={`formula-${plan.id}`}>
+                <CardHeader className="flex-row items-start gap-2 space-y-0 p-3 sm:p-4">
+                  <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Layers size={21}/></span>
+                  <div className="min-w-0 flex-1">
+                    <CardTitle className="break-words text-lg">{plan.name}</CardTitle>
+                    <p className="mt-1 text-base font-bold">{money(plan.recurringPrice)} <span className="text-xs font-normal text-muted-foreground">/ {t(plan.billingCycle)} · {t("member_duration", {count:plan.durationDays})}</span></p>
+                    {!!Number(plan.activationFee) && <p className="text-xs">{t("activation_fee")} · {money(plan.activationFee)}</p>}
                   </div>
+                  <Badge variant="secondary" className={plan.status === "active" ? "bg-emerald-50 text-emerald-800" : ""}>{t(`membership_status_${plan.status}`, plan.status)}</Badge>
                 </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="flex items-center gap-2 text-sm">
-                    <Users className="h-4 w-4" />
-                    {plan.subscriberCount}{" "}
-                    {t("active_subscribers").toLowerCase()}
+                <CardContent className="flex flex-1 flex-col gap-2 p-3 pt-0 sm:p-4 sm:pt-0">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t pt-2 text-xs sm:text-sm">
+                    {plan.includedWeightKg != null && <span className="flex items-center gap-2"><Weight size={16}/>{Number(plan.includedWeightKg)} kg</span>}
+                    {plan.includedPieces != null && <span className="flex items-center gap-2"><Shirt size={16}/>{plan.includedPieces} {t("pieces")}</span>}
+                    {plan.maxOrders != null && <span className="flex items-center gap-2"><ClipboardList size={16}/>{plan.maxOrders} {t("orders")}</span>}
+                    <span className="flex w-full items-center gap-2"><Truck size={16}/>{[plan.pickupIncluded && t("pickup_included"), plan.deliveryIncluded && t("delivery_included")].filter(Boolean).join(" · ") || t("member_transport_extra")}</span>
+                    {plan.expressIncluded && <Badge variant="secondary">{t("express_included")}</Badge>}
+                    {Number(plan.discountPercentage)>0 && <Badge variant="secondary">−{Number(plan.discountPercentage)} %</Badge>}
                   </div>
                   <div className="flex flex-wrap gap-1">
+                    {!plan.services.length && <span className="text-xs text-muted-foreground">{t("member_service_empty")}</span>}
                     {plan.services.map((s) => (
-                      <Badge key={s.id} variant="outline">
+                      <Badge key={s.id} className="max-w-full break-all" variant="outline">
                         {s.name}
                       </Badge>
                     ))}
                   </div>
-                  <div className="flex gap-2">
+                  <div className="mt-auto flex flex-wrap items-center gap-1 border-t pt-2">
+                    <button className="mr-auto flex min-h-10 items-center gap-1 text-sm font-semibold text-primary" onClick={() => navigate(`${canAccess("customers") ? "/customers" : "/membership-plans"}?view=subscribers&plan=${plan.id}`)}>
+                      <Users size={16}/> {plan.subscriberCount} {t(plan.subscriberCount === 1 ? "member_single" : "members_short").toLocaleLowerCase(i18n.language)}
+                    </button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -486,11 +474,43 @@ export default function MembershipPlansPage() {
               </Card>
             ))}
           </div>
+          {canAccess("customers") && <Button className="w-full" variant="outline" onClick={() => navigate("/customers?view=subscribers")}>{t("view_members")} <ArrowRight size={16}/></Button>}
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <Card>
+              <CardContent className="p-2 sm:p-4">
+                <p className="text-xs text-muted-foreground">{copy.activePlans}</p>
+                <p className="break-words text-sm font-bold sm:text-xl">
+                  {plans.filter((p) => p.status === "active").length}
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-2 sm:p-4">
+                <p className="text-xs text-muted-foreground">
+                  {t("active_subscribers")}
+                </p>
+                <p className="break-words text-sm font-bold sm:text-xl">
+                  {plans.reduce(
+                    (n, p) => n + Number(p.subscriberCount || 0),
+                    0,
+                  )}
+                </p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-2 sm:p-4">
+                <p className="text-xs text-muted-foreground">
+                  {t("monthly_revenue")}
+                </p>
+                <p className="break-words text-sm font-bold sm:text-xl">{money(revenue)}</p>
+              </CardContent>
+            </Card>
+          </div>
           <Dialog open={open} onOpenChange={setOpen}>
-            <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+            <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-y-auto p-4 sm:p-6">
               <DialogHeader>
                 <DialogTitle>
-                  {editing ? t("membership_edit_plan") : t("new_plan")}
+                  {editing ? t("membership_edit_plan") : t("new_formula")}
                 </DialogTitle>
               </DialogHeader>
               <form
@@ -502,11 +522,11 @@ export default function MembershipPlansPage() {
               >
                 <section className="grid gap-4 sm:grid-cols-2">
                   <h3 className="sm:col-span-2 font-semibold">{t("membership_1_general")}</h3>
-                  {field("name", t("plan_name"))}
+                  {field("name", t("plan_name"), "text", {maxLength:100})}
                   <div className="sm:col-span-2 space-y-1.5">
                     <Label>{t("description")}</Label>
                     <Textarea
-                      value={form.description}
+                      value={form.description ?? ""}
                       onChange={(e) =>
                         setForm({ ...form, description: e.target.value })
                       }
@@ -554,7 +574,7 @@ export default function MembershipPlansPage() {
                   <h3 className="sm:col-span-3 font-semibold">
                     {t("membership_3_usage_limits")}
                   </h3>
-                  {field("includedWeightKg", t("included_weight"), "number")}
+                  {field("includedWeightKg", t("included_weight"), "number", {step: "0.01", min: 0})}
                   {field("includedPieces", t("included_pieces"), "number")}
                   {field("maxOrders", t("max_orders"), "number")}
                 </section>
@@ -576,7 +596,7 @@ export default function MembershipPlansPage() {
                             })
                           }
                         />
-                        {s.name}
+                        {s.name} <span className="text-xs text-muted-foreground">· {s.unit === "kg" ? "kg" : t("pieces")}</span>
                       </label>
                     ))}
                   </div>
@@ -593,6 +613,8 @@ export default function MembershipPlansPage() {
                     step: "0.01",
                   })}
                 </section>
+                <details className="space-y-4 rounded-xl border p-3" open={!!editing || !!fieldError}>
+                  <summary className="cursor-pointer text-sm font-medium">{t("membership_6_overage_rules")} · {t("membership_7_renewal_settings")}</summary>
                 <section className="grid gap-4 sm:grid-cols-2">
                   <h3 className="sm:col-span-2 font-semibold">
                     {t("membership_6_overage_rules")}
@@ -620,14 +642,15 @@ export default function MembershipPlansPage() {
                   <div className="sm:col-span-2 space-y-1.5">
                     <Label>{t("membership_cancellation_policy")}</Label>
                     <Textarea
-                      value={form.cancellationPolicy}
+                      value={form.cancellationPolicy ?? ""}
                       onChange={(e) =>
                         setForm({ ...form, cancellationPolicy: e.target.value })
                       }
                     />
                   </div>
                 </section>
-                <div className="flex justify-end gap-2">
+                </details>
+                <div className="flex flex-wrap justify-end gap-2">
                   <Button
                     type="button"
                     variant="outline"

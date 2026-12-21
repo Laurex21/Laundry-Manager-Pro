@@ -59,7 +59,7 @@ assert.match(dashboardSource, /toISOString\(\)\.slice\(0, 7\)/);
 assert.match(dashboardSource, /\["pending", "suspended"\]\.includes\(row\.subscription\.status\)/, "historical MRR must exclude non-revenue statuses");
 assert.match(dashboardSource, /individualUtilizationPct\(row\.subscription, row\.plan\)/, "top subscribers must use individual utilization");
 assert.match(dashboardSource, /collectedRevenueThisPeriod/, "dashboard must separate collected cash from contracted MRR");
-assert.match(dashboardSource, /currentCycleFinancials/, "subscriber overview must use explicit current-cycle accounting rules");
+assert.match(dashboardSource, /currentSubscriptionPaymentCycle\(/, "subscriber overview must use explicit current-cycle accounting rules");
 assert.doesNotMatch(dashboardSource, /toLocaleDateString\("fr-FR"/);
 assert.ok(Array.isArray(demoDashboard.revenueByPlan));
 assert.ok(Array.isArray(demoDashboard.mrrTrend));

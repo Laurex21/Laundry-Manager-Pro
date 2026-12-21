@@ -1,3 +1,5 @@
+import { MembershipEnrollment, useCanEnroll, type EnrollmentResult } from "@/components/membership-enrollment";
+import type { MemberTerms } from "@shared/order-intake";
 import { TransportFields, useTransportRates, type Logistics } from "@/components/transport-rates";
 import { priceIntake, priceSignature, defaultTransport, tripSchema } from "@shared/order-intake";
 import { OrderReceiptTools, exportOrderReceipt } from "@/components/order-receipt-tools";
@@ -1122,6 +1124,9 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     const valid = await form.trigger(wizardStep===1?["customerId","entryDate"]:["items","garmentItems","pickupDate"],{shouldFocus:true});
     if(valid && !(wizardStep===2&&problem))setWizardStep(step=>Math.min(3,step+1));
   }
+  const canEnroll = useCanEnroll();
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrolled, setEnrolled] = useState<EnrollmentResult>();
   const { data: subscriptionStatus, isFetching:checkingPlan,isError:planError } = useQuery<any>({
     queryKey: ["customer-subscription-status", watchedCustomerId],
     queryFn: async () => {
@@ -1148,7 +1153,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     if (balance > 0) { summary.count += 1; summary.amount += balance; }
     return summary;
   }, { count: 0, amount: 0 }), [selectedCustomerOrders]);
-  const activeSub = !correctionOrder && subscriptionStatus?.status === "active" ? subscriptionStatus : null;
+  const activeSub = !correctionOrder && canWrite("memberships") && subscriptionStatus?.status === "active" ? subscriptionStatus : null;
   const subscriptionLabel = (status: string) => status === "active" ? "Abonné" : t(`membership_status_${status}`);
 
   const selectedCustomer = customers?.find((c: any) => c.id === Number(watchedCustomerId));
@@ -1165,7 +1170,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   const inventoryCount=totalRegisteredGarments;
   const lotCount=(watchedGarmentItems??[]).reduce((n,g)=>n+(g.lot&&g.itemName?.trim()?Number(g.quantity):0),0);
   const money=(value:string|number)=>formatExactMoney(value,symbol,i18n.language);
-  const price=useMemo(()=>{
+  const calculatePrice=useMemo(()=>(member: MemberTerms | null)=>{
     try{
       const items=(watchedItems??[]).flatMap(item=>{
         const service=activeServices.find(s=>s.id===Number(item.serviceId));
@@ -1176,11 +1181,12 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
           minimumCharge:rule?rule.minimum:correctionOrder.intake?service.minimumCharge:null,expressAvailable:!!rule?.express,expressSurcharge:rule?.surcharge??null}:service;
         return [{service:tariff,quantity:normalizeDecimalInput(item.quantity||"0"),express:rule?.express??item.express}];
       });
-      return priceIntake({items,garmentCount:inventoryCount,lotCount,member:activeSub,rates:rates.data?.config??defaultTransport,
+      return priceIntake({items,garmentCount:inventoryCount,lotCount,member,rates:rates.data?.config??defaultTransport,
         pickup:logistics.pickup,delivery:logistics.delivery,discount:normalizeDecimalInput(watchedDiscount||"0"),
         discountPct:discountMode==="percentage"?Number(watchedDiscountPct||0):0});
     }catch{return null}
-  },[watchedItems,activeServices,inventoryCount,lotCount,activeSub,rates.data,logistics,watchedDiscount,watchedDiscountPct,discountMode,correctionOrder]);
+  },[watchedItems,activeServices,inventoryCount,lotCount,rates.data,logistics,watchedDiscount,watchedDiscountPct,discountMode,correctionOrder]);
+  const price=useMemo(()=>calculatePrice(activeSub),[calculatePrice,activeSub]);
   const subtotal=price?.gross??"0";
   const discountAmount=price?.discount??"0";
   const total=addDecimals(price?.total??"0",correctionOrder?watchedPickupCost||"0":"0");
@@ -1203,6 +1209,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   const invalidPayment=!validAdvance||Number(remaining)<0||Number(discountAmount)<0||Number(discountAmount)>Number(price?.laundry??0);
   const changeCustomer=(id:number)=>{
     if(id===watchedCustomerId)return;
+    setEnrolled(undefined);
     const pct=Number(customers?.find(c=>c.id===id)?.defaultDiscountPct||0);
     form.setValue("customerId",id);
     setDiscountMode(pct?"percentage":"fixed");
@@ -1318,7 +1325,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
         closing.current=true;
         const subscriptionCoverage=activeSub?{coveredAmount:price.benefit,extraAmount:total,remainingAfter:{kg:price.remainingKg,pieces:price.remainingPieces,orders:price.remainingOrders}}:undefined;
         let orderDetails = {...newOrder,subscriptionCoverage};
-        for (const key of ["/api/customers","customer-subscription-status","/api/customer-subscription-summaries","customer-orders-for-order"])
+        for (const key of ["/api/customers","subscription-dashboard","customer-subscription","customer-subscription-status","/api/customer-subscription-summaries","customer-orders-for-order"])
           void queryClient.invalidateQueries({queryKey:[key]});
         try {
           const res = await fetch(`/api/orders/${newOrder.id}`, { credentials: "include" });
@@ -1541,6 +1548,24 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
               </div>
             )}
             {wizardStep === 1 && customerOutstanding.count > 0 && <div className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="alert" data-testid="customer-outstanding-alert"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" /><div><p className="text-sm font-semibold">{t("customer_has_outstanding", "Ce client a {{count}} facture(s) en attente", { count: customerOutstanding.count })}</p><p className="text-xs">{t("customer_outstanding_amount", "Solde total restant : {{amount}}", { amount: `${customerOutstanding.amount.toLocaleString(i18n.language)} ${symbol}` })}</p><Link href={`/payments?view=register&customerId=${watchedCustomerId}`} className="mt-1 inline-block text-xs font-semibold underline">{t("view_outstanding", "Voir les impayés")}</Link></div></div>}
+            {wizardStep === 1 && !correctionOrder && selectedCustomer && canEnroll && !checkingPlan && !planError && !activeSub &&
+              <section className="space-y-3 rounded-xl border bg-card p-4" data-testid="order-subscribe">
+                <p className="flex items-center gap-2 text-sm font-semibold"><Star size={17} className="text-primary"/>{t("member_none")}</p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  <Button type="button" onClick={()=>setEnrolling(true)}>
+                    <Plus size={16}/>{t(subscriptionStatus && ["pending","suspended","expired"].includes(subscriptionStatus.status) ? "view_membership" : "member_subscribe")}
+                  </Button>
+                  <Button type="button" variant="outline" onClick={goToNextStep}>{t("member_continue")}</Button>
+                </div>
+              </section>}
+            {wizardStep === 1 && planError && <Button type="button" variant="outline"
+              onClick={()=>queryClient.invalidateQueries({queryKey:["customer-subscription-status",watchedCustomerId]})}>
+              {t("plan_failed")} · {t("retry")}</Button>}
+            {enrolled && enrolled.customerId === Number(watchedCustomerId) && <section className="rounded-xl border bg-card p-3 text-sm" data-testid="membership-payment-summary">
+              <strong>{enrolled.name} · {t(enrolled.status === "active" ? "member_applied" : "member_pending_recorded")}</strong>
+              <div className="mt-2 flex flex-wrap justify-between gap-1">{t("amount_paid")} <b>{money(enrolled.paid)}</b></div>
+              <div className="flex flex-wrap justify-between gap-1">{t("member_balance")} <b>{money(enrolled.balance)}</b></div>
+            </section>}
             {wizardStep === 1 && subscriptionStatus && <div role="status" data-testid="selected-customer-subscription-status" className={cn("rounded-xl border p-3 sm:p-4", subscriptionStatus.status === "active" ? "border-blue-200 bg-blue-50 dark:bg-blue-950/20" : "border-amber-300 bg-amber-50 dark:bg-amber-950/20")}><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full", subscriptionStatus.status === "active" ? "bg-primary" : "bg-amber-600")}><Star className="h-3.5 w-3.5 text-white" aria-hidden="true" /></span><span className="truncate text-sm font-semibold">Abonné · {subscriptionStatus.planName}</span><Badge variant={subscriptionStatus.status === "active" ? "default" : "secondary"}>{subscriptionLabel(subscriptionStatus.status)}</Badge><span className="shrink-0 text-xs text-muted-foreground">#{subscriptionStatus.membershipNumber}</span></div><span className="text-xs text-muted-foreground">{t("expires")} {subscriptionStatus.expiryDate}</span></div>{subscriptionStatus.status !== "active" && <p className="mb-3 text-sm font-medium text-amber-800 dark:text-amber-200">Cet abonnement ne peut pas couvrir la commande tant que son statut est {subscriptionLabel(subscriptionStatus.status).toLowerCase()}.</p>}<div className="grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-3">{subscriptionStatus.remainingKg != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingKg} kg</p><p className="text-muted-foreground">{t("remaining_balance")}</p></div>}{subscriptionStatus.remainingPieces != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingPieces}</p><p className="text-muted-foreground">Pièces</p></div>}{subscriptionStatus.remainingOrders != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingOrders}</p><p className="text-muted-foreground">Commandes</p></div>}</div></div>}
 
               <div className={cn("min-w-0 space-y-4 lg:space-y-2", wizardStep !== 2 && "hidden")} data-testid="order-form-primary-column">
@@ -1962,6 +1987,20 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
           </form>
         </Form>
       )}
+      {enrolling && selectedCustomer && !correctionOrder && <MembershipEnrollment key={selectedCustomer.id}
+        customer={selectedCustomer}
+        preview={member => {
+          if (invalidItems || tripError) return null;
+          const estimate = calculatePrice(member);
+          return estimate && Number(estimate.discount) <= Number(estimate.laundry) ? estimate.total : null;
+        }}
+        onClose={()=>{setEnrolling(false); setEnrolled(undefined);}}
+        onSaved={result=>{
+          setEnrolling(false);
+          setEnrolled(result);
+          if (result.status === "active") void goToNextStep();
+        }}
+      />}
       <Dialog open={newService} onOpenChange={setNewService}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>{t("add_new_service")}</DialogTitle></DialogHeader>
