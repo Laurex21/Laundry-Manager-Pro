@@ -25,6 +25,10 @@ function businessQr(settings: any, thermal = false) {
 // the relevant cycle establish how much was actually paid.
 export const cancelledMembershipMarker = 'data-subscription-status="cancelled"';
 
+// Distinguish corrected reprints from both the original and the first cancellation copy.
+// Order-only copies use the same layout marker without exposing subscription details.
+export const historicalCoverageMarker = 'data-receipt-layout="historical-v2"';
+
 function cancelledPaymentStatus(paid: number, cost: number) {
   if (!(paid > 0)) return "none";
   return paid >= cost ? "paid" : "partial";
@@ -56,6 +60,8 @@ export function subscriberReceiptPaymentSummary(
 export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80) {
   const { order, customer, subscription, plan, coverage, settings, items, garments = [], card, paymentSummary } = data;
   const cancelled = order.status === "cancelled";
+  const membershipCancelled = subscription.status === "cancelled";
+  const includedLabel = membershipCancelled ? "Inclus au dépôt" : "Inclus";
   const thermal = !!thermalWidth;
   const width = thermal ? `${thermalWidth}mm` : "210mm";
   const receiptNumber = order.orderReference ?? order.orderNumber ?? order.id;
@@ -70,7 +76,9 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   }).join("");
   const serviceRows = intake?intake.lines.map(l=>{
     const unit=l.unit==="kg"?" kg":"";
-    const details=[l.name,Number(l.covered)===Number(l.quantity)?"Inclus":Number(l.covered)>0?number(l.covered)+unit+" inclus":"Hors forfait",l.minimumApplied?"Minimum appliqué":"",l.express?"Express":""].filter(Boolean).join(" · ");
+    const inclusion = Number(l.covered) === Number(l.quantity) ? includedLabel
+      : Number(l.covered) > 0 ? `${number(l.covered)}${unit} ${includedLabel.toLowerCase()}` : "Hors forfait";
+    const details=[l.name,inclusion,l.minimumApplied?"Minimum appliqué":"",l.express?"Express":""].filter(Boolean).join(" · ");
     return `<tr><td>${esc(details)}</td><td class="qty">${number(l.quantity)}${unit}</td></tr>`;
   }).join(""):items.map((item:any)=>`<tr><td>${esc(item.serviceName)}</td><td class="qty">${esc(item.quantity)}</td></tr>`).join("");
   const paid = (data.settlements??[]).reduce((n:number,p:any)=>n+Number(p.amount),0);
@@ -79,7 +87,7 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
     <div class="billing" style="grid-template-columns:1fr">
       ${rowLine("Prestations hors forfait",money(intake.laundry))}
       ${Number(order.discountAmount)>0?rowLine("Remise","− "+money(order.discountAmount)):""}
-      ${intake.trips.map(t=>rowLine([t.kind==="pickup"?"Ramassage":"Livraison",t.day,t.mode==="zone"?t.zone:"Tarif manuel"].join(" · "),t.included?"Inclus":money(t.amount))).join("")}
+      ${intake.trips.map(t=>rowLine([t.kind==="pickup"?"Ramassage":"Livraison",t.day,t.mode==="zone"?t.zone:"Tarif manuel"].join(" · "),t.included?includedLabel:money(t.amount))).join("")}
       ${rowLine("Total de la commande",money(order.totalAmount))}
       ${(data.settlements??[]).map((p:any)=>rowLine(p.method==="Client Credit"?"Avoir utilisé":"Versement · "+(p.method==="Cash"?"Espèces":p.method),money(p.amount))).join("")}
     </div>
@@ -95,15 +103,16 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
     ? `<img src="${esc(card.qrCode)}" alt="QR membre" width="60" height="60" style="display:block;margin:6px auto;background:#fff;padding:3px">`
     : "";
   const extraAmount = intake ? Math.max(0,Number(order.totalAmount)-paid) : Number(coverage.extraAmount || 0);
+  // A zero supplement alone does not establish that a cancelled plan covers the order.
   const coverageStatus = intake && !data.settlements ? "" : intake && extraAmount===0 && (paid>0||Number(order.discountAmount)>0)
     ? `<section class="coverage covered"><strong>Commande soldée</strong><span>0 FCFA</span></section>`
     : extraAmount > 0
     ? `<section class="coverage extra"><strong>Supplément à payer</strong><span>${money(extraAmount)}</span></section>`
+    : membershipCancelled ? ""
     : `<section class="coverage covered"><strong>✓ Entièrement couvert par votre abonnement</strong><span>Aucun supplément à payer</span></section>`;
   const applicableRates = [kgRate, piecesRate, ordersRate].filter((rate): rate is number => rate != null);
   const primaryRate = !data.orderOnly && applicableRates.length ? Math.max(...applicableRates) : 0;
   const progressRate = Math.min(100, Math.max(0, primaryRate)).toFixed(2);
-  const membershipCancelled = subscription.status === "cancelled";
   const subscriptionCost = paymentSummary?.subscriptionCost ?? plan.recurringPrice;
   const amountPaid = Number(paymentSummary?.amountPaid ?? 0);
   const paymentDue = Number(paymentSummary?.paymentDue ?? Math.max(0, Number(subscriptionCost) - amountPaid));
@@ -132,14 +141,14 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   tr,.coverage,.billing,.billing-row,.stat{break-inside:avoid}td,.billing-row span,p{overflow-wrap:anywhere}.billing-row strong{flex-shrink:0}.qty{white-space:nowrap}
   @media print{@page{margin:${thermal?"0":"8mm"}}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{max-width:100%}${thermal?"":"main{padding:0;font-size:12px}.section,header{padding:6px 0}td,th{padding:3px}.billing{gap:4px}"}}
   </style></head><body>
-  <main>
+  <main${membershipCancelled && !cancelled ? " " + historicalCoverageMarker : ""}>
   <header>
   ${settings?.logoBase64 && !thermal ? `<img src="${esc(settings.logoBase64)}" alt="" style="max-height:48px">` : ""}
   <h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="member-badge">★ REÇU MEMBRE ${esc(plan.name).toUpperCase()}</div>${data.orderOnly ? "" : `<div>#${esc(subscription.membershipNumber)}</div>`}${qr}<div>Reçu #${esc(receiptNumber)} · ${new Date(order.createdAt || order.entryDate).toLocaleString("fr-FR")}</div></header>
   ${cancelled ? cancellationBanner("fr", thermal) : ""}
   <section class="customer"><strong>${esc(customer.name)}</strong><br>${esc(customer.phone)}</section>
   ${data.orderOnly || cancelled ? "" : `<section class="section"${membershipCancelled ? " " + cancelledMembershipMarker : ""}><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div>${balanceRow}<div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
-  <section class="section"><h2 class="section-title">${intake&&Number(intake.laundry)>0?"Services du dépôt":"Services pris en charge"}</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
+  <section class="section"><h2 class="section-title">${membershipCancelled || (intake && Number(intake.laundry) > 0) ? "Services du dépôt" : "Services pris en charge"}</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
   ${garmentRows ? `<section class="section"><h2 class="section-title">Vêtements enregistrés</h2><table><thead><tr><th>Article</th><th class="qty">Pièces</th></tr></thead><tbody>${garmentRows}</tbody></table></section>` : ""}
   ${orderSummary}${cancelled ? "" : coverageStatus}
   <section class="section"><h2 class="section-title">Cette commande</h2><div class="usage">${number(coverage.piecesConsumed)} pièces${Number(coverage.kgConsumed || 0) > 0 ? ` · ${number(coverage.kgConsumed)} kg` : ""}</div></section>

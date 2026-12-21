@@ -1,4 +1,4 @@
-import { cancelledMembershipMarker } from "./subscription-receipt";
+import { cancelledMembershipMarker, historicalCoverageMarker } from "./subscription-receipt";
 import { cancellationMarker } from "../../shared/receipt-cancellation";
 import { permits } from "../../shared/team-access";
 import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
@@ -195,10 +195,11 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       // reject stale documents if the order changed while it was being rendered.
       const cancelled = row.status === "cancelled";
       if (cancelled !== data.html.includes(cancellationMarker)) return res.sendStatus(409);
-      // Keep the original issued receipt intact. A corrected cancellation copy
-      // must not reuse the legacy snapshot that equated zero due with paid.
-      const membershipCopy = data.kind === "subscriber" && !cancelled && data.html.includes(cancelledMembershipMarker)
-        ? ":membership-cancelled" : "";
+      // Preserve already issued copies, including the first cancellation layout
+      // which still displayed the green coverage banner.
+      const membershipCopy = data.kind !== "subscriber" || cancelled ? ""
+        : data.html.includes(historicalCoverageMarker) ? ":membership-cancelled:v2"
+        : data.html.includes(cancelledMembershipMarker) ? ":membership-cancelled" : "";
       const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${data.width ? ":thermal"+data.width : ""}${scope}${cancelled ? ":cancelled" : ""}${membershipCopy}`;
       // Client-rendered business document, never a proof of SaaS payment. JSON only;
       // this HTML is never served as active markup on the application's origin.

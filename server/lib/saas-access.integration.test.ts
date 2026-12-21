@@ -1,4 +1,4 @@
-import { cancelledMembershipMarker } from './subscription-receipt';
+import { cancelledMembershipMarker, generateSubscriberReceiptHTML } from './subscription-receipt';
 import { cancellationBanner } from '../../shared/receipt-cancellation';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -93,6 +93,22 @@ try{
    assert.equal((await memberCopy(corrected.replace('Aucun versement','Changed'))).result.html,corrected);
    assert.equal((await memberCopy(legacyMember)).result.html,legacyMember);
    assert.equal((await snapshot(corrected,2,{},'subscriber',width)).status,404);
+   const render = (orderOnly: boolean) => generateSubscriberReceiptHTML({
+     order: { id: 1, entryDate: '2026-12-01' }, customer: { name: 'Client' }, items: [],
+     subscription: { status: 'cancelled' }, plan: { name: 'Test', recurringPrice: 15000 },
+     coverage: { extraAmount: 0 }, orderOnly,
+   }, width);
+   const reprint = render(false);
+   assert.doesNotMatch(reprint, /Entièrement couvert/);
+   assert.equal((await memberCopy(reprint)).result.html,reprint);
+   assert.equal((await memberCopy(reprint.replace('Client','Changed'))).result.html,reprint);
+   assert.equal((await memberCopy(corrected)).result.html,corrected);
+   assert.equal((await memberCopy(legacyMember)).result.html,legacyMember);
+   const teamCopy = (html: string) => snapshot(html,1,restricted,'subscriber',width);
+   assert.equal((await teamCopy(limitedCopy)).result.html,limitedCopy);
+   assert.equal((await teamCopy(render(true))).result.html,render(true));
+   assert.equal((await teamCopy(limitedCopy)).result.html,limitedCopy);
+   assert.equal((await snapshot(reprint,2,{},'subscriber',width)).status,404);
  }
  const cancelledHtml = `<html><body>${cancellationBanner("fr")}Copy</body></html>`;
  assert.equal((await snapshot(cancelledHtml)).status,409,'An active order cannot archive a cancelled copy');
