@@ -1016,7 +1016,10 @@ export const insertCustomerSchema = createInsertSchema(customers, {
   totalCreditAdded: true,
   totalCreditUsed: true,
 });
-export const insertServiceSchema = createInsertSchema(services).omit({ id: true });
+const serviceFields = createInsertSchema(services, { category: z.string().trim() }).omit({ id: true });
+// Store an empty category on creation only. A partial edit must preserve the current category.
+export const insertServiceSchema = serviceFields.extend({ category: serviceFields.shape.category.default("") });
+export const updateServiceSchema = serviceFields.partial();
 export const insertOrderSchema = createInsertSchema(orders).omit({
   intake: true,
   id: true,

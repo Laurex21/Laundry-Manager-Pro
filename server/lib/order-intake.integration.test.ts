@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api";
 import * as schema from "../../shared/schema";
-import { createOrderWithItemsSchema } from "../../shared/routes";
+import { api, createOrderWithItemsSchema } from "../../shared/routes";
 import { priceIntake, priceSignature, type Trip } from "../../shared/order-intake";
 import { saveIntake } from "./order-intake";
 import { generateSubscriberReceiptHTML } from "./subscription-receipt";
@@ -24,9 +24,14 @@ try {
   await db.insert(schema.sites).values([{id:1,name:"A",organisationId:1},{id:2,name:"B",organisationId:1}]);
   await db.insert(schema.customers).values({id:1,siteId:1,name:"Alice",phone:"000",address:"A",creditBalance:"1000"});
   const [piece,kg]=await db.insert(schema.services).values([
-    {siteId:2,name:"Chemise",category:"laundry",price:"1500",unit:"piece",expressAvailable:true,expressSurcharge:"50"},
-    {siteId:1,name:"Lavage",category:"laundry",price:"800",unit:"kg",minimumCharge:"2000"}
+    api.services.create.input.parse({siteId:2,name:"Chemise",price:"1500",unit:"piece",expressAvailable:true,expressSurcharge:"50"}),
+    api.services.create.input.parse({siteId:1,name:"Lavage",category:"   ",price:"800",unit:"kg",minimumCharge:"2000"})
   ]).returning();
+  assert.equal(piece.category, "");
+  assert.equal(kg.category, "");
+  assert.deepEqual(api.services.update.input.parse({active:false}), {active:false});
+  assert.equal(api.services.update.input.parse({category:"  "}).category, "");
+  assert.equal(api.services.update.input.parse({category:" Lavage "}).category, "Lavage");
   const [plan]=await db.insert(schema.subscriptionPlans).values({organisationId:1,name:"Essentiel",billingCycle:"monthly",
     durationDays:30,recurringPrice:"8000",includedWeightKg:"10",includedPieces:20,pickupIncluded:true}).returning();
   await db.insert(schema.subscriptionPlanServices).values({subscriptionPlanId:plan.id,serviceId:kg.id});

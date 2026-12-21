@@ -1926,7 +1926,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       <Dialog open={newService} onOpenChange={setNewService}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>{t("add_new_service")}</DialogTitle></DialogHeader>
-          <ServiceForm categories={Array.from(new Set((services??[]).map(s=>s.category)))} onSuccess={addService}/>
+          <ServiceForm categories={Array.from(new Set((services??[]).map(s=>s.category?.trim()).filter(Boolean)))} onSuccess={addService}/>
         </DialogContent>
       </Dialog>
       </>}
