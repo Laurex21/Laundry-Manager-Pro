@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { projectTeamOrder } from "./team-access-policy";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
@@ -11,7 +12,7 @@ process.env.DATABASE_URL = "postgresql://test-only:unused@127.0.0.1:1/test_only"
 const pg = new PGlite();
 const testDb = drizzle(pg, { schema });
 const { db, pool } = await import("../db");
-for (const method of ["select", "insert", "update", "delete", "execute", "transaction"] as const) {
+for (const method of ["select", "selectDistinct", "insert", "update", "delete", "execute", "transaction"] as const) {
   (db as any)[method] = testDb[method].bind(testDb);
 }
 (pool as any).query = (text: string, params?: unknown[]) => pg.query(text, params);
@@ -151,6 +152,22 @@ try {
     assert.deepEqual(await storage.getCustomersBySite(scope as any), []);
   }
   console.log("PASS: real auth and storage isolate two organisations, staff, forged site selections and empty scopes");
+  const listEntry = (await storage.getOrdersBySite([1])).find(order => order.id === created.id);
+  assert.equal(Number(listEntry.paidToDate), 10);
+  assert.equal(Number(listEntry.serviceQuantities.kg), 2.66);
+  assert.equal(Number(listEntry.serviceQuantities.pieces), 0);
+  assert.equal(listEntry.hasComplaint, false);
+  assert.equal(listEntry.hasMembership, false);
+  const restricted = projectTeamOrder(listEntry, { title: "Production", permissions: { orders: "read" } });
+  assert.equal(restricted.paidToDate, undefined);
+  assert.equal(restricted.hasMembership, undefined);
+  assert.equal(restricted.hasComplaint, undefined);
+  assert.equal(restricted.paymentsRestricted, true);
+  const cashier = projectTeamOrder(listEntry, { title: "Caisse", permissions: { orders: "read", payments: "write" } });
+  assert.equal(Number(cashier.paidToDate), 10);
+  assert.deepEqual((await storage.getOrderMachineHistory(created.id, 1)).map(row => row.name), ["A"]);
+  assert.deepEqual(await storage.getOrderMachineHistory(created.id, 3), []);
+  console.log("PASS: scoped payment, weight and machine history");
   const unpaid = await storage.createOrder(input, items, [], {});
   (pool as any).connect = async () => ({ query: (text: string, params?: unknown[]) => pg.query(text, params), release() {} });
   const { createCorrectedOrderCopy } = await import("./order-corrections");

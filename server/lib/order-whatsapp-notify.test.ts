@@ -15,7 +15,7 @@ assert.match(orderDetailPage, /const canShowCustomerNotification = !\["cancelled
 assert.match(orderDetailPage, /data-testid="button-notify-customer-whatsapp"/);
 assert.match(orderDetailPage, /function buildCustomerWhatsAppMessage/);
 assert.doesNotMatch(orderDetailPage, /data-testid="button-send-order-confirmation-whatsapp"/);
-assert.match(orderDetailPage, /await generateDepositReceipt\(order, symbol, mergedSettings, "download"\)/);
+assert.match(orderDetailPage, /await generateDepositReceipt\(order, symbol, receiptSettings, "download"\)/);
 assert.match(orderDetailPage, /openWhatsApp\(\{ phone: readyWhatsAppPhone, text: buildCustomerWhatsAppMessage\(\) \}\)/);
 assert.doesNotMatch(orderDetailPage, /https:\/\/wa\.me\/\$\{readyWhatsAppPhone\}/);
 assert.match(orderDetailPage, /Votre commande \$\{businessName\} #\$\{displayId\} est actuellement à l'étape : \$\{stageLabel\}\./);
@@ -42,7 +42,8 @@ assert.doesNotMatch(ordersPage, /t\("customer_phone_missing",/);
 assert.doesNotMatch(ordersPage, /t\("whatsapp_confirmation_hint",/);
 assert.match(ordersPage, /Your .* order #\$\{displayId\} has been registered/);
 assert.match(ordersPage, /Votre commande .* #\$\{displayId\} a bien été enregistrée/);
-assert.match(ordersPage, /await generateDepositReceipt\(createdOrder, symbol/);
+assert.match(ordersPage, /await exportOrderReceipt\(\{order:createdOrder,symbol,settings:receiptSettings\},"html"\)[\s\S]*?openWhatsApp/);
+assert.match(orderDetailPage, /order.intake\)await exportOrderReceipt\(\{order,symbol,settings:receiptSettings\},"html"\)/);
 assert.match(ordersPage, /openWhatsApp\(\{/);
 assert.match(ordersPage, /phone: createdOrderWhatsAppPhone/);
 assert.match(i18n, /"order_registered": "Order registered"/);

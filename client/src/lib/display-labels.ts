@@ -34,6 +34,8 @@ const STATUS_KEYS: Record<string, string> = {
   ready: "stage_ready",
   delivered: "stage_delivered",
   cancelled: "cancelled",
+  canceled: "cancelled",
+  cancellation_requested: "cancellation_requested",
   paid: "paid",
   unpaid: "unpaid",
   partial: "partial",

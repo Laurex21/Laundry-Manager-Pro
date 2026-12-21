@@ -149,6 +149,7 @@ export function PostDeliveryReturnPanel({ orderId, garments, isManager, readOnly
     },
     onSuccess: () => {
       setSelected([]); setComment(""); setImages([]); setShowForm(false); invalidate();
+      queryClient.invalidateQueries({queryKey:["/api/orders"]});
       toast({ title: t("customer_return_created") });
     },
     onError: (error: Error) => toast({ title: t("error"), description: error.message, variant: "destructive" }),

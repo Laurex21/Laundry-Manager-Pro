@@ -660,7 +660,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
       return res.status(403).json({ message: "Forbidden" });
     }
-    res.json((req as any).customTeamSite ? projectTeamOrder(order, (req as any).teamProfile) : order);
+    const custom = (req as any).customTeamSite;
+    const profile = (req as any).teamProfile;
+    const role = custom ? "custom" : await effectiveSiteRole(req, order.siteId);
+    const withMachines = custom ? permits(profile, "machines") : role === "owner" || role === "manager";
+    const details = custom ? projectTeamOrder(order, profile) : order;
+    res.json(withMachines
+      ? { ...details, machineHistory: await storage.getOrderMachineHistory(order.id, order.siteId) }
+      : details);
   });
 
   app.post(api.orders.create.path, isAuthenticated, async (req, res) => {
