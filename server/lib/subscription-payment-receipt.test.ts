@@ -17,6 +17,17 @@ assert.match(html, /Avance · Abonnement actif/);
 assert.match(html, /lang="fr"/);
 assert.match(html, /<title>Reçu de paiement abonnement #7<\/title>/);
 
+const cancelledReceipt = (paid: number) => generateSubscriptionPaymentReceiptHTML({
+  customer: { name: "Test" }, subscription: { membershipNumber: "DEMO", status: "cancelled" },
+  plan: { name: "Essentiel" }, settings: {},
+  payment: { id: 8, amount: paid, paymentDate: "2026-08-20T14:23:00Z" },
+  paymentPosition: { cost: 15000, paid, due: 0 },
+});
+assert.match(cancelledReceipt(0), /Aucun versement/);
+assert.doesNotMatch(cancelledReceipt(0), /Payé intégralement|Abonnement actif|Paiement reçu|Solde restant|class="status paid"/);
+assert.match(cancelledReceipt(5000), /Partiellement payé/);
+assert.match(cancelledReceipt(15000), /Payé intégralement/);
+
 const renewalAdvanceHtml = generateSubscriptionPaymentReceiptHTML({
   customer: { name: "Laure", phone: "+237600000000" }, subscription: { membershipNumber: "XP-14-TEST" }, plan: { name: "Best" },
   payment: { id: 8, amount: 3000, paymentMethod: "cash", paymentDate: "2026-08-20T14:23:00Z" },

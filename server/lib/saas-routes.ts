@@ -1,3 +1,4 @@
+import { cancelledMembershipMarker } from "./subscription-receipt";
 import { cancellationMarker } from "../../shared/receipt-cancellation";
 import { permits } from "../../shared/team-access";
 import { matchesSubscriptionAmount, subscriptionAmounts } from "./saas-payment-amounts";
@@ -194,7 +195,11 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       // reject stale documents if the order changed while it was being rendered.
       const cancelled = row.status === "cancelled";
       if (cancelled !== data.html.includes(cancellationMarker)) return res.sendStatus(409);
-      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${data.width ? ":thermal"+data.width : ""}${scope}${cancelled ? ":cancelled" : ""}`;
+      // Keep the original issued receipt intact. A corrected cancellation copy
+      // must not reuse the legacy snapshot that equated zero due with paid.
+      const membershipCopy = data.kind === "subscriber" && !cancelled && data.html.includes(cancelledMembershipMarker)
+        ? ":membership-cancelled" : "";
+      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${data.width ? ":thermal"+data.width : ""}${scope}${cancelled ? ":cancelled" : ""}${membershipCopy}`;
       // Client-rendered business document, never a proof of SaaS payment. JSON only;
       // this HTML is never served as active markup on the application's origin.
       await saasStore.db.query(`INSERT INTO saas_receipt_snapshots (organisation_id,order_id,receipt_key,html) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [req.organisationId,data.orderId,key,data.html]);

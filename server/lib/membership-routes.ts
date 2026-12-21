@@ -10,7 +10,7 @@ import {
   businessSettings, customerSubscriptions, customers, garmentItems, membershipCards, orders, orderItems, organisations, services, sites, payments as orderPayments,
   loyaltyProgram, membershipSubscriptionPayments, subscriptionPlans, subscriptionPlanServices, subscriptionTransactions,
 } from "@shared/schema";
-import { generateSubscriberReceiptHTML, generateSubscriberThermalReceiptHTML, generateSubscriptionPaymentReceiptHTML } from "./subscription-receipt";
+import { subscriberReceiptPaymentSummary, generateSubscriberReceiptHTML, generateSubscriberThermalReceiptHTML, generateSubscriptionPaymentReceiptHTML } from "./subscription-receipt";
 import { buildMembershipCard } from "./membership-card-generator";
 import { buildLoyaltyCard } from "./loyalty-card-generator";
 import { createPendingSubscriptionNotification } from "./subscription-notifications";
@@ -19,7 +19,7 @@ import { awardRenewalPoints, LoyaltyRedemptionError, redeemLoyaltyReward } from 
 import { rateLimit } from "./rate-limit";
 import { currentSubscriptionPaymentCycle } from "./subscription-payment-cycle";
 import { invalidateSubscriptionDashboard } from "./subscription-dashboard";
-import { currentCycleFinancials, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
+import { isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
 import { addDecimals } from "@shared/exact-decimal";
 
 // Capture the receiving shop at payment time, within the same database transaction.
@@ -550,26 +550,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const subscriptionPayments = await db.select({ id: membershipSubscriptionPayments.id, status: membershipSubscriptionPayments.status, amount: membershipSubscriptionPayments.amount }).from(membershipSubscriptionPayments)
       .where(and(eq(membershipSubscriptionPayments.organisationId, organisationId), eq(membershipSubscriptionPayments.subscriptionId, row.subscription.id)))
       .orderBy(desc(membershipSubscriptionPayments.paymentDate), desc(membershipSubscriptionPayments.id));
-    const latestPayment = subscriptionPayments[0];
-    const receivedAmount = subscriptionPayments
-      .filter((payment) => isReceivedSubscriptionPayment(payment.status))
-      .reduce((total, payment) => total + Number(payment.amount), 0);
-    const financials = currentCycleFinancials(
-      row.subscription,
-      row.plan,
-      receivedAmount,
-      subscriptionPayments.some((payment) => payment.status === "renewal_completed"),
-    );
-    const paymentSummary = {
-      ...financials,
-      status: financials.paymentDue <= 0
-        ? "paid"
-        : financials.amountPaid > 0
-          ? "partial"
-          : latestPayment?.status === "pending"
-          ? "pending"
-          : "unpaid",
-    };
+    const paymentSummary = subscriberReceiptPaymentSummary(row.subscription, row.plan, subscriptionPayments);
     const coverage = { coveredAmount: Number(row.transaction.amountCovered ?? 0), extraAmount: Number(row.transaction.extraAmountCharged ?? 0), savingsAchieved: Number(row.transaction.amountCovered ?? 0), kgConsumed: Number(row.transaction.kgConsumed ?? 0), piecesConsumed: Number(row.transaction.piecesConsumed ?? 0) };
     const format = z.enum(["a4", "thermal58", "thermal80"]).catch("a4").parse(req.query.format);
     const customer = req.customTeamSite && !permits(req.teamProfile, "customers") ? { name: row.customer.name } : row.customer;

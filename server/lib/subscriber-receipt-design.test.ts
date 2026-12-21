@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateSubscriberReceiptHTML } from "./subscription-receipt";
+import { cancelledMembershipMarker, generateSubscriberReceiptHTML, subscriberReceiptPaymentSummary } from "./subscription-receipt";
 
 const base = {
   order: { id: 211, createdAt: "2026-08-10T16:06:00Z" },
@@ -13,7 +13,45 @@ const base = {
   paymentSummary: { status: "paid", subscriptionCost: 36000, amountPaid: 36000, paymentDue: 0 },
 };
 
+const subscription = { ...base.subscription, status: "cancelled" };
+const cancelledPlan = { ...base.plan, recurringPrice: 15000 };
+const noPayment = subscriberReceiptPaymentSummary(subscription, cancelledPlan, [
+  { id: 1, status: "pending", amount: 15000 },
+  { id: 2, status: "failed", amount: 15000 },
+  { id: 3, status: "completed", amount: 0 },
+]);
+assert.deepEqual(noPayment, { subscriptionCost: 15000, amountPaid: 0, paymentDue: 0, status: "none" });
+assert.deepEqual(subscriberReceiptPaymentSummary(subscription, cancelledPlan, []), noPayment);
+
+const partialCycle = subscriberReceiptPaymentSummary(subscription, cancelledPlan, [{ status: "partial", amount: 5000 }]);
+assert.deepEqual(partialCycle, { subscriptionCost: 15000, amountPaid: 5000, paymentDue: 0, status: "partial" });
+const paid = subscriberReceiptPaymentSummary(subscription, cancelledPlan, [{ status: "completed", amount: 15000 }]);
+assert.deepEqual(paid, { subscriptionCost: 15000, amountPaid: 15000, paymentDue: 0, status: "paid" });
+assert.deepEqual(subscriberReceiptPaymentSummary(subscription, { ...cancelledPlan, activationFee: 1000 }, [
+  { id: 2, status: "renewal_partial", amount: 5000 },
+  { id: 1, status: "completed", amount: 16000 },
+]), partialCycle, "The previous fully paid cycle cannot settle a partial renewal");
+
+for (const width of [undefined, 58, 80] as const) {
+  const receipt = (paymentSummary: typeof noPayment) =>
+    generateSubscriberReceiptHTML({ ...base, subscription, plan: cancelledPlan, paymentSummary }, width);
+  for (const summary of [noPayment, { ...noPayment, status: "paid" }]) {
+    const html = receipt(summary);
+    assert.ok(html.includes(cancelledMembershipMarker));
+    assert.match(html, /Abonnement<\/span><strong>Annulé/);
+    assert.match(html, /Montant payé<\/span><strong>0,00 FCFA/);
+    assert.match(html, /Aucun versement/);
+    assert.doesNotMatch(html, />Payé<|payment-status paid"|Solde restant|COMMANDE ANNULÉE|renouvellement/);
+  }
+  assert.match(receipt(partialCycle), /Partiellement payé/);
+  assert.match(receipt(paid), /payment-status paid">Payé/);
+  const restricted = generateSubscriberReceiptHTML({ ...base, subscription, orderOnly: true, paymentSummary: partialCycle }, width);
+  assert.doesNotMatch(restricted, /Partiellement payé|Situation de l’abonnement|data-subscription-status/);
+}
+
 const covered = generateSubscriberReceiptHTML(base);
+assert.match(covered, /renouvellement/);
+assert.doesNotMatch(covered, /Aucun versement|data-subscription-status/);
 assert.match(covered, /Services pris en charge/);
 assert.match(covered, /Entièrement couvert par votre abonnement/);
 assert.match(covered, /T-shirt · white/);

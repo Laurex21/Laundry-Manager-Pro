@@ -47,7 +47,8 @@ assert.match(routes, /const garments = await db\.select\(\{ itemName: garmentIte
 assert.match(routes, /orderNumber/);
 assert.match(routes, /kgConsumed: Number\(row\.transaction\.kgConsumed/);
 assert.match(routes, /piecesConsumed: Number\(row\.transaction\.piecesConsumed/);
-assert.match(routes, /currentCycleFinancials/);
+assert.match(routes, /subscriberReceiptPaymentSummary\(row\.subscription, row\.plan, subscriptionPayments\)/);
+assert.match(subscriberReceipt, /currentCycleFinancials/);
 assert.match(routes, /isReceivedSubscriptionPayment/);
 assert.doesNotMatch(routes, /row\.subscription\.status === "active"\s*\? "paid"/);
 assert.match(subscriberReceipt, /order\.orderReference \?\? order\.orderNumber \?\? order\.id/);
