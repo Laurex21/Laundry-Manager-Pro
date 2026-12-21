@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import { recordOnboardingAction } from "@/lib/onboarding-events";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "@shared/routes";
@@ -34,7 +35,7 @@ export function useCreateService() {
     onSuccess: () => {
       recordOnboardingAction("service");
       queryClient.invalidateQueries({ queryKey: [api.services.list.path] });
-      toast({ title: "Success", description: "Service added to catalog" });
+      toast({ title: i18n.t("catalog_added") });
     },
     onError: (error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -61,7 +62,7 @@ export function useUpdateService() {
     onSuccess: () => {
       recordOnboardingAction("service");
       queryClient.invalidateQueries({ queryKey: [api.services.list.path] });
-      toast({ title: "Success", description: "Service updated successfully" });
+      toast({ title: i18n.t("catalog_updated") });
     },
     onError: (error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -85,7 +86,7 @@ export function useDeleteService() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.services.list.path] });
-      toast({ title: "Success", description: "Service deleted" });
+      toast({ title: i18n.t("catalog_disabled") });
     },
     onError: (error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });

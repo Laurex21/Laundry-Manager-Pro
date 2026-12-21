@@ -1,3 +1,4 @@
+import type { IntakeSnapshot } from "@shared/order-intake";
 import { cancellationBanner } from "@shared/receipt-cancellation";
 import { safeReceiptDocument } from "./receipt-safety";
 import { receiptQuantity } from "./receipt-quantity";
@@ -75,7 +76,7 @@ function serviceUnitLabel(unit: string | null | undefined, lang: string): string
 }
 
 function orderSubtotal(items: any[]): number {
-  return items.reduce((sum: number, item: any) => sum + (Number(item.priceAtOrder) * Number(item.quantity || 0)), 0);
+  return items.reduce((sum: number, item: any) => sum + Number(item.lineTotal ?? (Number(item.priceAtOrder) * Number(item.quantity || 0))), 0);
 }
 
 function garmentItemTotal(garments: any[]): number {
@@ -340,7 +341,25 @@ function thermalDivider(): string {
   return `<div class="divider"></div>`;
 }
 
+function transportText(t: IntakeSnapshot["trips"][number], lang:string){
+  return [t.kind==="pickup"?label("Pickup","Ramassage",lang):label("Delivery","Livraison",lang),
+    t.day,t.mode==="zone"?t.zone:label("Manual","Tarif manuel",lang)].join(" · ");
+}
+function receiptItems(order:any,lang:string){
+  return (order.items||[]).map((item:any)=>({...item,service:{...item.service,
+    name:[item.service?.name,item.minimumApplied?label("Minimum applied","Minimum appliqué",lang):"",
+      Number(item.fee)>0?"Express +"+Number(item.fee).toFixed(2):""].filter(Boolean).join(" · ")}}));
+}
+function receiptGarments(order:any){
+  return (order.garmentItems||[]).map((g:any,i:number)=>{
+    const lot=order.intake?.lots?.[i];
+    const name=order.intake?.lines.find((line:any)=>line.serviceId===lot)?.name;
+    return {...g,details:[name?name+" · kg":"",g.details||g.textileReserve].filter(Boolean).join(" · ")};
+  });
+}
 function buildThermalReceiptHtml(args: {
+  intake?:IntakeSnapshot;
+  depositCredit?:number;
   title: string;
   orderId: number | string;
   businessName: string;
@@ -379,7 +398,7 @@ function buildThermalReceiptHtml(args: {
     const quantity = Number(item.quantity || 0);
     const unit = serviceUnitLabel(service.unit, args.lang);
     const price = Number(item.priceAtOrder || 0);
-    const total = quantity * price;
+    const total = Number(item.lineTotal ?? quantity * price);
     return `<div class="item">
       <div class="item-name">${escapeHtml(service.name || label("Service", "Service", args.lang))}</div>
       <div class="item-meta">${escapeHtml(`${receiptQuantity(quantity, args.lang)} ${unit} x ${thermalMoney(price, args.symbol)}`)}<span>${escapeHtml(thermalMoney(total, args.symbol))}</span></div>
@@ -389,9 +408,9 @@ function buildThermalReceiptHtml(args: {
   const garmentRows = args.garments.length > 0
     ? args.garments.map((garment: any) => {
         const name = garment.itemName || garment.name || label("Item", "Article", args.lang);
-        return `<div class="compact-row">${escapeHtml(`${receiptQuantity(garment.quantity ?? 1, args.lang)} x ${name}`)}${receiptGarmentColor(garment.color, 12)}</div>`;
+        return `<div class="compact-row">${escapeHtml(`${receiptQuantity(garment.quantity ?? 1, args.lang)} x ${name}`)}${receiptGarmentColor(garment.color, 12)}${garment.details?" · "+escapeHtml(garment.details):""}</div>`;
       }).join("")
-    : args.items.length > 0
+    : !args.intake && args.items.length > 0
       ? args.items.map((item: any) => {
           const service = item.service || {};
           const name = service.name || label("Service", "Service", args.lang);
@@ -468,14 +487,16 @@ function buildThermalReceiptHtml(args: {
     ${thermalDivider()}
     ${thermalLine(label("Subtotal", "Sous-total", args.lang).toUpperCase(), thermalMoney(args.subtotal, args.symbol))}
     ${args.discount > 0 ? thermalLine(label("Discount", "Réduction", args.lang).toUpperCase(), `-${thermalMoney(args.discount, args.symbol)}`) : ""}
-    ${args.pickupCost > 0 ? thermalLine(label("Transport / Delivery", "Transport / Livraison", args.lang).toUpperCase(), thermalMoney(args.pickupCost, args.symbol)) : ""}
+    ${args.intake?.note ? thermalLine(label("Note","Observation",args.lang),args.intake.note):""}
+    ${args.intake?.trips.length ? args.intake.trips.map(t=>thermalLine(transportText(t,args.lang),thermalMoney(Number(t.amount),args.symbol))).join("") : args.pickupCost > 0 ? thermalLine(label("Transport / Delivery", "Transport / Livraison", args.lang).toUpperCase(), thermalMoney(args.pickupCost, args.symbol)) : ""}
     ${thermalLine("TOTAL", thermalMoney(args.orderTotal, args.symbol), true)}
-    ${args.paymentsRestricted ? "" : thermalLine("ADVANCE PAID", thermalMoney(args.totalPaid, args.symbol), true)}
-    ${args.cancelled || args.paymentsRestricted ? "" : thermalLine("BALANCE DUE", thermalMoney(args.balance, args.symbol), true)}
+    ${!args.paymentsRestricted&&args.depositCredit?thermalLine(label("Customer credit used","Avoir client utilisé",args.lang),thermalMoney(args.depositCredit,args.symbol)):""}
+    ${args.paymentsRestricted ? "" : thermalLine(label("ADVANCE PAID","ACOMPTE VERSÉ",args.lang), thermalMoney(args.totalPaid-(args.depositCredit??0), args.symbol), true)}
+    ${args.cancelled || args.paymentsRestricted ? "" : thermalLine(label("BALANCE DUE","SOLDE DÛ",args.lang), thermalMoney(args.balance, args.symbol), true)}
     ${Number(args.creditApplied || 0) > 0 ? thermalLine(label("Customer credit used", "Avoir client utilisé", args.lang), `-${thermalMoney(args.creditApplied || 0, args.symbol)}`) : ""}
     ${Number(args.creditAdded || 0) > 0 ? thermalLine(label("Added to customer credit", "Ajouté à l'avoir client", args.lang), `+${thermalMoney(args.creditAdded || 0, args.symbol)}`) : ""}
     ${Number(args.creditBalance || 0) > 0 || Number(args.creditApplied || 0) > 0 || Number(args.creditAdded || 0) > 0 ? thermalLine(label("Available customer credit", "Avoir client disponible", args.lang), thermalMoney(args.creditBalance || 0, args.symbol), true) : ""}
-    ${!args.cancelled && paidInFull ? `<div class="paid">PAID IN FULL</div>` : ""}
+    ${!args.cancelled && paidInFull ? `<div class="paid">${label("PAID IN FULL","SOLDÉ",args.lang)}</div>` : ""}
     ${thermalDivider()}
     <div class="footer">${escapeHtml(args.footerNote)}</div>
     ${buildReceiptQrHtml({ ...DEFAULT_SETTINGS, receiptQrCodeBase64: args.receiptQrCodeBase64, receiptQrCodeLabel: args.receiptQrCodeLabel }, true)}
@@ -545,13 +566,13 @@ function openReceiptPrintWindow(html: string): void {
 
 type ReceiptAction = "download" | "print" | ReceiptFormat;
 
-export function generateDepositReceipt(order: any, symbol: string, settings: ReceiptSettings = DEFAULT_SETTINGS, action: ReceiptAction = "download") {
+export function depositDocument(order:any,symbol:string,settings:ReceiptSettings=DEFAULT_SETTINGS) {
   const cancelled = order.status === "cancelled";
   const lang = settings.receiptLanguage || "en";
   const displayOrderId = orderDisplayId(order);
   const customer = order.customer || {};
-  const items = order.items || [];
-  const garments = order.garmentItems || [];
+  const items = receiptItems(order,lang);
+  const garments = receiptGarments(order);
   const entryDate = formatReceiptDateTime(order.createdAt || order.entryDate || new Date(), lang);
   const pickupDate = formatReceiptDateOnly(order.pickupDate, lang);
   const registeredBy = agentFirstName(order.createdByEmployee);
@@ -569,7 +590,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
     const qty = item.quantity;
     const unit = serviceUnitLabel(svc.unit, lang);
     const price = Number(item.priceAtOrder);
-    const lineTotal = qty * price;
+    const lineTotal = Number(item.lineTotal ?? qty * price);
     return `<tr>
       <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">${escapeHtml(svc.name || label("Service", "Service", lang))}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;text-align:center;">${receiptQuantity(qty, lang)} ${unit}</td>
@@ -588,6 +609,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
 
   const pipelineHtml = buildPipelineHtml(order.status || "received", lang);
 
+  const creditUsed = (order.payments || []).reduce((sum:number,p:any)=>sum+(p.method==="Client Credit"?Number(p.amount):0),0);
   const totalPaid = (order.payments || []).reduce((s: number, p: any) => s + Number(p.amount), 0);
   const balance = Math.max(0, orderTotal - totalPaid);
   const availableCredit = Number(customer.creditBalance || 0);
@@ -666,11 +688,11 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
 
     ${cancelled ? cancellationBanner(lang) : ""}
     <div class="meta">
-      <div class="meta-item"><div class="label">${label("Customer", "Client", lang)}</div><div class="value">${customer.name || emptyValue}</div></div>
+      <div class="meta-item"><div class="label">${label("Customer", "Client", lang)}</div><div class="value">${escapeHtml(customer.name || emptyValue)}</div></div>
       <div class="meta-item"><div class="label">${label("Order Date", "Date de commande", lang)}</div><div class="value">${entryDate}</div></div>
-      <div class="meta-item"><div class="label">${label("Phone", "Téléphone", lang)}</div><div class="value">${customer.phone || emptyValue}</div></div>
+      <div class="meta-item"><div class="label">${label("Phone", "Téléphone", lang)}</div><div class="value">${escapeHtml(customer.phone || emptyValue)}</div></div>
       <div class="meta-item"><div class="label">${label("Registered by", "Enregistré par", lang)}</div><div class="value">${escapeHtml(registeredBy)}</div></div>
-      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${pickupDate}</div></div>` : ""}
+      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${order.intake?.trips.some((t:any)=>t.kind==="delivery") ? label("Delivery","Livraison prévue",lang) : label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${pickupDate}</div></div>` : ""}
     </div>
 
     ${cancelled ? "" : `<div class="pipeline-section">
@@ -686,7 +708,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
       </table>
     </div>
 
-    ${settings.showGarmentList ? `
+    ${settings.showGarmentList && (!order.intake || garments.length) ? `
     <div class="checklist-section">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:10px;">
         <div class="section-title" style="margin-bottom:0;">${label("Garment Checklist", "Checklist des vêtements", lang)}</div>
@@ -703,13 +725,15 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
       <div class="summary-box">
         <div class="summary-row"><span>${label("Subtotal", "Sous-total", lang)}</span><span>${symbol}${subtotal.toFixed(2)}</span></div>
         ${discount > 0 ? `<div class="summary-row"><span>${label("Discount", "Réduction", lang)}</span><span style="color:#dc2626;">-${symbol}${discount.toFixed(2)}</span></div>` : ""}
-        ${pickupCost > 0 ? `<div class="summary-row"><span>${label("Transport / Delivery", "Transport / Livraison", lang)}</span><span style="color:#2563eb;">+${symbol}${pickupCost.toFixed(2)}</span></div>` : ""}
+        ${order.intake?.note ? `<div class="summary-row"><span>${escapeHtml(order.intake.note)}</span></div>` : ""}
+        ${order.intake?.trips.length ? order.intake.trips.map((t:IntakeSnapshot["trips"][number])=>`<div class="summary-row"><span>${escapeHtml(transportText(t,lang))}</span><span>+${symbol}${Number(t.amount).toFixed(2)}</span></div>`).join("") : pickupCost > 0 ? `<div class="summary-row"><span>${label("Transport / Delivery", "Transport / Livraison", lang)}</span><span style="color:#2563eb;">+${symbol}${pickupCost.toFixed(2)}</span></div>` : ""}
         <div class="summary-row total"><span>${label("Total Amount", "Montant total", lang)}</span><span>${symbol}${orderTotal.toFixed(2)}</span></div>
-        ${totalPaid > 0 ? `<div class="summary-row" style="margin-top:6px;"><span>${label("Advance Payment", "Acompte versé", lang)} <span style="font-size:10px;background:#dcfce7;color:#16a34a;padding:2px 7px;border-radius:20px;font-weight:700;margin-left:4px;">${label("PAID", "PAYÉ", lang)}</span></span><span style="color:#16a34a;font-weight:600;">-${symbol}${totalPaid.toFixed(2)}</span></div>` : ""}
+        ${creditUsed>0?`<div class="summary-row"><span>${label("Customer credit used","Avoir client utilisé",lang)}</span><span>−${symbol}${creditUsed.toFixed(2)}</span></div>`:""}
+        ${totalPaid > creditUsed ? `<div class="summary-row" style="margin-top:6px;"><span>${label("Advance Payment", "Acompte versé", lang)} <span style="font-size:10px;background:#dcfce7;color:#16a34a;padding:2px 7px;border-radius:20px;font-weight:700;margin-left:4px;">${label("PAID", "PAYÉ", lang)}</span></span><span style="color:#16a34a;font-weight:600;">-${symbol}${(totalPaid-creditUsed).toFixed(2)}</span></div>` : ""}
         ${cancelled ? "" : !order.paymentsRestricted && balance > 0
           ? `<div class="summary-row" style="border-top:2px solid #fca5a5;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#dc2626;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#dc2626;font-weight:700;font-size:15px;">${symbol}${balance.toFixed(2)}</span></div>`
           : totalPaid > 0 ? `<div class="summary-row" style="border-top:2px solid #86efac;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#16a34a;">${label("Balance Due", "Solde dû", lang)}</span><span style="color:#16a34a;font-weight:700;">${label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}</span></div>` : ""}
-        ${availableCredit > 0 ? `<div class="summary-row" style="border-top:1px solid #a7f3d0;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#047857;">${label("Available customer credit (not applied)", "Avoir client disponible (non utilisé)", lang)}</span><span style="color:#047857;font-weight:700;">${symbol}${availableCredit.toFixed(2)}</span></div>` : ""}
+        ${availableCredit > 0 ? `<div class="summary-row" style="border-top:1px solid #a7f3d0;margin-top:8px;padding-top:10px;"><span style="font-weight:700;color:#047857;">${creditUsed?label("Available customer credit","Avoir client disponible",lang):label("Available customer credit (not applied)", "Avoir client disponible (non utilisé)", lang)}</span><span style="color:#047857;font-weight:700;">${symbol}${availableCredit.toFixed(2)}</span></div>` : ""}
       </div>
     </div>
 
@@ -731,7 +755,7 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
     </div>` : ""}
 
     <div class="footer">
-      <p class="thanks">${footerNote}</p>
+      <p class="thanks">${escapeHtml(footerNote)}</p>
       <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatReceiptDateTime(new Date(), lang)}</p>
       ${buildReceiptQrHtml(settings)}
     </div>
@@ -739,6 +763,12 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
 </body>
 </html>`;
 
+  return html;
+}
+
+export function generateDepositReceipt(order: any, symbol: string, settings: ReceiptSettings = DEFAULT_SETTINGS, action: ReceiptAction = "download") {
+  const displayOrderId=orderDisplayId(order);
+  const html=depositDocument(order,symbol,settings);
   if (action === "print") {
     openReceiptPrintWindow(html);
     return;
@@ -750,12 +780,12 @@ export function generateDepositReceipt(order: any, symbol: string, settings: Rec
   return downloadReceiptDocument(html, `deposit-receipt-order-${displayOrderId}.html`, action === "download" ? "html" : action, { orderId: order.id, kind: "deposit" });
 }
 
-export function generateThermalDepositReceipt(order: any, symbol: string, settings: ReceiptSettings = DEFAULT_SETTINGS, reservedWindow?: ReceiptPrintWindow | null) {
+export function thermalDocument(order:any,symbol:string,settings:ReceiptSettings=DEFAULT_SETTINGS,width:58|80=80) {
   const lang = settings.receiptLanguage || "en";
   const displayOrderId = orderDisplayId(order);
   const customer = order.customer || {};
-  const items = order.items || [];
-  const garments = order.garmentItems || [];
+  const items = receiptItems(order,lang);
+  const garments = receiptGarments(order);
   const entryDate = formatReceiptDateTime(order.createdAt || order.entryDate || new Date(), lang);
   const subtotal = orderSubtotal(items);
   const discount = Number(order.discountAmount ?? order.discount ?? 0);
@@ -765,6 +795,8 @@ export function generateThermalDepositReceipt(order: any, symbol: string, settin
   const balance = Math.max(0, orderTotal - totalPaid);
   const availableCredit = Number(customer.creditBalance || 0);
   const html = buildThermalReceiptHtml({
+    intake:order.intake,
+    depositCredit:(order.payments??[]).reduce((n:number,p:any)=>n+(p.method==="Client Credit"?Number(p.amount):0),0),
     cancelled: order.status === "cancelled",
     title: label("Thermal Receipt", "Ticket thermique", lang),
     orderId: displayOrderId,
@@ -794,6 +826,16 @@ export function generateThermalDepositReceipt(order: any, symbol: string, settin
     agentName: agentFirstName(order.createdByEmployee),
     agentLabel: label("Agent", "Agent", lang),
   });
+  return html.replace("</style>", `
+    @page{size:auto;margin:0}
+    main.ticket{width:${width}mm;max-width:100%;padding:${width===58?2:3}mm;font-size:${width===58?10:12}px}
+    .ticket .line,.ticket .item-meta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px;overflow-wrap:anywhere;break-inside:avoid}
+    .ticket .line>*:last-child{max-width:${width===58?105:149}px}
+    .item,.compact-row{break-inside:avoid}
+  </style>`);
+}
+export function generateThermalDepositReceipt(order: any, symbol: string, settings: ReceiptSettings = DEFAULT_SETTINGS, reservedWindow?: ReceiptPrintWindow | null) {
+  const html=thermalDocument(order,symbol,settings);
   return openThermalReceiptPrintWindow(html, reservedWindow);
 }
 
@@ -939,7 +981,7 @@ export function generatePaymentReceipt(
     const qty = item.quantity;
     const unit = serviceUnitLabel(svc.unit, lang);
     const price = Number(item.priceAtOrder);
-    const lineTotal = qty * price;
+    const lineTotal = Number(item.lineTotal ?? qty * price);
     return `<tr>
       <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">${escapeHtml(svc.name || label("Service", "Service", lang))}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;text-align:center;">${receiptQuantity(qty, lang)} ${unit}</td>
@@ -1103,7 +1145,7 @@ export function generatePaymentReceipt(
     </div>` : ""}
 
     <div class="footer">
-      <p class="thanks">${footerNote}</p>
+      <p class="thanks">${escapeHtml(footerNote)}</p>
       <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatReceiptDateTime(new Date(), lang)}</p>
       ${buildReceiptQrHtml(settings)}
     </div>

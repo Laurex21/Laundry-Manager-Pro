@@ -147,6 +147,11 @@ const RECEIPT_PT_LABELS: Record<string, string> = {
   "Cash": "Numerário",
   "Bank Transfer": "Transferência bancária",
   "Client Credit": "Crédito do cliente",
+  "ADVANCE PAID":"ADIANTAMENTO",
+  "BALANCE DUE":"SALDO DEVIDO",
+  "PAID IN FULL":"PAGO",
+  "Minimum applied":"Mínimo aplicado",
+  "Manual":"Manual",
   "Order Total": "Total do Pedido",
 };
 

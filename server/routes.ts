@@ -56,7 +56,12 @@ import { getBusinessEvolution } from "./lib/business-evolution";
 import { registerSiteInvestmentRoutes } from "./lib/site-investment";
 import { registerSiteTreasuryRoutes } from "./lib/site-treasury";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
-import { registerMembershipRoutes } from "./lib/membership-routes";
+import { hasSaasFeature } from "@shared/saas-plans";
+import { services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
+import { transportSchema, defaultTransport } from "@shared/order-intake";
+import { IntakeError, saveIntake } from "./lib/order-intake";
+import { ensureOrderItemQuantitySupportsDecimals } from "./lib/order-item-quantity-schema";
+import { requirePlanManager, notifyIntakeUsage, registerMembershipRoutes } from "./lib/membership-routes";
 import { restoreSubscriptionUsageForCancelledOrder } from "./lib/membership-routes";
 import { addDecimals, compareDecimals, isIntegerDecimal, multiplyDecimal, normalizeDecimalInput } from "@shared/exact-decimal";
 import { invalidateSubscriptionDashboard, registerSubscriptionDashboardRoutes } from "./lib/subscription-dashboard";
@@ -521,6 +526,26 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json((req as any).customTeamSite ? customerOrders.filter(order => order.siteId === (req as any).customTeamSite) : customerOrders);
   });
 
+  app.get("/api/transport-rates", isAuthenticated, async (req: any, res) => {
+    const siteId = requireWriteSite(req, res);
+    if (siteId == null) return;
+    const [rates] = await db.select().from(siteTransportRates).where(eq(siteTransportRates.siteId,siteId));
+    res.json(rates ?? {siteId, revision:0, config:defaultTransport});
+  });
+  app.put("/api/transport-rates", isAuthenticated, async (req: any, res) => {
+    const siteId = requireWriteSite(req, res);
+    if (siteId == null || !(await requireSiteRole(req,res,siteId,["owner","manager"]))) return;
+    const data = z.object({siteId:z.literal(siteId),revision:z.number().int().nonnegative(),config:transportSchema}).safeParse(req.body);
+    if (!data.success) return res.status(400).json({message:"Vérifiez les zones et les tarifs de l’agence."});
+    const { revision, config } = data.data;
+    const [updated] = revision
+      ? await db.update(siteTransportRates).set({config,revision:revision+1})
+          .where(and(eq(siteTransportRates.siteId,siteId),eq(siteTransportRates.revision,revision))).returning()
+      : await db.insert(siteTransportRates).values({siteId,config}).onConflictDoNothing().returning();
+    if (!updated) return res.status(409).json({message:"Grille modifiée. Rechargez les tarifs avant de réessayer."});
+    res.json(updated);
+  });
+
   app.get(api.services.list.path, isAuthenticated, async (req: any, res) => {
     const organisationId = Number(req.organisationId);
     if (!Number.isInteger(organisationId)) {
@@ -539,6 +564,43 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(svcList);
   });
 
+  // Persist only explicitly changed links. Never replace a plan's other services.
+  async function writeCatalog(req:any,res:any,input:typeof serviceTable.$inferInsert | Partial<typeof serviceTable.$inferInsert>,siteId:number,id?:number){
+    const links=z.array(z.object({id:z.number().int().positive(),included:z.boolean()})).max(200).safeParse(req.body.planChanges??[]);
+    if (!links.success) return res.status(400).json({message:"Invalid plans"});
+    const organisationId=Number(req.organisationId);
+    if(links.data.length){
+      if(req.customTeamSite || (req.saas&&!hasSaasFeature(req.saas.plan,"memberships")))return res.sendStatus(403);
+      if(!(await requirePlanManager(req,res,organisationId)))return;
+    }
+    const values={...input,siteId};
+    if((values.price!=null&&(!Number.isFinite(Number(values.price))||Number(values.price)<0))||
+       (values.minimumCharge!=null&&Number(values.minimumCharge)<0)||
+       (values.expressSurcharge!=null&&(Number(values.expressSurcharge)<0||Number(values.expressSurcharge)>100)))
+      return res.status(400).json({message:"Invalid rate"});
+    try{
+      const saved=await db.transaction(async tx=>{
+        const [service]=id?await tx.update(serviceTable).set(values)
+          .where(and(eq(serviceTable.id,id),eq(serviceTable.siteId,siteId))).returning():
+          await tx.insert(serviceTable).values(values as typeof serviceTable.$inferInsert).returning();
+        if(!service)throw new IntakeError("Service indisponible.");
+        for(const change of links.data){
+          const [plan]=await tx.select().from(subscriptionPlans).where(and(eq(subscriptionPlans.id,change.id),
+            eq(subscriptionPlans.organisationId,organisationId))).for("update");
+          if(!plan||plan.deletedAt)throw new IntakeError("Forfait indisponible.");
+          if(change.included)await tx.insert(subscriptionPlanServices).values({serviceId:service.id,subscriptionPlanId:change.id}).onConflictDoNothing();
+          else await tx.delete(subscriptionPlanServices).where(and(eq(subscriptionPlanServices.serviceId,service.id),
+            eq(subscriptionPlanServices.subscriptionPlanId,change.id)));
+        }
+        return service;
+      });
+      return res.status(id?200:201).json(saved);
+    }catch(e){
+      if(e instanceof IntakeError)return res.status(409).json({message:e.message});
+      throw e;
+    }
+  }
+
   app.post(api.services.create.path, isAuthenticated, async (req: any, res) => {
     const siteId = requireWriteSite(req, res);
     if (siteId === null) return;
@@ -547,8 +609,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!parsed.success) {
       return res.status(400).json({ message: "Invalid service data", errors: parsed.error.flatten() });
     }
-    const service = await storage.createService({ ...parsed.data, siteId } as any);
-    res.status(201).json(service);
+    return writeCatalog(req,res,parsed.data,siteId);
   });
 
   app.patch(api.services.update.path, isAuthenticated, async (req: any, res) => {
@@ -556,9 +617,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!service) return res.status(404).json({ message: "Service not found" });
     if (service.siteId == null || !(await requireSiteRole(req, res, service.siteId, ["owner", "manager"]))) return;
     const input = api.services.update.input.parse(req.body);
-    const updated = await storage.updateService(Number(req.params.id), input);
-    if (!updated) return res.status(404).json({ message: "Service not found" });
-    res.json(updated);
+    return writeCatalog(req,res,input,service.siteId,service.id);
   });
 
   app.delete(api.services.delete.path, isAuthenticated, async (req, res) => {
@@ -614,6 +673,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!customer) return res.status(400).json({ message: "Customer not found" });
       if (!(await canAccessCustomer(req, customer.id))) {
         return res.status(403).json({ message: "Customer does not belong to this organisation" });
+      }
+      if (input.intake) {
+        const organisationId = Number((req as any).organisationId);
+        const employee = await actorEmployee(req, siteId);
+        await ensureOrderItemQuantitySupportsDecimals();
+        const result = await db.transaction(async tx => {
+          const saved = await saveIntake(tx,input,{organisationId, siteId, employeeId:employee?.id ?? null, userId:(req.session as any).userId});
+          await refreshCustomerAnalyticsFromHistory(saved.order.customerId,tx);
+          return saved;
+        });
+        if (result.usage) await notifyIntakeUsage(organisationId,result.usage);
+        return res.status(201).json((req as any).customTeamSite ? projectTeamOrder(result.order,(req as any).teamProfile) : result.order);
       }
       let subtotal = "0";
       for (const item of items) {
@@ -687,6 +758,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       });
       res.status(201).json(order);
     } catch (err) {
+      if (err instanceof IntakeError) return res.status(409).json({message:err.message});
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.issues[0].message, field: err.issues[0].path.join('.') });
       throw err;
     }
@@ -706,6 +778,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     garments: z.array(z.object({
       itemName: z.string().trim().min(1).max(200),
       quantity: z.coerce.number().int().positive().max(10000),
+      lot:z.number().int().positive().optional(),
+      textileReserve: z.string().trim().max(500).optional().nullable(),
       color: z.string().trim().max(40).optional().nullable(),
     })).max(500),
   });

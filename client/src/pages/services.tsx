@@ -1,3 +1,9 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hasSaasFeature } from "@shared/saas-plans";
+import { useLocation } from "wouter";
+import { TransportRates } from "@/components/transport-rates";
+import { Switch } from "@/components/ui/switch";
+import { ArrowRight, Shirt, Weight, Truck } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useServices, useCreateService, useUpdateService, useDeleteService } from "@/hooks/use-services";
@@ -74,6 +80,11 @@ export default function Services() {
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const symbol = getSymbol();
+  const [,navigate] = useLocation();
+  const [created,setCreated]=useState<Service>();
+  const [transport,setTransport]=useState(false);
+  const [unit,setUnit]=useState("all");
+  const toggle=useUpdateService();
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [expressOnly, setExpressOnly] = useState(false);
@@ -85,20 +96,20 @@ export default function Services() {
   const allCategories = Array.from(new Set([...DEFAULT_CATEGORIES, ...existingCategories]));
 
   const grouped = useMemo(() => {
-    const groups: Record<string, Service[]> = {};
+    const groups: Record<string, Service[]> = Object.create(null);
     const normalizedSearch = search.trim().toLocaleLowerCase(i18n.language);
     services?.filter((service) => {
       const matchesCategory = categoryFilter === "all" || (service.category || t("uncategorized")) === categoryFilter;
       const matchesExpress = !expressOnly || service.expressAvailable;
       const searchable = `${service.name} ${service.description || ""}`.toLocaleLowerCase(i18n.language);
-      return matchesCategory && matchesExpress && (!normalizedSearch || searchable.includes(normalizedSearch));
+      return (unit==="all" || service.unit===unit) && matchesCategory && matchesExpress && (!normalizedSearch || searchable.includes(normalizedSearch));
     }).forEach((s) => {
       const cat = s.category || t("uncategorized");
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push(s);
     });
     return groups;
-  }, [services, search, categoryFilter, expressOnly, i18n.language, t]);
+  }, [services, search, categoryFilter, unit, expressOnly, i18n.language, t]);
 
   const formatAmount = (value: string | number) =>
     Number(value).toLocaleString(i18n.language, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -114,34 +125,35 @@ export default function Services() {
 
   return (
     <div className="space-y-6 page-fade-in" data-testid="services-page-redesign">
-      <section className="rounded-2xl border border-[#082D5B]/10 bg-card p-4 shadow-sm sm:p-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary">
-            <Tag className="h-4 w-4" />
-            {t("production", "Production")}
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#082D5B]">{t("services")}</h1>
-          <p className="text-muted-foreground mt-1">{t("manage_services_subtitle")}</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-xl font-bold text-[#082D5B] dark:text-white sm:text-3xl">{t("services_rates")}</h1>
+        {!transport&&<>
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
           <DialogTrigger asChild>
-            <Button disabled={!canWrite("services")} data-testid="button-add-service" className="shadow-lg shadow-primary/25">
-              <Plus className="w-4 h-4 mr-2" /> {t("add_service")}
+            <Button disabled={!canWrite("services")} data-testid="button-add-service" aria-label={t("add_service")} className="shadow-lg shadow-primary/25">
+              <Plus className="w-4 h-4" /> <span className="hidden sm:inline">{t("add_service")}</span>
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{t("add_new_service")}</DialogTitle>
             </DialogHeader>
-            <ServiceForm onSuccess={() => setCreateOpen(false)} categories={allCategories} />
+            <ServiceForm onSuccess={v=>{setCreateOpen(false);setCreated(v)}} categories={allCategories} />
           </DialogContent>
         </Dialog>
+        </>}
       </div>
-      </section>
-
+      <div className="flex flex-wrap items-center gap-2 border-b text-sm font-semibold sm:gap-4">
+        {[[false,Tag,"catalogue"],[true,Truck,"transport_tab"]].map(([on,Icon,key]:any)=>
+          <button key={key} onClick={()=>setTransport(on)} className={"flex items-center gap-2 border-b-2 py-3 "+(transport===on?"border-primary text-primary":"border-transparent text-muted-foreground")}><Icon size={16}/>{t(key)}{!on&&<Badge variant="secondary">{services?.length??0}</Badge>}</button>)}
+        {canWrite("orders")&&<Button variant="ghost" aria-label={t("new_order")} className="ml-auto px-2 text-primary" onClick={()=>navigate("/orders?create=true")}><span className="hidden sm:inline">{t("new_order")}</span><ArrowRight size={16}/></Button>}
+      </div>
+      {created?.active&&canWrite("orders")&&!transport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-900">
+        {created.name}<Button onClick={()=>navigate("/orders?create=true&service="+created.id)}><Plus size={16}/>{t("add_order")}</Button>
+      </div>}
+      {transport?<TransportRates/>:<>
       {!!services?.length && (
-        <section className="grid gap-3 rounded-2xl border border-[#082D5B]/10 bg-card p-3 shadow-sm md:grid-cols-[minmax(220px,1fr)_220px_auto] md:items-center">
+        <section className="grid gap-3 rounded-2xl border border-[#082D5B]/10 bg-card p-3 shadow-sm lg:grid-cols-[minmax(160px,1fr)_180px_auto_auto] md:items-center">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("search_services", "Rechercher un service")} className="pl-9" data-testid="input-search-services" />
@@ -155,6 +167,9 @@ export default function Services() {
               ))}
             </SelectContent>
           </Select>
+          <div className="grid grid-cols-3 rounded-lg bg-muted p-1">
+            {["all","piece","kg"].map(k=><button type="button" key={k} onClick={()=>setUnit(k)} aria-pressed={unit===k} className={"rounded-md px-2 py-2 text-xs font-semibold "+(unit===k?"bg-background text-primary shadow-sm":"text-muted-foreground")}>{t("filter_"+k)}</button>)}
+          </div>
           <Button type="button" variant={expressOnly ? "default" : "outline"} onClick={() => setExpressOnly((value) => !value)} aria-pressed={expressOnly} data-testid="button-filter-express">
             <Zap className="mr-2 h-4 w-4" /> {t("express")}
           </Button>
@@ -179,89 +194,37 @@ export default function Services() {
           <p className="mt-1 text-sm">{t("add_service")}</p>
         </div>
       ) : (
-        <div className="columns-1 gap-5 lg:columns-2">
-          {Object.entries(grouped).map(([category, items]) => (
-            <section key={category} className="mb-5 inline-block w-full break-inside-avoid overflow-hidden rounded-2xl border border-[#082D5B]/10 bg-card align-top shadow-sm">
-              <div className="flex items-center justify-between border-b border-[#082D5B]/10 bg-[#082D5B] px-4 py-3 text-white">
-                <span className="text-xs font-semibold uppercase tracking-wider">{labelForCategory(category, t)}</span>
-                <Badge className="border-white/20 bg-white/10 text-white hover:bg-white/10">{items.length}</Badge>
+        <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+          <div className="hidden grid-cols-[1.7fr_1fr_1fr_.65fr_.7fr_.5fr_122px] gap-3 bg-[#082D5B] px-4 py-3 text-xs font-semibold text-white lg:grid">
+            {["service","category","price","duration","express","active","actions"].map(k=><span key={k}>{t(k)}</span>)}
+          </div>
+          {!Object.keys(grouped).length&&<p className="p-6 text-center">{t("no_service_found")}</p>}
+          {Object.entries(grouped).flatMap(([category,items])=>items.map(service=>{
+            const Icon=service.unit==="kg"?Weight:Shirt;
+            return <div key={service.id} data-testid={`card-service-${service.id}`} className="grid grid-cols-2 items-center gap-3 border-t p-4 text-sm hover:bg-primary/[.025] lg:grid-cols-[1.7fr_1fr_1fr_.65fr_.7fr_.5fr_122px]">
+              <div className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
+                <span className={"rounded-xl p-2 "+(service.unit==="kg"?"bg-emerald-50 text-emerald-700":"bg-violet-50 text-violet-600")}><Icon size={22}/></span>
+                <div className="min-w-0 break-words"><strong data-testid={`text-service-name-${service.id}`}>{service.name}</strong>
+                  {service.description&&<p data-testid={`text-service-description-${service.id}`} className="text-xs text-muted-foreground">{service.description}</p>}
+                </div>
               </div>
-              <div className="divide-y divide-[#082D5B]/10">
-                {items.map((service) => (
-                  <div
-                    key={service.id}
-                    className="group grid gap-3 p-4 transition-colors hover:bg-primary/[0.035] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
-                    data-testid={`card-service-${service.id}`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-medium text-sm" data-testid={`text-service-name-${service.id}`}>
-                          {service.name}
-                        </span>
-                        {service.expressAvailable && (
-                          <Badge variant="secondary" className="text-xs py-0 h-5" data-testid={`badge-express-${service.id}`}>
-                            <Zap className="w-3 h-3 mr-0.5" />
-                            {t("express")}
-                          </Badge>
-                        )}
-                      </div>
-                      {service.description && (
-                        <p className="text-xs text-muted-foreground truncate mt-0.5" data-testid={`text-service-description-${service.id}`}>
-                          {service.description}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground sm:col-start-1">
-                      {service.estimatedDuration && (
-                        <span className="flex items-center gap-1" data-testid={`text-duration-${service.id}`}>
-                          <Clock className="w-3 h-3" />
-                          {service.estimatedDuration} {service.durationUnit === "days" ? t("days") : t("hours")}
-                        </span>
-                      )}
-                      {service.minimumCharge && service.unit === "kg" && (
-                        <span data-testid={`text-min-charge-${service.id}`}>
-                          {t("min")}: {formatAmount(service.minimumCharge)} {symbol}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between gap-3 sm:col-start-2 sm:row-span-2 sm:flex-col sm:items-end sm:justify-center">
-                    <div className="text-right shrink-0">
-                      <span className="font-mono font-bold text-base text-primary" data-testid={`text-service-price-${service.id}`}>
-                        {formatAmount(service.price)} {symbol}
-                      </span>
-                      <span className="text-xs text-muted-foreground ml-1" data-testid={`text-service-category-${service.id}`}>
-                        / {unitLabel(service.unit)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 opacity-100 sm:opacity-60 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
-                        disabled={!canWrite("services")} onClick={() => setEditService(service)}
-                        data-testid={`button-edit-service-${service.id}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-destructive"
-                        disabled={!canWrite("services")} onClick={() => setDeleteService(service)}
-                        data-testid={`button-delete-service-${service.id}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-                    </div>
-                  </div>
-                ))}
+              <span className="break-words text-xs text-muted-foreground" data-testid={`text-service-category-${service.id}`}>{labelForCategory(category,t)}</span>
+              <div><strong data-testid={`text-service-price-${service.id}`}>{formatAmount(service.price)} {symbol}</strong>
+                <p className="text-xs text-muted-foreground">/ {unitLabel(service.unit)} {service.unit==="kg"&&Number(service.minimumCharge)>0&&<span data-testid={`text-min-charge-${service.id}`}> · {t("min")} {formatAmount(service.minimumCharge!)}</span>}</p>
               </div>
-            </section>
-          ))}
+              <span className="flex items-center gap-1 text-xs text-muted-foreground" data-testid={`text-duration-${service.id}`}><Clock size={14}/>{service.estimatedDuration?service.estimatedDuration+" "+t(service.durationUnit==="days"?"days":"hours"):"—"}</span>
+              <span>{service.expressAvailable?<Badge className="border-0 bg-orange-50 text-orange-800" data-testid={`badge-express-${service.id}`}><Zap size={13}/> +{Number(service.expressSurcharge)} %</Badge>:"—"}</span>
+              <Switch checked={!!service.active} disabled={!canWrite("services")||toggle.isPending} aria-label={t("active")+" · "+service.name} onCheckedChange={active=>{setCreated(undefined);toggle.mutate({id:service.id,active})}}/>
+              <div className="flex justify-end gap-1">
+                <Button variant="ghost" size="icon" aria-label={t("edit_service")} disabled={!canWrite("services")} onClick={()=>setEditService(service)} data-testid={`button-edit-service-${service.id}`}><Pencil size={16}/></Button>
+                <Button variant="ghost" size="icon" aria-label={t("delete")} disabled={!canWrite("services")} onClick={()=>setDeleteService(service)} data-testid={`button-delete-service-${service.id}`}><Trash2 size={16}/></Button>
+                {canWrite("orders")&&<Button variant="secondary" className="bg-primary/10 text-primary" size="icon" disabled={!service.active} title={t("add_order")} aria-label={t("add_order")+" · "+service.name} onClick={()=>navigate("/orders?create=true&service="+service.id)}><Plus size={18}/></Button>}
+              </div>
+            </div>
+          }))}
         </div>
       )}
-
+      </>}
       <Dialog open={!!editService} onOpenChange={(open) => { if (!open) setEditService(null); }}>
         <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -393,12 +356,26 @@ function CreatableCategorySelect({
   );
 }
 
-function ServiceForm({ onSuccess, categories, service }: { onSuccess: () => void; categories: string[]; service?: Service }) {
+export function ServiceForm({ onSuccess, categories, service }: { onSuccess: (saved: Service) => void; categories: string[]; service?: Service }) {
   const { mutate: createMutate, isPending: isCreating } = useCreateService();
   const { mutate: updateMutate, isPending: isUpdating } = useUpdateService();
   const { t } = useTranslation();
   const { getSymbol } = useCurrency();
   const symbol = getSymbol();
+  const {userRole,user}=useAuth();
+  const cache=useQueryClient();
+  const [changes,setChanges]=useState<Record<number,boolean>>({});
+  const {data:plans=[]}=useQuery<Array<{id:number;name:string;services:{id:number}[]}>>({
+    queryKey:["/api/subscription-plans"],
+    enabled:(userRole==="owner"||userRole==="manager")&&(!user?.saas||hasSaasFeature(user.saas.plan,"memberships")),
+  });
+  function complete(saved:Service){
+    if(Object.keys(changes).length){
+      for(const key of ["/api/subscription-plans","customer-subscription-status","/api/customer-subscription-summaries"])
+        void cache.invalidateQueries({queryKey:[key]});
+    }
+    onSuccess(saved);
+  }
   const isEditing = !!service;
   const isPending = isCreating || isUpdating;
 
@@ -423,25 +400,29 @@ function ServiceForm({ onSuccess, categories, service }: { onSuccess: () => void
   const expressAvailable = useWatch({ control: form.control, name: "expressAvailable" });
 
   function onSubmit(data: InsertService) {
-    const payload: any = { ...data };
-    if (data.unit !== "kg" || !data.minimumCharge) delete payload.minimumCharge;
-    if (!data.expressAvailable || !data.expressSurcharge) delete payload.expressSurcharge;
+    if (!data.name.trim() || !data.category.trim() || !data.price || Number(data.price)<0 || Number(data.minimumCharge)<0){
+      form.setError("name",{message:t("service_invalid")});return;
+    }
+    const payload: any = { ...data, name:data.name.trim(),
+      planChanges:Object.entries(changes).map(([id,included])=>({id:Number(id),included})) };
+    if (data.unit !== "kg" || !data.minimumCharge) payload.minimumCharge=null;
+    if (!data.expressAvailable || !data.expressSurcharge) payload.expressSurcharge=null;
     if (!data.estimatedDuration) {
-      delete payload.estimatedDuration;
-      delete payload.durationUnit;
+      payload.estimatedDuration=null;
+      payload.durationUnit=null;
     }
 
     if (isEditing) {
       updateMutate({ id: service.id, ...payload } as any, {
-        onSuccess: () => {
-          onSuccess();
+        onSuccess: (saved) => {
+          complete(saved);
         },
       });
     } else {
       createMutate(payload as InsertService, {
-        onSuccess: () => {
+        onSuccess: (saved) => {
           form.reset();
-          onSuccess();
+          complete(saved);
         },
       });
     }
@@ -657,6 +638,12 @@ function ServiceForm({ onSuccess, categories, service }: { onSuccess: () => void
           )}
         </div>
 
+        {!!plans.length&&<fieldset className="space-y-2 rounded-xl border p-3 text-sm">
+          <legend className="px-1 font-medium">{t("plan_included")}</legend>
+          {plans.map(plan=><label key={plan.id} className="flex items-center gap-2">
+            <input type="checkbox" checked={changes[plan.id]??!!plan.services?.some(s=>s.id===service?.id)}
+              onChange={e=>setChanges({...changes,[plan.id]:e.target.checked})}/>{plan.name}</label>)}
+        </fieldset>}
         <Button type="submit" className="w-full mt-2" disabled={isPending} data-testid="button-save-service">
           {isPending ? t("saving") : isEditing ? t("update_service") : t("save_service")}
         </Button>

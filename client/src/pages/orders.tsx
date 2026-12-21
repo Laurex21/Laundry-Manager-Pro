@@ -1,3 +1,9 @@
+import { TransportFields, useTransportRates, type Logistics } from "@/components/transport-rates";
+import { priceIntake, priceSignature, defaultTransport, tripSchema } from "@shared/order-intake";
+import { OrderReceiptTools, exportOrderReceipt } from "@/components/order-receipt-tools";
+import { ServiceForm } from "./services";
+import { ClipboardList, Zap, Truck, Minus } from "lucide-react";
+import { useRef } from "react";
 import { isOverdue, isUnpaid } from "@/lib/owner-overview";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { CustomerReferrerField } from "@/components/customer-referrer-field";
@@ -413,7 +419,7 @@ export default function Orders() {
     setNotifyingCustomer(true);
     try {
       const receiptSettings = receiptSettingsForOrder(settings, i18n.language, createdOrder.siteId, currentSite, allSites, planSlug);
-      await generateDepositReceipt(createdOrder, symbol, receiptSettings, "download");
+      await exportOrderReceipt({order:createdOrder,symbol,settings:receiptSettings},"html");
       openWhatsApp({
         phone: createdOrderWhatsAppPhone,
         text: buildOrderConfirmationWhatsAppMessage({
@@ -517,7 +523,7 @@ export default function Orders() {
           <p className="text-muted-foreground mt-0.5 text-sm">{t("orders_subtitle")}</p>
         </div>
         <Dialog open={open && canWrite("orders")} onOpenChange={(next) => { setOpen(next); if (!next && correctionOrderId) window.history.replaceState({}, "", "/orders"); }}>
-          <DialogContent data-testid="new-order-dialog" className="inset-0 top-0 left-0 h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 gap-3 overflow-x-hidden overflow-y-auto overscroll-contain border-0 bg-[#F8FAFC] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[94dvh] sm:w-full sm:max-w-[700px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6 sm:[scrollbar-gutter:stable] lg:h-[calc(100dvh-1.5rem)] lg:max-h-none lg:max-w-[1080px] lg:gap-2 lg:overflow-y-auto lg:px-5 lg:py-3">
+          <DialogContent data-testid="new-order-dialog" className="inset-0 top-0 left-0 h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 gap-3 overflow-x-hidden overflow-y-auto overscroll-contain border-0 bg-[#F8FAFC] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[94dvh] sm:w-full sm:max-w-[700px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6 sm:[scrollbar-gutter:stable] content-start lg:h-[calc(100dvh-1.5rem)] lg:max-h-none lg:max-w-[1080px] lg:gap-2 lg:overflow-y-auto lg:px-5 lg:py-3">
             <DialogHeader className="sticky top-0 z-20 -mx-2 rounded-xl border border-primary/10 bg-background/95 px-4 py-3 shadow-sm backdrop-blur-sm lg:mb-1">
               <DialogTitle className="text-[#082D5B]">{correctionOrder ? `${t("correct_order")} #${orderDisplayLabel(correctionOrder)}` : t("create_new_order")}</DialogTitle>
               <DialogClose asChild><Button type="button" variant="ghost" size="icon" className="absolute right-3 top-2.5 h-9 w-9 rounded-full" aria-label={t("close", "Fermer")} title={t("close", "Fermer")}><X className="h-5 w-5" /></Button></DialogClose>
@@ -541,7 +547,7 @@ export default function Orders() {
                 </div>
               </div>
             ) : (
-              <OrderForm correctionOrder={correctionOrder} onSuccess={(orderDetails) => {
+              <OrderForm key={currentSite?.id} correctionOrder={correctionOrder} onSuccess={(orderDetails) => {
                 setCreatedOrder(orderDetails);
                 setOpen(false);
               }} />
@@ -563,7 +569,7 @@ export default function Orders() {
       </div>}
 
       <Dialog open={!!createdOrder} onOpenChange={(isOpen) => !isOpen && setCreatedOrder(null)}>
-        <DialogContent className="sm:max-w-[440px]">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle>{t("order_registered")}</DialogTitle>
           </DialogHeader>
@@ -591,6 +597,7 @@ export default function Orders() {
                   <MessageCircle className="w-4 h-4 mr-2" /> {t("notify_customer")}
                 </Button>
               </div>
+              {createdOrder.items&&<OrderReceiptTools order={createdOrder} symbol={symbol} settings={receiptSettingsForOrder(settings,i18n.language,createdOrder.siteId,currentSite,allSites,planSlug)}/>}
               {createdOrder.subscriptionCoverage && <div className="rounded-xl border p-4"><div className="mb-3 flex items-center gap-2 font-semibold"><Star className="h-4 w-4 text-primary" />{t("subscription_coverage")}</div><div className="grid grid-cols-2 gap-2 text-sm"><div className="rounded-lg bg-green-50 p-3 dark:bg-green-950/30"><p className="text-xs text-muted-foreground">{t("covered_by_subscription")}</p><p className="font-bold text-green-700">{symbol}{Number(createdOrder.subscriptionCoverage.coveredAmount).toFixed(2)}</p></div><div className="rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30"><p className="text-xs text-muted-foreground">{t("extra_charges")}</p><p className="font-bold text-amber-700">{symbol}{Number(createdOrder.subscriptionCoverage.extraAmount).toFixed(2)}</p></div></div><p className="mt-3 text-center text-xs text-muted-foreground">{t("remaining_balance")}: {createdOrder.subscriptionCoverage.remainingAfter.kg ?? "—"} kg · {createdOrder.subscriptionCoverage.remainingAfter.pieces ?? "—"} pcs</p></div>}
               <p className="text-xs text-muted-foreground">
                 {t("whatsapp_confirmation_hint")}
@@ -926,6 +933,21 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   const [correctionReason, setCorrectionReason] = useState("");
   const [isCorrecting, setIsCorrecting] = useState(false);
   const [wizardStep, setWizardStep] = useState(1);
+  const [newService,setNewService]=useState(false);
+  const [logistics,setLogistics]=useState<Logistics>({note:""});
+  const [useCredit,setUseCredit]=useState(false);
+  const [autoReceipt,setAutoReceipt]=useState(true);
+  const [loaded,setLoaded]=useState(!!correctionOrder);
+  const draftReadable=useRef(false);
+  const [finishing,setFinishing]=useState(false);
+  const rates=useTransportRates();
+  const saveQueue=useRef(Promise.resolve());
+  const closing=useRef(false);
+  const [requestService]=useState(()=>Number(new URLSearchParams(window.location.search).get("service")));
+  useEffect(()=>{
+    document.querySelector('[data-testid="new-order-dialog"]')?.scrollTo(0,0);
+    setSubmitExplicitlyRequested(false);
+  },[wizardStep]);
   const [submitExplicitlyRequested, setSubmitExplicitlyRequested] = useState(false);
   const [draftId, setDraftId] = useState<number | null>(null);
   const [draftState, setDraftState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -980,7 +1002,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       advancePayment: "0",
       advancePaymentMethod: "Cash",
       items: (correctionOrder.items || []).map((item: any) => ({ serviceId: Number(item.serviceId), quantity: normalizeDecimalInput(item.quantity) })),
-      garmentItems: (correctionOrder.garmentItems || []).map((garment: any) => ({ itemName: garment.itemName, quantity: Number(garment.quantity), color: garment.color || "", textileReserve: garment.textileReserve || "" })),
+      garmentItems: (correctionOrder.garmentItems || []).map((garment: any,index:number) => ({ lot:correctionOrder.intake?.lots[index]??undefined,itemName: garment.itemName, quantity: Number(garment.quantity), color: garment.color || "", textileReserve: garment.textileReserve || "" })),
       machineUsages: [],
     });
   }, [correctionOrder, form]);
@@ -1041,62 +1063,66 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   useEffect(() => {
     if (correctionOrder) return;
     let cancelled = false;
-    fetch("/api/order-drafts/current", { credentials: "include" })
-      .then(async (response) => response.ok ? response.json() : null)
-      .then((draft) => {
-        if (cancelled || !draft?.payload) return;
-        setDraftId(draft.id);
-        setWizardStep(Math.min(5, Math.max(1, Number(draft.currentStep) || 1)));
-        const payload = draft.payload as any;
-        if (payload.form) form.reset({ ...form.getValues(), ...payload.form });
-        if (payload.discountMode === "fixed" || payload.discountMode === "percentage") setDiscountMode(payload.discountMode);
-        setDraftState("saved");
-      })
-      .catch(() => setDraftState("error"));
-    return () => { cancelled = true; };
-  }, [correctionOrder, form]);
+    fetch("/api/order-drafts/current", {credentials:"include"})
+      .then(async response=>{ if(!response.ok)throw new Error();return response.json() })
+      .then(draft=>{
+        if(cancelled)return;
+        draftReadable.current=true;
+        const payload=draft?.payload;
+        const next={...form.getValues(),...payload?.form};
+        const oldStep=Number(draft?.currentStep)||1;
+        const step=payload?.version===2?oldStep:oldStep>=4?3:oldStep===3?2:oldStep;
+        if(payload){
+          setDraftId(draft.id);
+          setDraftState("saved");
+          setDiscountMode(payload.discountMode==="percentage"?"percentage":"fixed");
+          setUseCredit(!!payload.useCredit);
+          setAutoReceipt(payload.autoReceipt!==false);
+          if(payload.logistics)setLogistics(payload.logistics);
+          else if(Number(next.pickupCost)>0)setLogistics({note:"",delivery:{mode:"manual",amount:String(next.pickupCost),
+            day:next.pickupDate||next.entryDate,zone:"",address:"",memo:"",driver:""}});
+        }
+        if(requestService>0){
+          const list=next.items.filter((item:any)=>item.serviceId);
+          const found=list.find((item:any)=>item.serviceId===requestService);
+          if(found)found.quantity=addDecimals(found.quantity||"0",1);
+          else list.push({serviceId:requestService,quantity:"1"});
+          next.items=list;
+          window.history.replaceState({}, "", "/orders?create=true");
+        }
+        form.reset(next);
+        setWizardStep(!next.customerId?1:requestService?2:Math.max(1,Math.min(step,3)));
+        setLoaded(true);
+      }).catch(()=>{if(!cancelled){setDraftState("error");setLoaded(true)}});
+    return ()=>{cancelled=true};
+  }, [correctionOrder,form,requestService]);
 
-  useEffect(() => {
-    if (correctionOrder) return;
-    const timer = window.setTimeout(async () => {
-      setDraftState("saving");
-      try {
-        const response = await fetch("/api/order-drafts/current", {
-          method: "PUT",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ currentStep: wizardStep, payload: { form: watchedForm, discountMode } }),
-        });
-        if (!response.ok) throw new Error();
-        const draft = await response.json();
+  useEffect(()=>{
+    if(!loaded || correctionOrder || closing.current || !draftReadable.current)return;
+    const timer=window.setTimeout(()=>{
+      if(closing.current)return;
+      const body=JSON.stringify({currentStep:wizardStep,payload:{version:2,form:watchedForm,discountMode,logistics,useCredit,autoReceipt}});
+      saveQueue.current=saveQueue.current.then(async()=>{
+        if(closing.current)return;
+        setDraftState("saving");
+        const response=await fetch("/api/order-drafts/current",{method:"PUT",credentials:"include",headers:{"Content-Type":"application/json"},body});
+        if(!response.ok)throw new Error();
+        const draft=await response.json();
         setDraftId(draft.id);
         setDraftState("saved");
-      } catch {
-        setDraftState("error");
-      }
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [correctionOrder, discountMode, watchedForm, wizardStep]);
+      }).catch(()=>setDraftState("error"));
+    },700);
+    return ()=>window.clearTimeout(timer);
+  },[loaded,correctionOrder,discountMode,watchedForm,wizardStep,logistics,useCredit,autoReceipt]);
 
   const wizardSteps = [
-    { id: 1, label: t("customers") },
-    { id: 2, label: t("order_services") },
-    { id: 3, label: t("pickup_date") },
-    { id: 4, label: t("pricing", "Tarification") },
-    { id: 5, label: t("review", "Vérification") },
+    {id:1,label:t("step_customer")},{id:2,label:t("step_services")},{id:3,label:t("step_review")},
   ];
-
-  async function goToNextStep() {
-    const fieldsByStep: Record<number, any[]> = {
-      1: ["customerId", "entryDate"],
-      2: ["items", "garmentItems"],
-      3: ["pickupDate", "pickupCost"],
-      4: ["discount", "discountPct"],
-    };
-    const valid = await form.trigger(fieldsByStep[wizardStep] as any, { shouldFocus: true });
-    if (valid) setWizardStep((step) => Math.min(5, step + 1));
+  async function goToNextStep(){
+    const valid = await form.trigger(wizardStep===1?["customerId","entryDate"]:["items","garmentItems","pickupDate"],{shouldFocus:true});
+    if(valid && !(wizardStep===2&&problem))setWizardStep(step=>Math.min(3,step+1));
   }
-  const { data: subscriptionStatus } = useQuery<any>({
+  const { data: subscriptionStatus, isFetching:checkingPlan,isError:planError } = useQuery<any>({
     queryKey: ["customer-subscription-status", watchedCustomerId],
     queryFn: async () => {
       const r = await fetch(`/api/customers/${watchedCustomerId}/subscription/status`, { credentials: "include" });
@@ -1122,57 +1148,12 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     if (balance > 0) { summary.count += 1; summary.amount += balance; }
     return summary;
   }, { count: 0, amount: 0 }), [selectedCustomerOrders]);
-  const activeSub = subscriptionStatus?.status === "active" ? subscriptionStatus : null;
+  const activeSub = !correctionOrder && subscriptionStatus?.status === "active" ? subscriptionStatus : null;
   const subscriptionLabel = (status: string) => status === "active" ? "Abonné" : t(`membership_status_${status}`);
 
   const selectedCustomer = customers?.find((c: any) => c.id === Number(watchedCustomerId));
   const customerDiscountPct = Number(selectedCustomer?.defaultDiscountPct || 0);
   const selectedCustomerCredit = Number((selectedCustomer as any)?.creditBalance ?? 0);
-
-  const subtotal = useMemo(() => {
-    return (watchedItems || []).reduce((acc, item) => {
-      const service = services?.find(s => s.id === item.serviceId);
-      if (!service) return acc;
-      try {
-        return addDecimals(acc, multiplyDecimal(service.price, normalizeDecimalInput(item.quantity || "0")));
-      } catch {
-        return acc;
-      }
-    }, "0");
-  }, [watchedItems, services]);
-
-  useEffect(() => {
-    if (!watchedCustomerId || !customers) return;
-    const customer = customers.find((c: any) => c.id === Number(watchedCustomerId));
-    if (!customer || !Number(customer.defaultDiscountPct)) return;
-    const pct = Number(customer.defaultDiscountPct);
-    if (compareDecimals(subtotal, "0") > 0 && pct > 0) {
-      setDiscountMode("percentage");
-      form.setValue("discountPct", pct);
-      form.setValue("discount", multiplyDecimal(multiplyDecimal(subtotal, String(pct)), "0.01"));
-    }
-  }, [watchedCustomerId, customers, subtotal]);
-
-  const discountAmount = useMemo(() => {
-    if (discountMode === "percentage") {
-      const raw = Number(watchedDiscountPct);
-      const pct = Math.min(100, Math.max(0, isNaN(raw) ? 0 : raw));
-      const calculated = multiplyDecimal(multiplyDecimal(subtotal, String(pct)), "0.01");
-      return compareDecimals(calculated, subtotal) > 0 ? subtotal : calculated;
-    }
-    try {
-      const raw = normalizeDecimalInput(watchedDiscount || "0");
-      if (compareDecimals(raw, "0") < 0) return "0";
-      return compareDecimals(raw, subtotal) > 0 ? subtotal : raw;
-    } catch { return "0"; }
-  }, [discountMode, subtotal, watchedDiscount, watchedDiscountPct]);
-
-  const total = useMemo(() => {
-    let pickupVal = "0";
-    try { pickupVal = normalizeDecimalInput(watchedPickupCost || "0"); } catch { pickupVal = "0"; }
-    const value = addDecimals(subtotal, `-${discountAmount}`, pickupVal);
-    return compareDecimals(value, "0") < 0 ? "0" : value;
-  }, [subtotal, discountAmount, watchedPickupCost]);
 
   const totalRegisteredGarments = useMemo(() => {
     return (watchedGarmentItems || []).reduce((sum, garment) => {
@@ -1181,10 +1162,66 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     }, 0);
   }, [watchedGarmentItems]);
 
+  const inventoryCount=totalRegisteredGarments;
+  const lotCount=(watchedGarmentItems??[]).reduce((n,g)=>n+(g.lot&&g.itemName?.trim()?Number(g.quantity):0),0);
+  const money=(value:string|number)=>formatExactMoney(value,symbol,i18n.language);
+  const price=useMemo(()=>{
+    try{
+      const items=(watchedItems??[]).flatMap(item=>{
+        const service=activeServices.find(s=>s.id===Number(item.serviceId));
+        if(!service)return [];
+        const previous=correctionOrder?.items?.find((i:any)=>i.serviceId===service.id);
+        const rule=correctionOrder?.intake?.lines.find((i:any)=>i.serviceId===service.id);
+        const tariff=correctionOrder?{...service,price:previous?.priceAtOrder??service.price,
+          minimumCharge:rule?rule.minimum:correctionOrder.intake?service.minimumCharge:null,expressAvailable:!!rule?.express,expressSurcharge:rule?.surcharge??null}:service;
+        return [{service:tariff,quantity:normalizeDecimalInput(item.quantity||"0"),express:rule?.express??item.express}];
+      });
+      return priceIntake({items,garmentCount:inventoryCount,lotCount,member:activeSub,rates:rates.data?.config??defaultTransport,
+        pickup:logistics.pickup,delivery:logistics.delivery,discount:normalizeDecimalInput(watchedDiscount||"0"),
+        discountPct:discountMode==="percentage"?Number(watchedDiscountPct||0):0});
+    }catch{return null}
+  },[watchedItems,activeServices,inventoryCount,lotCount,activeSub,rates.data,logistics,watchedDiscount,watchedDiscountPct,discountMode,correctionOrder]);
+  const subtotal=price?.gross??"0";
+  const discountAmount=price?.discount??"0";
+  const total=addDecimals(price?.total??"0",correctionOrder?watchedPickupCost||"0":"0");
+  const creditAmount=useCredit && canWrite("payments") && !correctionOrder?
+    String(Math.floor(Math.max(0,Math.min(selectedCustomerCredit,Number(total)))*100+1e-7)/100):"0";
+  const advance=String(watchedAdvancePayment||"0");
+  const validAdvance=/^\d+(?:[.,]\d{1,6})?$/.test(advance);
+  const remaining=addDecimals(total,"-"+creditAmount,validAdvance?"-"+advance:"0");
+  const kgChoices=activeServices.filter(s=>s.unit==="kg"&&watchedItems?.some(i=>i.serviceId===s.id));
+  const tripError=[logistics.pickup,logistics.delivery].some(v=>v&&(!tripSchema.safeParse(v).success || !v.day ||
+    (v.mode==="zone"&&!rates.data?.config.zones.some(z=>z.name===v.zone))));
+  const invalidItems=!watchedItems?.length || watchedItems.some((v,i)=>!v.serviceId||watchedItems.findIndex(r=>r.serviceId===v.serviceId)!==i||
+    !activeServices.some(s=>s.id===v.serviceId) || !(Number(String(v.quantity).replace(",","."))>0) ||
+    (activeServices.find(s=>s.id===v.serviceId)?.unit!=="kg"&&!Number.isInteger(Number(String(v.quantity).replace(",",".")))));
+  const problem=!correctionOrder&&(checkingPlan||planError)?t(checkingPlan?"loading":"plan_failed"):
+    invalidItems?t("invalid_items"):!price||tripError?t("invalid_tariff"):
+    (!watchedForm.entryDate || (watchedForm.pickupDate && (watchedForm.pickupDate<watchedForm.entryDate ||
+      watchedForm.pickupDate<(logistics.pickup?.day||""))))?t("invalid_dates"):
+    activeSub?.remainingOrders===0?t("plan_limit"):null;
+  const invalidPayment=!validAdvance||Number(remaining)<0||Number(discountAmount)<0||Number(discountAmount)>Number(price?.laundry??0);
+  const changeCustomer=(id:number)=>{
+    if(id===watchedCustomerId)return;
+    const pct=Number(customers?.find(c=>c.id===id)?.defaultDiscountPct||0);
+    form.setValue("customerId",id);
+    setDiscountMode(pct?"percentage":"fixed");
+    form.setValue("discountPct",pct);form.setValue("discount","0");
+    form.setValue("advancePayment","0");setUseCredit(false);
+    if(watchedCustomerId)setLogistics({note:""});
+  };
+  function addService(service:Service){
+    queryClient.setQueryData<Service[]>(["/api/services"],old=>[...(old??[]).filter(s=>s.id!==service.id),service]);
+    setNewService(false);
+    if(!service.active)return;
+    const empty=watchedItems.findIndex(i=>!i.serviceId);
+    if(empty>=0)form.setValue(`items.${empty}.serviceId`,service.id);
+    else append({serviceId:service.id,quantity:"1"});
+  }
   function onAddCustomerSubmit(data: z.infer<typeof insertCustomerSchema>) {
     createCustomer(data, {
       onSuccess: (newCustomer) => {
-        form.setValue("customerId", newCustomer.id);
+        changeCustomer(newCustomer.id);
         setShowAddCustomer(false);
         customerForm.reset();
       }
@@ -1192,19 +1229,21 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   }
 
   async function onSubmit(data: CreateOrderFormValues) {
-    if (wizardStep !== 5 || !submitExplicitlyRequested) return;
+    if (wizardStep !== 3 || !submitExplicitlyRequested) return;
     setSubmitExplicitlyRequested(false);
+    if(problem||invalidPayment||!price||finishing||closing.current)return;
     const formattedData = {
       ...data,
+      intake:correctionOrder?undefined:{...logistics,subscriptionId:activeSub?.id,credit:creditAmount,expectedTotal:total,expectedPricing:priceSignature(price)},
       discount: discountAmount,
       discountPct: discountMode === "percentage" ? Number(data.discountPct || 0) : 0,
       customerId: Number(data.customerId),
       items: data.items.map(item => ({
-        serviceId: Number(item.serviceId),
+        serviceId: Number(item.serviceId), express:!!item.express,
         quantity: normalizeDecimalInput(item.quantity)
       })),
       garmentItems: (data.garmentItems || []).filter(g => g.itemName.trim() !== "").map(g => ({
-        itemName: g.itemName.trim(),
+        itemName: g.itemName.trim(), lot:g.lot,
         quantity: Number(g.quantity),
         color: g.color?.trim() || null,
         textileReserve: g.textileReserve?.trim() || null,
@@ -1249,6 +1288,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       return;
     }
 
+    setFinishing(true);
     if (activeSub?.id) {
       try {
         const preview = await fetch("/api/subscriptions/calculate-coverage", {
@@ -1260,32 +1300,31 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
         const payload = await preview.json().catch(() => null);
         if (!preview.ok) throw new Error(payload?.message || "Unable to calculate subscription coverage");
       } catch (error) {
-        toast({ title: "Unable to save subscribed order", description: error instanceof Error ? error.message : "Subscription coverage could not be calculated.", variant: "destructive" });
+        setFinishing(false);
+        const message=orderReceiptMessages(i18n.language);
+        toast({ title: message.coverageTitle, description: error instanceof Error ? error.message : "Subscription coverage could not be calculated.", variant: "destructive" });
         return;
       }
     }
 
     createOrder(formattedData, {
+      onError:()=>{
+        setFinishing(false);
+        void rates.refetch();
+        void queryClient.invalidateQueries({queryKey:["/api/services"]});
+        void queryClient.invalidateQueries({queryKey:["customer-subscription-status"]});
+      },
       onSuccess: async (newOrder: any) => {
-        let orderDetails = newOrder;
-        let coverageFailed = false;
-        try {
-          if (activeSub?.id) {
-            const apply = await fetch("/api/subscriptions/apply-to-order", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ customerSubscriptionId: activeSub.id, orderId: newOrder.id }) });
-            const payload = await apply.json().catch(() => null);
-            if (!apply.ok) throw new Error(payload?.message || "Order saved, but subscription coverage could not be applied");
-            orderDetails.subscriptionCoverage = payload.coverage;
-          }
-        } catch {
-          coverageFailed = true;
-          const message = orderReceiptMessages(i18n.language);
-          toast({ title: message.coverageTitle, description: message.coverageDescription, variant: "destructive" });
-        }
+        closing.current=true;
+        const subscriptionCoverage=activeSub?{coveredAmount:price.benefit,extraAmount:total,remainingAfter:{kg:price.remainingKg,pieces:price.remainingPieces,orders:price.remainingOrders}}:undefined;
+        let orderDetails = {...newOrder,subscriptionCoverage};
+        for (const key of ["/api/customers","customer-subscription-status","/api/customer-subscription-summaries","customer-orders-for-order"])
+          void queryClient.invalidateQueries({queryKey:[key]});
         try {
           const res = await fetch(`/api/orders/${newOrder.id}`, { credentials: "include" });
           if (!res.ok) throw new Error("Order details unavailable");
-          if (!coverageFailed) {
-            orderDetails = { ...(await res.json()), subscriptionCoverage: orderDetails.subscriptionCoverage };
+          orderDetails = { ...(await res.json()), subscriptionCoverage };
+          if (autoReceipt) {
             if (activeSub?.id) {
               const subscriberReceipt = await fetch(`/api/orders/${newOrder.id}/subscriber-receipt?format=a4`, { credentials: "include" });
               if (!subscriberReceipt.ok) throw new Error("Subscriber receipt could not be generated");
@@ -1300,8 +1339,8 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
           const message = orderReceiptMessages(i18n.language);
           toast({ title: message.receiptTitle, description: message.receiptDescription, variant: "destructive" });
         }
-        form.reset();
-        await fetch("/api/order-drafts/current", { method: "DELETE", credentials: "include" }).catch(() => undefined);
+        await saveQueue.current;
+        if(draftReadable.current)await fetch("/api/order-drafts/current", { method: "DELETE", credentials: "include" }).catch(() => undefined);
         setDraftId(null);
         setDraftState("idle");
         setWizardStep(1);
@@ -1311,19 +1350,21 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
   }
 
   return (
-    <div className="min-w-0 space-y-4 sm:space-y-6 lg:space-y-3">
-      <div className={cn("rounded-xl border p-3 sm:p-4", correctionOrder ? "border-amber-300 bg-amber-50 dark:bg-amber-950/20" : "border-primary/20 bg-primary/5")} data-testid="order-wizard-header">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[#082D5B] dark:text-white">{correctionOrder ? t("correct_order") : t("new_order")}</p>
-            <p className="text-xs text-muted-foreground">{correctionOrder ? t("correction_audit_notice") : draftState === "saving" ? t("saving") : draftState === "error" ? t("save_failed", "Sauvegarde impossible") : draftId ? t("draft_saved", "Brouillon enregistré") : t("draft_auto_save", "Sauvegarde automatique activée")}</p>
-          </div>
-          {!correctionOrder && draftId && <Badge variant="secondary"><Save className="mr-1 h-3 w-3" />{t("daily_report_status_draft")}</Badge>}
-        </div>
-        <ol className="mt-4 grid grid-cols-5 gap-1" aria-label={t("new_order")}>
-          {wizardSteps.map((step) => <li key={step.id}><button type="button" onClick={() => step.id <= wizardStep && setWizardStep(step.id)} className={cn("flex min-h-11 w-full flex-col items-center justify-center rounded-lg px-1 text-center text-[10px] font-medium sm:text-xs", step.id === wizardStep ? "bg-[#6B5CFF] text-white" : step.id < wizardStep ? "bg-violet-100 text-violet-800" : "bg-white text-muted-foreground dark:bg-card")} aria-current={step.id === wizardStep ? "step" : undefined}><span className="mb-0.5 font-bold">{step.id}</span><span className="hidden sm:block">{step.label}</span></button></li>)}
+    <div className="min-w-0 space-y-4">
+      <div className="rounded-2xl border bg-card p-3 shadow-sm" data-testid="order-wizard-header">
+        <ol className="grid grid-cols-3 gap-1" aria-label={t("new_order")}>
+          {wizardSteps.map(step=><li key={step.id}>
+            <button type="button" className={cn("flex w-full flex-col items-center justify-center gap-2 text-center text-xs font-semibold sm:flex-row sm:text-sm",step.id===wizardStep?"text-primary":"text-muted-foreground")}
+              aria-current={step.id===wizardStep?"step":undefined} disabled={step.id>wizardStep||finishing} onClick={()=>{setShowAddCustomer(false);setWizardStep(step.id)}}>
+              <span className={cn("grid size-8 place-items-center rounded-full",step.id===wizardStep?"bg-primary text-white ring-4 ring-primary/10":step.id<wizardStep?"bg-emerald-100 text-emerald-800":"bg-muted")}>{step.id<wizardStep?<Check size={16}/>:step.id}</span>
+              {step.label}
+            </button>
+          </li>)}
         </ol>
       </div>
+      {!loaded && draftState!=="error"?<p role="status">{t("loading")}</p>:<>
+      {draftState==="error"&&<p role="alert" className="text-sm text-destructive">{t("save_failed","Sauvegarde impossible")}</p>}
+      {correctionOrder&&<p className="text-sm text-amber-800">{t("correction_audit_notice")}</p>}
       {wizardStep === 1 && <div className="flex min-w-0 items-center justify-between gap-2 border-b pb-3 sm:pb-4" data-testid="order-wizard-customer-header">
         <h3 className="min-w-0 text-base font-semibold sm:text-lg">{t("order_details")}</h3>
         <Button
@@ -1386,13 +1427,18 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
         </Form>
       ) : (
         <Form {...form}>
-          <form
+          <form noValidate
             onSubmit={(event) => {
-              if (wizardStep !== 5 || !submitExplicitlyRequested) {
+              if (wizardStep !== 3 || !submitExplicitlyRequested) {
                 event.preventDefault();
                 return;
               }
-              void form.handleSubmit(onSubmit)(event);
+              void form.handleSubmit(onSubmit,errors=>{
+                setSubmitExplicitlyRequested(false);
+                if(errors.customerId||errors.entryDate)setWizardStep(1);
+                else if(errors.items||errors.garmentItems||errors.pickupDate)setWizardStep(2);
+                toast({title:t("invalid_order"),variant:"destructive"});
+              })(event);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && event.target instanceof HTMLElement && event.target.tagName !== "TEXTAREA") {
@@ -1401,7 +1447,9 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
             }}
             className="space-y-4 lg:space-y-2"
           >
-            <div className={cn("grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 md:gap-6", wizardStep !== 1 && "hidden")} data-testid="order-wizard-step-client">
+            <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)] lg:items-start lg:gap-4">
+              <div className="min-w-0 space-y-4">
+            <div className={cn("grid min-w-0 grid-cols-1 gap-4 rounded-2xl border bg-card p-4 sm:grid-cols-[1fr_auto]", wizardStep !== 1 && "hidden")} data-testid="order-wizard-step-client">
               <FormField
                 control={form.control}
                 name="customerId"
@@ -1436,9 +1484,9 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                               {customers?.map((customer) => (
                                 <CommandItem
                                   key={customer.id}
-                                  value={customer.name}
+                                  value={customer.name+" "+customer.phone+" "+customer.id}
                                   onSelect={() => {
-                                    form.setValue("customerId", customer.id);
+                                    changeCustomer(customer.id);
                                     setCustomerSearchOpen(false);
                                   }}
                                 >
@@ -1462,7 +1510,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                 )}
               />
 
-              <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4">
+              <div className="grid min-w-0 gap-2">
                 <FormField
                   control={form.control}
                   name="entryDate"
@@ -1495,50 +1543,24 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
             {wizardStep === 1 && customerOutstanding.count > 0 && <div className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="alert" data-testid="customer-outstanding-alert"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" /><div><p className="text-sm font-semibold">{t("customer_has_outstanding", "Ce client a {{count}} facture(s) en attente", { count: customerOutstanding.count })}</p><p className="text-xs">{t("customer_outstanding_amount", "Solde total restant : {{amount}}", { amount: `${customerOutstanding.amount.toLocaleString(i18n.language)} ${symbol}` })}</p><Link href={`/payments?view=register&customerId=${watchedCustomerId}`} className="mt-1 inline-block text-xs font-semibold underline">{t("view_outstanding", "Voir les impayés")}</Link></div></div>}
             {wizardStep === 1 && subscriptionStatus && <div role="status" data-testid="selected-customer-subscription-status" className={cn("rounded-xl border p-3 sm:p-4", subscriptionStatus.status === "active" ? "border-blue-200 bg-blue-50 dark:bg-blue-950/20" : "border-amber-300 bg-amber-50 dark:bg-amber-950/20")}><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full", subscriptionStatus.status === "active" ? "bg-primary" : "bg-amber-600")}><Star className="h-3.5 w-3.5 text-white" aria-hidden="true" /></span><span className="truncate text-sm font-semibold">Abonné · {subscriptionStatus.planName}</span><Badge variant={subscriptionStatus.status === "active" ? "default" : "secondary"}>{subscriptionLabel(subscriptionStatus.status)}</Badge><span className="shrink-0 text-xs text-muted-foreground">#{subscriptionStatus.membershipNumber}</span></div><span className="text-xs text-muted-foreground">{t("expires")} {subscriptionStatus.expiryDate}</span></div>{subscriptionStatus.status !== "active" && <p className="mb-3 text-sm font-medium text-amber-800 dark:text-amber-200">Cet abonnement ne peut pas couvrir la commande tant que son statut est {subscriptionLabel(subscriptionStatus.status).toLowerCase()}.</p>}<div className="grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-3">{subscriptionStatus.remainingKg != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingKg} kg</p><p className="text-muted-foreground">{t("remaining_balance")}</p></div>}{subscriptionStatus.remainingPieces != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingPieces}</p><p className="text-muted-foreground">Pièces</p></div>}{subscriptionStatus.remainingOrders != null && <div className="rounded-lg bg-white p-2 dark:bg-card"><p className="font-bold text-primary">{subscriptionStatus.remainingOrders}</p><p className="text-muted-foreground">Commandes</p></div>}</div></div>}
 
-            {wizardStep === 3 && <section className="space-y-4 rounded-xl border bg-muted/10 p-4" data-testid="order-wizard-step-delivery">
-              <div>
-                <h3 className="font-semibold text-[#082D5B] dark:text-white">{t("deadlines_delivery", "Délais et livraison")}</h3>
-                <p className="text-sm text-muted-foreground">{t("deadlines_delivery_hint", "Confirmez la date promise et les éventuels frais de collecte ou livraison.")}</p>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField control={form.control} name="pickupDate" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("pickup_date")}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="date"
-                        {...field}
-                        value={field.value ?? ""}
-                        // Capture date input immediately, including browsers that defer change until blur.
-                        onInput={(event) => field.onChange(event.currentTarget.value)}
-                        data-testid="input-order-pickup-date"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name="pickupCost" render={({ field }) => <FormItem><FormLabel>{t("pickup_cost")} ({symbol})</FormLabel><FormControl><Input type="number" step="0.01" min="0" placeholder="0.00" {...field} /></FormControl><FormMessage /></FormItem>} />
-              </div>
-            </section>}
-
-            <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)] lg:items-start lg:gap-4">
               <div className={cn("min-w-0 space-y-4 lg:space-y-2", wizardStep !== 2 && "hidden")} data-testid="order-form-primary-column">
-                <div className="space-y-3 lg:space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium text-muted-foreground">{t('order_services', 'Order Services')}</h3>
-                    <Button type="button" variant="outline" size="sm" onClick={() => append({ serviceId: 0, quantity: "1" })}>
-                      <Plus className="w-3 h-3 mr-1" /> {t('add_service', 'Add Service')}
-                    </Button>
+                <div className="space-y-3 rounded-2xl border bg-card p-3 shadow-sm sm:p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">{t("step_services")}</h3>
+                    <div className="flex flex-wrap gap-1">
+                      {canAccess("services")&&canWrite("services")&&!correctionOrder&&<Button type="button" variant="ghost" size="sm" className="text-primary" onClick={()=>setNewService(true)}>{t("add_service")}</Button>}
+                      <Button type="button" variant="outline" size="sm" onClick={()=>append({serviceId:0,quantity:"1"})}><Plus size={16}/>{t("add_line")}</Button>
+                    </div>
                   </div>
 
               {fields.map((field, index) => {
                 const selectedService = services?.find(s => s.id === watchedItems[index]?.serviceId);
-                let itemPrice = "0";
-                try { itemPrice = selectedService ? multiplyDecimal(selectedService.price, normalizeDecimalInput(watchedItems[index]?.quantity || "0")) : "0"; } catch { itemPrice = "0"; }
+                const priced=price?.lines.find(l=>l.serviceId===selectedService?.id);
+                const itemPrice=priced?.total??"0";
                 const isWeightService = String(selectedService?.unit || "").toLowerCase() === "kg";
 
                 return (
-                  <div key={field.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_2.25rem] items-end gap-2 rounded-lg border border-border/50 bg-muted/20 p-2 sm:grid-cols-[minmax(0,1fr)_5rem_6rem_2.25rem] sm:gap-3 sm:p-3 lg:p-2">
+                  <div key={field.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_6.7rem_2.25rem] items-end gap-2 rounded-lg border border-border/50 bg-muted/20 p-2 sm:grid-cols-[minmax(0,1fr)_7rem_2.25rem] sm:gap-3 sm:p-3 lg:p-2">
                     <FormField
                       control={form.control}
                       name={`items.${index}.serviceId`}
@@ -1548,7 +1570,10 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                           <ServiceCombobox
                             services={activeServices}
                             value={Number(field.value) || 0}
-                            onChange={field.onChange}
+                            onChange={id=>{
+                              if(watchedGarmentItems?.some(g=>g.lot===field.value)){toast({title:t("lot_attached")});return}
+                              field.onChange(id);form.setValue(`items.${index}.express`,false);
+                            }}
                             symbol={symbol}
                           />
                           {activeSub && Number(field.value) > 0 && <p className={cn("mt-1 text-xs font-medium", activeSub.serviceIds?.includes(Number(field.value)) ? "text-emerald-700" : "text-amber-700")}>{activeSub.serviceIds?.includes(Number(field.value)) ? "Couvert par le forfait" : "Non couvert par le forfait"}</p>}
@@ -1561,12 +1586,14 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                       name={`items.${index}.quantity`}
                       render={({ field }) => (
                         <FormItem className="min-w-0">
-                          <FormLabel className="text-xs">{t("qty")}</FormLabel>
+                          <FormLabel className="text-xs">{isWeightService?"kg":t("qty")}</FormLabel>
+                          <div className="flex items-center gap-0.5">
+                            {!isWeightService&&<button type="button" aria-label="−" className="rounded border p-1 text-primary" onClick={()=>field.onChange(String(Math.max(1,Number(field.value)-1)))}><Minus size={13}/></button>}
                           <FormControl>
                             <Input
                               type="text"
                               inputMode={isWeightService ? "decimal" : "numeric"}
-                              className="h-9"
+                              className="h-9 min-w-0 px-1 text-center"
                               {...field}
                               value={String(field.value ?? "")}
                               onChange={(event) => {
@@ -1589,13 +1616,25 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                               }}
                             />
                           </FormControl>
+                            {!isWeightService&&<button type="button" aria-label="+" className="rounded border p-1 text-primary" onClick={()=>field.onChange(String(Number(field.value)+1))}><Plus size={13}/></button>}
+                          </div>
                           <FormMessage />
                         </FormItem>
                       )}
                     />
-                    <div className="col-span-2 row-start-2 flex min-w-0 items-center justify-between px-1 pb-1 text-right sm:col-span-1 sm:row-start-auto sm:block sm:px-0 sm:pb-2">
-                      <span className="text-xs text-muted-foreground block">{t("price")}</span>
-                      <span className="font-mono text-sm font-medium">{formatExactMoney(itemPrice, symbol, i18n.language)}</span>
+                    <div className="col-span-full row-start-2 flex flex-wrap items-center gap-2 text-xs">
+                      {selectedService&&<><span className="text-muted-foreground">{money(selectedService.price)} / {isWeightService?"kg":t("unit_piece")}</span>
+                      {priced?.minimumApplied&&<Badge variant="outline">{t("minimum_charge")} {money(priced.base)}</Badge>}
+                      {selectedService.expressAvailable&&!correctionOrder&&<button type="button" aria-pressed={!!watchedItems[index]?.express}
+                        className="flex items-center gap-1 rounded-lg border px-2 py-1 aria-pressed:border-orange-400 aria-pressed:bg-orange-100 aria-pressed:text-orange-800"
+                        onClick={()=>form.setValue(`items.${index}.express`,!watchedItems[index]?.express)}><Zap size={13}/>{t("express")} {activeSub?.benefits.expressIncluded?t("plan_included"):"+"+Number(selectedService.expressSurcharge)+"%"}</button>}
+                      <b className="ml-auto">{money(itemPrice)}</b>
+                      {isWeightService&&!correctionOrder&&<Button type="button" size="sm" variant="ghost" className="w-full justify-start bg-primary/5 text-primary"
+                        onClick={()=>appendGarment({itemName:"",quantity:1,color:"",textileReserve:"",lot:selectedService.id})}>
+                        <Plus size={14}/>{t("lot_inventory")} · {watchedGarmentItems?.filter(g=>g.lot===selectedService.id).reduce((n,g)=>n+Number(g.quantity),0)||0}
+                      </Button>}
+                      {activeSub&&priced&&<span className="w-full rounded-md bg-emerald-50 p-2 text-emerald-800">{priced.covered} {isWeightService?"kg":t("pieces")} · {t("covered_by_subscription")} · {money(priced.due)} {t("extra_charges")}</span>}
+                      </>}
                     </div>
                     <Button
                       type="button"
@@ -1603,7 +1642,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                       size="icon"
                       className="h-9 w-9 text-muted-foreground hover:text-destructive"
                       onClick={() => remove(index)}
-                      disabled={fields.length === 1}
+                      disabled={fields.length === 1||watchedGarmentItems?.some(g=>g.lot===selectedService?.id&&g.lot!=null)}
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
@@ -1640,6 +1679,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
 
               {garmentFields.map((field, index) => (
                 <div key={field.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_4.5rem_2.5rem] items-end gap-2 border-b p-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_5rem_minmax(9rem,0.65fr)_2.5rem] md:items-start md:gap-3">
+                  {field.lot!=null&&<div className="col-span-full text-xs font-semibold text-primary">{kgChoices.find(s=>s.id===field.lot)?.name} · {t("lot_inventory")}</div>}
                   <FormField
                     control={form.control}
                     name={`garmentItems.${index}.itemName`}
@@ -1698,26 +1738,46 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                 </div>
               </div>
 
-              <div className={cn("min-w-0 space-y-2 rounded-xl border bg-muted/10 p-4 lg:p-3 lg:space-y-2 lg:sticky lg:top-0", wizardStep < 4 && "hidden")} data-testid="order-form-summary-column">
-              {wizardStep === 5 && <div className="mb-3 space-y-2 rounded-lg border border-violet-200 bg-violet-50 p-3 dark:border-violet-900/50 dark:bg-violet-950/20" data-testid="order-wizard-review">
-                <p className="text-sm font-semibold text-[#082D5B] dark:text-white">{t("review_order", "Vérification de la commande")}</p>
-                <p className="text-xs text-muted-foreground">{t("review_order_hint", "Vérifiez le client, les articles, les délais et le total avant confirmation.")}</p>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <span>{t("customers")}</span><strong className="text-right">{customers?.find((customer) => customer.id === watchedCustomerId)?.name || "—"}</strong>
-                  <span>{t("garment_inventory")}</span><strong className="text-right">{totalRegisteredGarments}</strong>
-                  <span>{t("pickup_date")}</span><strong className="text-right">{watchedForm.pickupDate ? new Intl.DateTimeFormat(i18n.language).format(new Date(`${watchedForm.pickupDate}T12:00:00`)) : "—"}</strong>
+              {wizardStep===2&&<>
+                {!correctionOrder&&<TransportFields value={logistics} rates={rates.data?.config??defaultTransport}
+                  benefits={activeSub?.benefits} address={selectedCustomer?.address??""} day={watchedForm.pickupDate??""} entry={watchedForm.entryDate??""}
+                  change={v=>{setLogistics(v);if(v.delivery)form.setValue("pickupDate",v.delivery.day)}}/>}
+                {rates.isError&&<p role="alert" className="text-sm text-amber-700">{t("rates_error")}</p>}
+                {!logistics.delivery&&<section data-testid="order-wizard-step-delivery" className="rounded-2xl border bg-card p-4">
+                <FormField control={form.control} name="pickupDate" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t("pickup_date")}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="date"
+                        {...field}
+                        value={field.value ?? ""}
+                        // Capture date input immediately, including browsers that defer change until blur.
+                        onInput={(event) => field.onChange(event.currentTarget.value)}
+                        data-testid="input-order-pickup-date"
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )} />
+                </section>}
+              </>}
+              {wizardStep===3&&<section className="space-y-3 rounded-2xl border bg-card p-4" data-testid="order-wizard-review">
+                <div className="flex items-center justify-between"><h3 className="font-semibold">{t("review_order")}</h3>
+                  <Button size="sm" type="button" variant="ghost" className="text-primary" onClick={()=>setWizardStep(2)}>{t("edit")}</Button>
                 </div>
-                <div className="space-y-1 border-t border-violet-200 pt-2">
-                  <div className="flex items-center justify-between"><p className="text-xs font-semibold">{t("order_services")}</p><Button type="button" variant="ghost" size="sm" className="h-auto p-0 text-xs text-primary" onClick={() => setWizardStep(2)}>{t("edit", "Modifier")}</Button></div>
-                  {(watchedItems || []).map((item, index) => { const service = activeServices.find((candidate) => candidate.id === Number(item.serviceId)); return service ? <p key={`${item.serviceId}-${index}`} className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{service.name} · {formatExactDecimal(item.quantity || "0", i18n.language)} {service.unit}</span><strong>{formatExactMoney(multiplyDecimal(service.price, normalizeDecimalInput(item.quantity || "0")), symbol, i18n.language)}</strong></p> : null; })}
-                </div>
+                {price?.lines.map((line,i)=><div key={i} className="flex justify-between gap-2 text-sm">
+                  <span>{line.quantity}{line.unit==="kg"?" kg · ":" × "}{line.name}
+                    <small className="block text-muted-foreground">{money(line.price)} / {line.unit==="kg"?"kg":t("unit_piece")} {line.minimumApplied&&t("minimum_charge")} {line.express&&" · "+t("express")+" +"+money(line.fee)}</small>
+                  </span><b>{money(line.total)}</b>
+                </div>)}
                 {(watchedGarmentItems || []).filter((garment: any) => garment.itemName?.trim()).length > 0 && <div className="space-y-1 border-t border-violet-200 pt-2"><p className="text-xs font-semibold">{t("garment_inventory")}</p>{(watchedGarmentItems || []).filter((garment: any) => garment.itemName?.trim()).map((garment: any, index: number) => <p key={index} className="text-xs text-muted-foreground">{garment.quantity} × {garment.itemName}{garment.color ? ` · ${garment.color}` : ""}{garment.textileReserve ? ` · ${garment.textileReserve}` : ""}</p>)}</div>}
-              </div>}
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-muted-foreground">{t("subtotal")}:</span>
-                <span className="font-mono font-semibold">{formatExactMoney(subtotal, symbol, i18n.language)}</span>
-              </div>
-              {wizardStep === 4 && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+                <p className="text-sm">{logistics.note}</p>
+                <p className="text-sm">{t(logistics.delivery?"trip_delivery":"pickup_date")} · {watchedForm.pickupDate||"—"}</p>
+              </section>}
+              {wizardStep===3&&<div className="space-y-3 rounded-2xl border bg-card p-4">
+               <h3 className="font-semibold">{t("payment")}</h3>
+              {wizardStep === 3 && <div className="grid grid-cols-1 gap-4">
                 <div className="space-y-2">
                   <fieldset className="space-y-1.5">
                     <legend className="text-xs font-medium text-muted-foreground">{t("discount_type")}</legend>
@@ -1811,28 +1871,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                   )}
                 </div>
               </div>}
-              {(compareDecimals(watchedPickupCost || "0", "0") > 0 || compareDecimals(discountAmount, "0") > 0) && (
-                <div className="text-xs text-muted-foreground space-y-1 px-1">
-                  {compareDecimals(discountAmount, "0") > 0 && (
-                    <div className="flex justify-between">
-                      <span>- {t("discount")}:</span>
-                      <span className="font-mono text-destructive">-{formatExactMoney(discountAmount, symbol, i18n.language)}</span>
-                    </div>
-                  )}
-                  {compareDecimals(watchedPickupCost || "0", "0") > 0 && (
-                    <div className="flex justify-between">
-                      <span>+ {t("pickup_cost")}:</span>
-                      <span className="font-mono text-primary">+{formatExactMoney(watchedPickupCost || "0", symbol, i18n.language)}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-              <div className="flex justify-between items-center text-lg font-bold bg-primary/5 p-3 rounded-lg">
-                <span>{t("total")}:</span>
-                <span className="font-mono text-primary">{formatExactMoney(total, symbol, i18n.language)}</span>
-              </div>
-
-              {!correctionOrder && wizardStep === 4 && <div className="border border-dashed border-amber-300 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-700 rounded-lg p-4 lg:p-3 space-y-2">
+              {!correctionOrder && canWrite("payments") && wizardStep === 3 && <div className="rounded-lg bg-muted/40 p-3 space-y-2">
                 <p className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wide">{t("advance_payment")} — {t("enter_advance")}</p>
                 <div className="grid grid-cols-2 gap-3">
                   <FormField
@@ -1861,11 +1900,11 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="Cash">Cash</SelectItem>
+                            <SelectItem value="Cash">{t("pay_cash")}</SelectItem>
                             <SelectItem value="Mobile Money">Mobile Money</SelectItem>
-                            <SelectItem value="Card">Card</SelectItem>
-                            <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
-                            <SelectItem value="Other">Other</SelectItem>
+                            <SelectItem value="Card">{t("pay_card")}</SelectItem>
+                            <SelectItem value="Bank Transfer">{t("pay_transfer")}</SelectItem>
+                            <SelectItem value="Other">{t("pay_other")}</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -1873,36 +1912,63 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                     )}
                   />
                 </div>
-                {compareDecimals(watchedAdvancePayment || "0", "0") > 0 && (() => {
-                  const remaining = addDecimals(total, `-${normalizeDecimalInput(watchedAdvancePayment || "0")}`);
-                  const isPaid = compareDecimals(remaining, "0") <= 0;
-                  return (
-                  <div className="flex justify-between items-center pt-2 border-t border-amber-200 dark:border-amber-700">
-                    <span className="text-sm font-semibold text-muted-foreground">{t("remaining_balance")}:</span>
-                    <span className={`font-mono font-bold text-base ${isPaid ? "text-green-600" : "text-destructive"}`}>
-                      {isPaid
-                        ? `✓ ${t("fully_paid_label")}`
-                        : formatExactMoney(remaining, symbol, i18n.language)}
-                    </span>
-                  </div>
-                  );
-                })()}
+                {selectedCustomerCredit>0&&<label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={useCredit} onChange={e=>setUseCredit(e.target.checked)}/>{t("use_credit")} ({money(selectedCustomerCredit)})
+                </label>}
               </div>}
-              {correctionOrder && wizardStep === 5 && <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-4" data-testid="correction-reason-section">
+              </div>}
+              {correctionOrder && wizardStep === 3 && <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-4" data-testid="correction-reason-section">
                 <FormLabel htmlFor="order-correction-reason">{t("correction_reason")}</FormLabel>
                 <Textarea id="order-correction-reason" value={correctionReason} onChange={(event) => setCorrectionReason(event.target.value)} minLength={5} required />
                 <p className="text-xs text-muted-foreground">{t("correction_audit_notice")}</p>
               </div>}
               </div>
-            </div>
-
+              <aside data-testid="order-form-summary-column" className="min-w-0 space-y-4 rounded-2xl border bg-card p-4 text-sm shadow-sm lg:sticky lg:top-16">
+                <h3 className="flex items-center justify-between text-base font-semibold">{t("order_recap")}<ClipboardList className="text-primary" size={19}/></h3>
+                <button type="button" className="flex w-full items-center gap-3 border-y py-3 text-left font-semibold" onClick={()=>setWizardStep(1)}>
+                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">{selectedCustomer?.name.slice(0,2).toUpperCase()||"?"}</span>
+                  <span className="min-w-0 break-words">{selectedCustomer?.name||t("select_customer")}<small className="block text-muted-foreground">{selectedCustomer?.phone}</small></span>
+                </button>
+                {wizardStep!==3&&price?.lines.map((line,i)=><div key={i} className="flex justify-between gap-2 text-xs">
+                  <span>{line.quantity}{line.unit==="kg"?" kg · ":" × "}{line.name}</span><strong>{money(line.total)}</strong></div>)}
+                {!!inventoryCount&&<div className="rounded-lg bg-primary/5 p-2 text-xs font-medium text-primary">{t("garment_inventory")} · {inventoryCount} · {t("inventory_free")}</div>}
+                <div className="space-y-2">
+                  <div className="flex justify-between"><span>{t("subtotal")}</span><b>{money(subtotal)}</b></div>
+                  {activeSub&&price&&<div className="rounded-xl bg-emerald-50 p-3 text-emerald-800">
+                    <div className="flex justify-between gap-2"><b>{activeSub.planName}</b><b>{money(-Number(price.benefit))}</b></div>
+                    <span className="text-xs">{t("plan_after")} · {[price.remainingKg!=null?price.remainingKg+" kg":"",price.remainingPieces!=null?price.remainingPieces+" "+t("pieces"):"",price.remainingOrders!=null?price.remainingOrders+" "+t("orders"):""].filter(Boolean).join(" · ")}</span>
+                  </div>}
+                  {Number(discountAmount)>0&&<div className="flex justify-between"><span>{t("discount")}</span><b>− {formatExactMoney(discountAmount, symbol, i18n.language)}</b></div>}
+                  {price?.trips.map(trip=><div className="flex items-center justify-between gap-2" key={trip.kind}>
+                    <span><Truck className="mr-1 inline text-primary" size={15}/>{t("trip_"+trip.kind)}
+                    <small className="block text-muted-foreground">{trip.day} · {trip.mode==="zone"?trip.zone:t("manual_rate")}</small></span><b>{trip.included?t("plan_included"):money(trip.amount)}</b>
+                  </div>)}
+                  {correctionOrder&&Number(watchedPickupCost)>0&&<div className="flex justify-between">{t("pickup_cost")}<b>{money(watchedPickupCost!)}</b></div>}
+                  <div className="flex justify-between gap-2 border-t pt-3 text-lg font-bold">{t("total")}<span>{price?money(total):"—"}</span></div>
+                  {Number(creditAmount)>0&&<div className="flex justify-between">{t("use_credit")}<b>− {money(creditAmount)}</b></div>}
+                  {Number(advance)>0&&<div className="flex justify-between">{t("advance_payment")}<b>− {money(advance)}</b></div>}
+                  {wizardStep===3&&<div className="flex justify-between gap-2 rounded-xl bg-orange-50 p-3 font-semibold text-orange-800">{t("remaining_balance")}<b>{invalidPayment?"—":money(remaining)}</b></div>}
+                </div>
+                {wizardStep===3&&!correctionOrder&&<label className="flex items-center gap-2"><input type="checkbox" checked={autoReceipt} onChange={e=>setAutoReceipt(e.target.checked)}/>{t("auto_receipt")}</label>}
+                {wizardStep>1&&problem&&<p className="text-sm text-destructive" role="alert">{problem}</p>}
+                {wizardStep===3&&invalidPayment&&<p className="text-sm text-destructive" role="alert">{t("invalid_payment")}</p>}
+                {draftId&&!correctionOrder&&<div className="flex gap-2 text-xs text-muted-foreground"><Save size={14}/>{t(draftState==="saving"?"saving":draftState==="error"?"save_failed":"daily_report_status_draft")}</div>}
             <div className="flex gap-2 border-t bg-background px-1 pb-[env(safe-area-inset-bottom)] pt-3">
-              {wizardStep > 1 && <Button type="button" variant="outline" size="lg" onClick={() => setWizardStep((step) => Math.max(1, step - 1))}><ChevronLeft className="mr-2 h-4 w-4" />{t("back", "Retour")}</Button>}
-              {wizardStep < 5 ? <Button type="button" className="flex-1" size="lg" onClick={goToNextStep}>{t("next", "Suivant")}</Button> : <Button type="submit" className="flex-1" size="lg" onClick={() => setSubmitExplicitlyRequested(true)} disabled={isOrderPending || isCorrecting || (!!correctionOrder && correctionReason.trim().length < 5)}>{isOrderPending || isCorrecting ? t("saving") : correctionOrder ? t("save_correction") : t("create_new_order")}</Button>}
+              {wizardStep > 1 && <Button type="button" variant="outline" size="lg" className="px-2 sm:px-4" disabled={finishing} onClick={()=>setWizardStep(step=>Math.max(1,step-1))}><ChevronLeft className="mr-2 h-4 w-4" />{t("back", "Retour")}</Button>}
+              {wizardStep < 3 ? <Button type="button" className="flex-1" size="lg" disabled={wizardStep===2&&!!problem} onClick={goToNextStep}>{t("next", "Suivant")}</Button> : <Button type="submit" className="min-w-0 flex-1 px-2 text-xs sm:text-sm" size="lg" onClick={() => setSubmitExplicitlyRequested(true)} disabled={!!problem||invalidPayment||finishing||isOrderPending || isCorrecting || (!!correctionOrder && correctionReason.trim().length < 5)}>{isOrderPending || isCorrecting ? t("saving") : correctionOrder ? t("save_correction") : t("create_new_order")}</Button>}
+            </div>
+              </aside>
             </div>
           </form>
         </Form>
       )}
+      <Dialog open={newService} onOpenChange={setNewService}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{t("add_new_service")}</DialogTitle></DialogHeader>
+          <ServiceForm categories={Array.from(new Set((services??[]).map(s=>s.category)))} onSuccess={addService}/>
+        </DialogContent>
+      </Dialog>
+      </>}
     </div>
   );
 }

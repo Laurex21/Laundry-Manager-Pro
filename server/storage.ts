@@ -351,14 +351,19 @@ export class DatabaseStorage implements IStorage {
       ...payment,
       collectedByEmployee: payment.collectedByEmployeeId ? employeeMap.get(payment.collectedByEmployeeId) || null : null,
     }));
-    const orderGarments = await db.select().from(garmentItems).where(eq(garmentItems.orderId, id));
+    const orderGarments = await db.select().from(garmentItems).where(eq(garmentItems.orderId, id)).orderBy(garmentItems.id);
+    const pricedItems = items.map(item => {
+      const line = order.intake?.lines.find(l => l.serviceId === item.serviceId);
+      return line ? { ...item, lineTotal:line.total, fee:line.fee, minimumApplied:line.minimumApplied,
+        service:{...item.service,name:line.name,unit:line.unit} } : item;
+    });
     const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, id)).orderBy(orderStatusHistory.changedAt);
     const corrections = await db.select().from(orderCorrections).where(eq(orderCorrections.orderId, id)).orderBy(desc(orderCorrections.createdAt));
 
     return {
       ...orderWithNumber,
       customer,
-      items,
+      items:pricedItems,
       payments: paymentsWithEmployees,
       garmentItems: orderGarments,
       statusHistory: history,

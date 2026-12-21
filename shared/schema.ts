@@ -64,7 +64,14 @@ export const services = pgTable("services", {
   turnaroundDays: decimal("turnaround_days", { precision: 4, scale: 1 }).default("1"),
 });
 
+export const siteTransportRates = pgTable("site_transport_rates", {
+  siteId: integer("site_id").primaryKey().references(() => sites.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull().default(1),
+  config: jsonb("config").$type<import("./order-intake").TransportConfig>().notNull(),
+});
+
 export const orders = pgTable("orders", {
+  intake: jsonb("intake").$type<import("./order-intake").IntakeSnapshot>(),
   id: serial("id").primaryKey(),
   orderReference: varchar("order_reference", { length: 32 }),
   customerId: integer("customer_id").notNull().references(() => customers.id),
@@ -1011,6 +1018,7 @@ export const insertCustomerSchema = createInsertSchema(customers, {
 });
 export const insertServiceSchema = createInsertSchema(services).omit({ id: true });
 export const insertOrderSchema = createInsertSchema(orders).omit({
+  intake: true,
   id: true,
   orderReference: true,
   createdAt: true,

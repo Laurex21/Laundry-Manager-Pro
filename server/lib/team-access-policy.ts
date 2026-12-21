@@ -61,6 +61,8 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   const parsed = profileSchema.safeParse(profile);
   if (!parsed.success) return false;
   const allowed = (module: TeamModule, write = false) => permits(parsed.data, module, write);
+  if (path === "/api/transport-rates") return method === "GET"
+    ? allowed("services") || allowed("orders") : method === "PUT" && allowed("services", true);
   if (method === "GET") {
     if (path === "/api/reception") return allowed("dashboard") && allowed("orders");
     if (path === "/api/settings") return true; // Shared business preferences for currency and receipt rendering.
@@ -84,6 +86,8 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   }
   if (method === "POST" && path === "/api/receipt-snapshots") return allowed("orders") && (body?.kind !== "payment" || allowed("payments"));
   if (path === "/api/orders" || /^\/api\/orders\/\d+\/status$/.test(path)) {
+    if (body?.intake?.subscriptionId && !allowed("memberships", true)) return false;
+    if (Number(String(body?.intake?.credit || 0).replace(",", ".")) > 0 && !allowed("payments", true)) return false;
     const advance = Number(String(body?.advancePayment ?? 0).replace(",", "."));
     const setsPaymentStatus = body?.paymentStatus !== undefined && (method === "PATCH" || body.paymentStatus !== "unpaid");
     if ((advance > 0 || setsPaymentStatus) && !allowed("payments", true)) return false;
@@ -101,6 +105,7 @@ export function projectTeamOrder(order: any, profile: TeamProfile) {
     customer: permits(profile, "customers") ? order.customer : order.customer && { id: order.customer.id, name: order.customer.name },
     createdByEmployee: employee(order.createdByEmployee),
     payments: permits(profile, "payments") ? order.payments?.map((p: any) => ({ ...p, collectedByEmployee: employee(p.collectedByEmployee) })) : [],
+    intake: !order.intake || permits(profile, "customers") ? order.intake : { ...order.intake, note: "", trips: order.intake.trips.map((t:any)=>({...t,address:"",memo:"",driver:""})) },
     paymentsRestricted: !permits(profile, "payments"),
     corrections: [],
   };

@@ -1,9 +1,11 @@
+import { formatExactMoney } from "@shared/exact-decimal";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { requestReceipt } from "@/lib/receipt-request";
 import { OrderIdentity } from "@/components/order-identity";
 import { formatExactDecimal, addDecimals, compareDecimals } from "@shared/exact-decimal";
 import { accessCopy, failureKind, historicalSite } from "@/lib/access-feedback";
 import { canDeliverGarments } from "@shared/garment-delivery";
+import { OrderReceiptTools, exportOrderReceipt } from "@/components/order-receipt-tools";
 import { ReceiptDownloadMenu } from "@/components/receipt-download-menu";
 import { downloadReceiptDocument, type ReceiptFormat } from "@/lib/receipt-export";
 import { useState, useEffect, useRef } from "react";
@@ -366,7 +368,8 @@ export default function OrderDetail() {
       return;
     }
 
-    await generateDepositReceipt(order, symbol, receiptSettings, "download");
+    if(order.intake)await exportOrderReceipt({order,symbol,settings:receiptSettings},"html");
+    else await generateDepositReceipt(order, symbol, receiptSettings, "download");
 
     openWhatsApp({ phone: readyWhatsAppPhone, text: buildCustomerWhatsAppMessage() });
   }
@@ -477,6 +480,7 @@ export default function OrderDetail() {
           </p>
         </div>
         <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto md:flex-wrap md:items-center md:justify-end" data-testid="order-mobile-actions-grid">
+          {order.intake ? <OrderReceiptTools order={order} symbol={symbol} settings={receiptSettings}/> : <>
           <ReceiptDownloadMenu className="w-full min-w-0 md:w-auto" variant="outline" size="sm" onDownload={handleDownloadReceipt} disabled={isDownloadingReceipt} data-testid="button-download-deposit-receipt">
             <span className="md:hidden">{t("receipt_short")}</span>
             <span className="hidden md:inline">{t("download_receipt")}</span>
@@ -486,6 +490,7 @@ export default function OrderDetail() {
             <span className="md:hidden">{t("thermal_ticket_short")}</span>
             <span className="hidden md:inline">{t("print_thermal_receipt")}</span>
           </Button>
+          </>}
           {canShowCustomerNotification && (
             <Button
               className="w-full min-w-0 md:w-auto"
@@ -821,9 +826,15 @@ export default function OrderDetail() {
                     <span className="font-medium">{item.service?.name}</span>
                     <span className="text-muted-foreground ml-2">x{formatExactDecimal(item.quantity, i18n.language)}</span>
                   </div>
-                  <span className="font-mono font-semibold">{symbol}{(Number(item.priceAtOrder) * item.quantity).toFixed(2)}</span>
+                  <span className="font-mono font-semibold">{symbol}{Number(item.lineTotal??Number(item.priceAtOrder)*item.quantity).toFixed(2)}</span>
                 </div>
               ))}
+              {order.intake?.benefit && Number(order.intake.benefit)!==0&&<div className="flex justify-between p-2 text-sm text-emerald-700"><span>{t("subscription_coverage")}</span><b>{formatExactMoney(-Number(order.intake.benefit),symbol,i18n.language)}</b></div>}
+              {order.intake?.trips.map((trip:import("@shared/order-intake").IntakeSnapshot["trips"][number])=><div key={trip.kind} className="rounded-lg bg-muted/40 p-2 text-sm">
+                <div className="flex justify-between"><b>{t("trip_"+trip.kind)} · {trip.day}</b><span>{trip.included?t("plan_included"):formatExactMoney(trip.amount,symbol,i18n.language)}</span></div>
+                <span>{[trip.mode==="zone"?trip.zone:t("manual_rate"),trip.address,trip.driver,trip.memo].filter(Boolean).join(" · ")}</span>
+              </div>)}
+              {order.intake?.note&&<p className="break-words p-2 text-sm">{order.intake.note}</p>}
               {Number(order.discountAmount ?? order.discount ?? 0) > 0 && (
                 <div className="flex justify-between items-center p-2 text-sm text-red-600">
                   <span>{t("discount")}</span>

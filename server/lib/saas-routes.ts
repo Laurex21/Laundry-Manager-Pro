@@ -177,7 +177,7 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
   app.post("/api/receipt-snapshots", isAuthenticated, limited, async (req: any, res) => {
     if (!saasOrganisationEnabled(req.organisationId) || !req.saas) return res.status(404).json({ code: "SAAS_DISABLED" });
     try {
-      const data = z.object({ orderId: z.number().int().positive(), paymentId: z.number().int().positive().optional(), kind: z.enum(["deposit","payment","subscriber"]), html: z.string().min(20).max(2_000_000) }).strict().parse(req.body);
+      const data = z.object({ orderId: z.number().int().positive(), paymentId: z.number().int().positive().optional(), kind: z.enum(["deposit","payment","subscriber"]), width:z.union([z.literal(58),z.literal(80)]).optional(), html: z.string().min(20).max(2_000_000) }).strict().parse(req.body);
       const row = (await saasStore.db.query(`SELECT o.site_id, o.status FROM orders o JOIN sites s ON s.id=o.site_id WHERE o.id=$1 AND s.organisation_id=$2`, [data.orderId, req.organisationId])).rows[0];
       if (!row || !req.authorizedSiteIds.includes(row.site_id)) return res.sendStatus(404);
       if (data.kind === "payment") {
@@ -194,7 +194,7 @@ export function registerSaasRoutes(app: Express, { backgroundJobs = true }: { ba
       // reject stale documents if the order changed while it was being rendered.
       const cancelled = row.status === "cancelled";
       if (cancelled !== data.html.includes(cancellationMarker)) return res.sendStatus(409);
-      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${scope}${cancelled ? ":cancelled" : ""}`;
+      const key = `${data.kind}:${data.orderId}:${data.paymentId || 0}${data.width ? ":thermal"+data.width : ""}${scope}${cancelled ? ":cancelled" : ""}`;
       // Client-rendered business document, never a proof of SaaS payment. JSON only;
       // this HTML is never served as active markup on the application's origin.
       await saasStore.db.query(`INSERT INTO saas_receipt_snapshots (organisation_id,order_id,receipt_key,html) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [req.organisationId,data.orderId,key,data.html]);
