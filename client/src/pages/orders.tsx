@@ -21,6 +21,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useOrders, useCreateOrder, useUpdateOrderStatus } from "@/hooks/use-orders";
 import { useCustomers, useCreateCustomer } from "@/hooks/use-customers";
 import { useServices } from "@/hooks/use-services";
+import { PendingCancellations } from "@/components/pending-cancellations";
 import { useAuth } from "@/hooks/use-auth";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { localizedZodResolver as zodResolver } from "@/lib/validation";
@@ -144,7 +145,7 @@ function dashboardOrderFilters(): { status: OrderStatusFilter; period: OrderPeri
   const statusParam = params.get("status") || "all";
   const periodParam = params.get("period") || "all";
   const status: OrderStatusFilter =
-    statusParam === "active" || statusParam === "late" || statusParam === "unpaid" || PIPELINE_STATUSES.has(statusParam)
+    statusParam === "cancellation_requested" || statusParam === "active" || statusParam === "late" || statusParam === "unpaid" || PIPELINE_STATUSES.has(statusParam)
       ? statusParam as OrderStatusFilter
       : "all";
   const period: OrderPeriodFilter =
@@ -478,7 +479,10 @@ export default function Orders() {
     }
     if(statusFilter==="rework")result=result.filter(o=>o.hasReturnedItems&&!["cancelled","cancellation_requested","delivered"].includes(o.status));
     if(statusFilter==="complaints")result=result.filter(o=>o.hasComplaint);
-    if(statusFilter==="cancelled"||statusFilter==="cancellation_requested")result=result.filter(o=>o.status===statusFilter||(statusFilter==="cancelled"&&o.status==="canceled"));
+    if (statusFilter === "cancelled") result = result.filter(o => ["cancelled", "canceled"].includes(o.status));
+    if (statusFilter === "cancellation_requested") {
+      result = result.filter(o => o.status === statusFilter && (userRole !== "manager" || access(o).review));
+    }
     if (search) {
       const q = search.trim().toLowerCase();
       const phone = q.replace(/[^0-9]/g,"").replace(/^(?:00)?237/,"");
@@ -518,7 +522,7 @@ export default function Orders() {
       });
     }
     return result;
-  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart,kind,member,deadline]);
+  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart,kind,member,deadline,userRole,allSites]);
 
   const [visibleCount,setVisibleCount]=useState(40);
   useEffect(()=>{
@@ -626,6 +630,11 @@ export default function Orders() {
         </DialogContent>
       </Dialog>
 
+      <PendingCancellations onOpen={() => {
+        setSearch(""); setMember(""); setKind(""); setDeadline(""); setPeriodFilter("all");
+        setDiscountedOnly(false); setStatusFilter("cancellation_requested");
+        void refetch();
+      }} />
       <div className="xp-metrics">
         {metrics.map(({key, name, count, icon: Icon}) => (
           <button key={key} className={"xp-metric xp-" + key} aria-pressed={statusFilter===key} onClick={()=>setStatusFilter(statusFilter===key?"all":key)}>

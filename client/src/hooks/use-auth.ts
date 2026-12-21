@@ -92,6 +92,9 @@ export function useAuth() {
   const currentSite = (user as any)?.currentSite ?? null;
   const allSites: any[] = (user as any)?.allSites ?? [];
   const isOwner = userRole === "owner";
+  const canSeePilotageOverview = !!user && user.saas?.plan !== "starter"
+    && (user.role === "owner" || user.role === "manager"
+      || (user.role === "custom" && permits(user.accessProfile, "pilotage")));
   const isPlatformAdmin = user?.isPlatformAdmin === true;
 
   const hasFeature = (feature: string): boolean => {
@@ -153,6 +156,7 @@ export function useAuth() {
     currentSite,
     allSites,
     isOwner,
+    canSeePilotageOverview,
     isPlatformAdmin,
     switchSite: switchSiteMutation.mutate,
     isSwitchingSite: switchSiteMutation.isPending,

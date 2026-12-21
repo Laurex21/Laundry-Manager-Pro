@@ -588,6 +588,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
     let organisationSiteIds: number[] = [];
     let scopedMember: ReturnType<typeof selectedTeamSite>;
     let isOrganisationOwner = false;
+    let managedSiteIds: number[] = [];
     if (user?.organisationId) {
       const [org] = await db
         .select({ ownerId: organisations.ownerId })
@@ -615,6 +616,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
             eq(sites.organisationId, user.organisationId),
           ));
         scopedMember = selectedTeamSite(memberships, preferredSite);
+        managedSiteIds = memberships.filter(m => m.role === "manager" || m.role === "owner").map(m => m.siteId);
         authorizedSiteIds = memberships.map((membership) => membership.siteId);
       }
     }
@@ -641,6 +643,7 @@ export const isAuthenticated: RequestHandler = async (req: any, res, next) => {
     }
     if (sessionSite !== currentSiteId) req.session.currentSiteId = currentSiteId;
     req.isOrganisationOwner = isOrganisationOwner;
+    req.managedSiteIds = isOrganisationOwner ? authorizedSiteIds : managedSiteIds;
     req.siteId = currentSiteId ?? null;
     req.organisationId = user?.organisationId ?? null;
     req.assignedStaffSiteIds = user?.userType === "staff" ? authorizedSiteIds : undefined;

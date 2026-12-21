@@ -19,9 +19,9 @@ export function useOrderLabels(){
   return (fr:string,en:string,pt:string)=>i18n.language.startsWith("fr") ? fr : i18n.language.startsWith("pt") ? pt : en;
 }
 export function useOrderAccess(){
-  const {user,currentSite,canWrite,canAccess,userRole,isOwner}=useAuth();
+  const {user,currentSite,canWrite,canAccess,userRole,isOwner,allSites}=useAuth();
   return (order:any)=>orderRights(order,{
-    role:userRole || "",manager:isOwner||userRole==="manager",historical:historicalSite(user,order.siteId),
+    role:userRole || "",manager:isOwner||(userRole==="manager" && (allSites.find(s=>s.id===order.siteId)?.role ?? userRole)==="manager"),historical:historicalSite(user,order.siteId),
     currentSiteId:currentSite?.id,orders:canAccess("orders")&&canWrite("orders"),viewPayments:canAccess("payments"),
     payments:canWrite("payments"),quality:canAccess("qualityOperations")
   });

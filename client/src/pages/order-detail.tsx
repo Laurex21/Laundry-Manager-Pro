@@ -129,6 +129,7 @@ export default function OrderDetail() {
 
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectionNote, setRejectionNote] = useState("");
   const [deliverDialogOpen, setDeliverDialogOpen] = useState(false);
@@ -152,6 +153,7 @@ export default function OrderDetail() {
     setReturnGarmentId(null);
     setStageMachineId("");
     setCancelReason("");
+    setApproveDialogOpen(false);
     setRejectDialogOpen(false);
     setBackward("");
     setReturnNotes("");
@@ -445,34 +447,39 @@ export default function OrderDetail() {
     openWhatsApp({ phone: readyWhatsAppPhone, text: buildCustomerWhatsAppMessage() });
   }
 
-  async function handleRequestCancellation() {
-    if (!cancelReason.trim()) return;
-    try {
-      const res = await fetch(`/api/orders/${orderId}/request-cancellation`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: cancelReason }), credentials: "include",
-      });
-      if (res.ok) {
-        toast({ title: t("cancellation_requested"), description: t("cancellation_request_sent") });
-        queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] });
-        queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
-        void invalidateFinancialQueries(queryClient);
-        setCancelDialogOpen(false); setCancelReason("");
-      }
-    } catch { toast({ title: t("error"), variant: "destructive" }); }
-  }
-
-  async function handleApproveCancellation() {
-    if (isReviewingCancellation) return;
+  async function processCancellation(action: "request" | "approve" | "reject") {
+    const requesting = action === "request";
+    if (isReviewingCancellation || isUpdating || (requesting ? !rights.request || !cancelReason.trim() : !rights.review)) return;
     setIsReviewingCancellation(true);
     try {
-      const res = await fetch(`/api/orders/${orderId}/approve-cancellation`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+      const body = requesting ? { reason: cancelReason.trim() } : {
+        requestedAt: order?.cancellationRequestedAt || undefined,
+        ...(action === "reject" ? { note: rejectionNote.trim() } : {}),
+      };
+      const res = await fetch(`/api/orders/${orderId}/${action}-cancellation`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body), credentials: "include",
       });
       const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.message || t("error"));
+      if (res.status === 409) {
+        setApproveDialogOpen(false);
+        setRejectDialogOpen(false);
+      }
+      if (!res.ok) throw new Error(res.status === 409 ? t("cancellation_conflict") : payload?.message || t("error"));
       queryClient.setQueryData(["/api/orders/:id", orderId], (current: any) => ({ ...(current || {}), ...payload }));
-      toast({ title: t("approve_cancellation"), description: t("order_cancelled_desc") });
+      toast({
+        title: t(requesting ? "cancellation_requested" : action === "approve" ? "approve_cancellation" : "reject_cancellation"),
+        description: t(requesting ? "cancellation_request_sent" : action === "approve" ? "order_cancelled_desc" : "cancellation_rejected_desc"),
+      });
+      setCancelDialogOpen(false);
+      setCancelReason("");
+      setApproveDialogOpen(false);
+      setRejectDialogOpen(false);
+      setRejectionNote("");
+    } catch (error: any) {
+      toast({ title: t("error"), description: error?.message, variant: "destructive" });
+    } finally {
+      // Another reviewer may already have processed this request.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] }),
         queryClient.invalidateQueries({ queryKey: ["/api/orders"] }),
@@ -480,35 +487,6 @@ export default function OrderDetail() {
         queryClient.invalidateQueries({ queryKey: ["subscription-dashboard"] }),
         invalidateFinancialQueries(queryClient),
       ]);
-    } catch (error: any) {
-      toast({ title: t("error"), description: error?.message, variant: "destructive" });
-    } finally {
-      setIsReviewingCancellation(false);
-    }
-  }
-
-  async function handleRejectCancellation() {
-    if (isReviewingCancellation) return;
-    setIsReviewingCancellation(true);
-    try {
-      const res = await fetch(`/api/orders/${orderId}/reject-cancellation`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note: rejectionNote }), credentials: "include",
-      });
-      const payload = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(payload?.message || t("error"));
-      queryClient.setQueryData(["/api/orders/:id", orderId], (current: any) => ({ ...(current || {}), ...payload }));
-      toast({ title: t("reject_cancellation"), description: t("cancellation_rejected_desc") });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/orders"] }),
-        invalidateFinancialQueries(queryClient),
-      ]);
-      setRejectDialogOpen(false);
-      setRejectionNote("");
-    } catch (error: any) {
-      toast({ title: t("error"), description: error?.message, variant: "destructive" });
-    } finally {
       setIsReviewingCancellation(false);
     }
   }
@@ -913,10 +891,10 @@ export default function OrderDetail() {
             </div>
 
             {rights.review&&<div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="destructive" onClick={handleApproveCancellation} disabled={isUpdating || isReviewingCancellation} data-testid="button-approve-cancellation">
+                <Button size="sm" variant="destructive" onClick={() => setApproveDialogOpen(true)} disabled={isUpdating || isReviewingCancellation} data-testid="button-approve-cancellation">
                   {isReviewingCancellation ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <XCircle className="w-4 h-4 mr-1" />} {t("approve_cancellation")}
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => setRejectDialogOpen(true)} data-testid="button-reject-cancellation">
+                <Button size="sm" variant="outline" disabled={isReviewingCancellation || isUpdating} onClick={() => setRejectDialogOpen(true)} data-testid="button-reject-cancellation">
                   {t("reject_cancellation")}
                 </Button>
 </div>}
@@ -1052,16 +1030,41 @@ export default function OrderDetail() {
             <Textarea
               placeholder={t("cancellation_reason_placeholder")}
               value={cancelReason}
+              maxLength={500}
+              disabled={isReviewingCancellation}
               onChange={e => setCancelReason(e.target.value)}
               rows={3}
               data-testid="textarea-cancel-reason"
             />
             <div className="flex gap-2 justify-end">
               <Button variant="outline" onClick={() => setCancelDialogOpen(false)}>{t("cancel")}</Button>
-              <Button variant="destructive" onClick={handleRequestCancellation} disabled={!cancelReason.trim()} data-testid="button-submit-cancellation">
-                {t("submit_request")}
+              <Button variant="destructive" onClick={() => processCancellation("request")} disabled={isUpdating || isReviewingCancellation || !cancelReason.trim()} data-testid="button-submit-cancellation">
+                {isReviewingCancellation && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}{t("submit_request")}
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={rights.review && approveDialogOpen} onOpenChange={setApproveDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("approve_cancellation")} · {orderDisplayId(order)}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm">{label(
+            "La commande sera annulée définitivement. Les versements resteront au journal, sans remboursement automatique.",
+            "This permanently cancels the order. Payments stay in the ledger and are not automatically refunded.",
+            "O pedido será cancelado definitivamente. Os pagamentos permanecem no diário, sem reembolso automático."
+          )}</p>
+          {order.cancellationReason && <p className="break-words rounded-md bg-muted p-3 text-sm">{order.cancellationReason}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" disabled={isReviewingCancellation} onClick={() => setApproveDialogOpen(false)}>
+              {label("Retour", "Back", "Voltar")}
+            </Button>
+            <Button variant="destructive" data-testid="confirm-approve-cancellation" disabled={isReviewingCancellation || isUpdating}
+              onClick={() => processCancellation("approve")}>
+              {t("approve_cancellation")}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -1074,13 +1077,15 @@ export default function OrderDetail() {
             <Textarea
               placeholder={t("rejection_note_placeholder")}
               value={rejectionNote}
+              maxLength={500}
+              disabled={isReviewingCancellation}
               onChange={e => setRejectionNote(e.target.value)}
               rows={3}
               data-testid="textarea-rejection-note"
             />
             <div className="flex gap-2 justify-end">
               <Button variant="outline" onClick={() => setRejectDialogOpen(false)}>{t("cancel")}</Button>
-              <Button onClick={handleRejectCancellation} data-testid="button-submit-rejection">{t("reject_cancellation")}</Button>
+              <Button disabled={isReviewingCancellation || isUpdating} onClick={() => processCancellation("reject")} data-testid="button-submit-rejection">{t("reject_cancellation")}</Button>
             </div>
           </div>
         </DialogContent>

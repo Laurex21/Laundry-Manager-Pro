@@ -70,18 +70,16 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
 }
 
 export default function Pilotage() {
-  const { t } = useTranslation(); const { canAccess, user } = useAuth(); const [, setLocation] = useLocation();
-  const basicSaas = (user as any)?.saas?.plan === "starter";
+  const { t } = useTranslation(); const { canAccess, user, canSeePilotageOverview } = useAuth(); const [, setLocation] = useLocation();
   const params = new URLSearchParams(useSearch());
   const oldInvestment = params.get("view") === "investment";
   const requested = oldInvestment ? "treasury" : params.get("view");
   const section = params.get("section");
   const treasurySection: TreasurySection = oldInvestment ? "investment" :
     section === "investment" || section === "movements" || section === "loans" ? section : "accounts";
-  const canSeeOverview = !basicSaas && (user?.role !== "custom" || user.accessProfile?.permissions.pilotage === "read");
   const tabs = [
     ...(import.meta.env.DEV && canAccess("reports") && user?.role !== "custom" ? [{ value: "cashbook" as const, label: "Suivi de caisse", icon: CashbookWallet }] : []),
-    ...(canSeeOverview ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
+    ...(canSeePilotageOverview ? [{ value: "overview" as const, label: t("pilotage_overview"), icon: ClipboardList }] : []),
     ...(canAccess("reports") ? [{ value: "reports" as const, label: t("reports"), icon: BarChart3 }] : []),
     ...(canAccess("reports") && (user?.role === "owner" || user?.role === "manager") ? [{ value: "treasury" as const, label: t("pilotage_treasury"), icon: CashbookWallet }] : []),
     ...(canAccess("qualityOperations") ? [{ value: "quality" as const, label: t("quality_operations"), icon: RotateCcw }] : []),
