@@ -47,6 +47,32 @@ for (const width of [undefined, 58, 80] as const) {
   assert.match(receipt(paid), /payment-status paid">Payé/);
   const restricted = generateSubscriberReceiptHTML({ ...base, subscription, orderOnly: true, paymentSummary: partialCycle }, width);
   assert.doesNotMatch(restricted, /Partiellement payé|Situation de l’abonnement|data-subscription-status/);
+
+  const intake = {
+    lines: [{ name: "Lavage", unit: "kg", quantity: "2", covered: "2" }],
+    laundry: "0", trips: [{ kind: "pickup", included: true }], lots: [],
+  };
+  const current = (totalAmount: number, amount: number) => generateSubscriberReceiptHTML({
+    ...base, subscription, paymentSummary: noPayment, order: { ...base.order, intake, totalAmount },
+    settlements: amount ? [{ method: "Cash", amount }] : [],
+  }, width);
+  for (const html of [receipt(noPayment), receipt(partialCycle), receipt(paid), restricted, current(0, 0)]) {
+    assert.doesNotMatch(html, /Entièrement couvert|Aucun supplément à payer|Services pris en charge|coverage covered|Supplément à payer/);
+    assert.match(html, /Services du dépôt/);
+  }
+  assert.match(current(0, 0), /Inclus au dépôt/);
+  assert.match(current(1500, 500), /Supplément à payer<\/strong><span>1[\s\u202f]?000,00 FCFA/);
+  assert.match(current(1500, 1500), /Commande soldée/);
+  assert.match(current(1500, 1500), /Aucun versement/);
+  const legacyExtra = generateSubscriberReceiptHTML({
+    ...base, subscription, coverage: { ...base.coverage, extraAmount: 1500 },
+  }, width);
+  assert.match(legacyExtra, /Supplément à payer<\/strong><span>1[\s\u202f]?500,00 FCFA/);
+  const bothCancelled = generateSubscriberReceiptHTML({
+    ...base, subscription, order: { ...base.order, status: "cancelled" },
+  }, width);
+  assert.match(bothCancelled, /COMMANDE ANNULÉE/);
+  assert.doesNotMatch(bothCancelled, /Entièrement couvert|Supplément à payer|Commande soldée/);
 }
 
 const covered = generateSubscriberReceiptHTML(base);
