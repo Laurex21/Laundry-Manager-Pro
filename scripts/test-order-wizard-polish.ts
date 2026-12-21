@@ -5,7 +5,7 @@ const orders = fs.readFileSync("client/src/pages/orders.tsx", "utf8");
 const picker = fs.readFileSync("client/src/components/garment-color-picker.tsx", "utf8");
 const schema = fs.readFileSync("shared/schema.ts", "utf8");
 const routes = fs.readFileSync("shared/routes.ts", "utf8");
-const storage = fs.readFileSync("server/storage.ts", "utf8");
+const storage = fs.readFileSync("server/lib/order-creation.ts", "utf8");
 
 assert.match(orders, /DialogClose asChild/);
 assert.match(orders, /customer-outstanding-alert/);

@@ -28,8 +28,30 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   const kgRate = usageRate(plan.includedWeightKg, subscription.remainingKg);
   const piecesRate = usageRate(plan.includedPieces, subscription.remainingPieces);
   const ordersRate = usageRate(plan.maxOrders, subscription.remainingOrders);
-  const garmentRows = garments.map((garment: any) => `<tr><td>${esc(garment.itemName)}${garment.color ? ` · ${esc(garment.color)}` : ""}</td><td class="qty">${esc(garment.quantity)}</td></tr>`).join("");
-  const serviceRows = items.map((item: any) => `<tr><td>${esc(item.serviceName)}</td><td class="qty">${esc(item.quantity)}</td></tr>`).join("");
+  const intake = order.intake as import("@shared/order-intake").IntakeSnapshot | undefined;
+  const garmentRows = garments.map((g:any,i:number)=>{
+    const lot = intake?.lines.find(l=>l.serviceId===intake.lots[i]);
+    const desc=[g.itemName,lot&&lot.name+" · kg",g.color,g.textileReserve].filter(Boolean).join(" · ");
+    return `<tr><td>${esc(desc)}</td><td class="qty">${esc(g.quantity)}</td></tr>`;
+  }).join("");
+  const serviceRows = intake?intake.lines.map(l=>{
+    const unit=l.unit==="kg"?" kg":"";
+    const details=[l.name,Number(l.covered)===Number(l.quantity)?"Inclus":Number(l.covered)>0?number(l.covered)+unit+" inclus":"Hors forfait",l.minimumApplied?"Minimum appliqué":"",l.express?"Express":""].filter(Boolean).join(" · ");
+    return `<tr><td>${esc(details)}</td><td class="qty">${number(l.quantity)}${unit}</td></tr>`;
+  }).join(""):items.map((item:any)=>`<tr><td>${esc(item.serviceName)}</td><td class="qty">${esc(item.quantity)}</td></tr>`).join("");
+  const paid = (data.settlements??[]).reduce((n:number,p:any)=>n+Number(p.amount),0);
+  const rowLine=(title:string,amount:string)=>`<div class="billing-row"><span>${esc(title)}</span><strong>${esc(amount)}</strong></div>`;
+  const orderSummary = intake && !cancelled ? `<section class="section"><h2 class="section-title">Règlement de la commande</h2>
+    <div class="billing" style="grid-template-columns:1fr">
+      ${rowLine("Prestations hors forfait",money(intake.laundry))}
+      ${Number(order.discountAmount)>0?rowLine("Remise","− "+money(order.discountAmount)):""}
+      ${intake.trips.map(t=>rowLine([t.kind==="pickup"?"Ramassage":"Livraison",t.day,t.mode==="zone"?t.zone:"Tarif manuel"].join(" · "),t.included?"Inclus":money(t.amount))).join("")}
+      ${rowLine("Total de la commande",money(order.totalAmount))}
+      ${(data.settlements??[]).map((p:any)=>rowLine(p.method==="Client Credit"?"Avoir utilisé":"Versement · "+(p.method==="Cash"?"Espèces":p.method),money(p.amount))).join("")}
+    </div>
+    ${intake.lots.some(v=>v!=null)?"<p>Inventaire au kg sans supplément"+(plan.includedPieces?" · Vêtements décomptés du quota de pièces":"")+"</p>":""}
+    ${!data.orderOnly&&intake.note?"<p>"+esc(intake.note)+"</p>":""}
+  </section>`:"";
   const rateRows = [
     kgRate == null ? "" : `<div>Kg : ${number(Number(plan.includedWeightKg) - Number(subscription.remainingKg || 0))}/${number(plan.includedWeightKg)} (${number(kgRate)} %)</div>`,
     piecesRate == null ? "" : `<div>Pièces : ${number(Number(plan.includedPieces) - Number(subscription.remainingPieces || 0))}/${number(plan.includedPieces)} (${number(piecesRate)} %)</div>`,
@@ -38,8 +60,10 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   const qr = !data.orderOnly && card?.qrCode
     ? `<img src="${esc(card.qrCode)}" alt="QR membre" width="60" height="60" style="display:block;margin:6px auto;background:#fff;padding:3px">`
     : "";
-  const extraAmount = Number(coverage.extraAmount || 0);
-  const coverageStatus = extraAmount > 0
+  const extraAmount = intake ? Math.max(0,Number(order.totalAmount)-paid) : Number(coverage.extraAmount || 0);
+  const coverageStatus = intake && !data.settlements ? "" : intake && extraAmount===0 && (paid>0||Number(order.discountAmount)>0)
+    ? `<section class="coverage covered"><strong>Commande soldée</strong><span>0 FCFA</span></section>`
+    : extraAmount > 0
     ? `<section class="coverage extra"><strong>Supplément à payer</strong><span>${money(extraAmount)}</span></section>`
     : `<section class="coverage covered"><strong>✓ Entièrement couvert par votre abonnement</strong><span>Aucun supplément à payer</span></section>`;
   const applicableRates = [kgRate, piecesRate, ordersRate].filter((rate): rate is number => rate != null);
@@ -66,6 +90,8 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   return `<!doctype html><html><head><meta charset="utf-8"><title>Reçu membre #${receiptNumber}</title><style>
   *{box-sizing:border-box}body{margin:0;background:${thermal ? "#fff" : "#f3f4f6"};font-family:Arial,sans-serif;color:#171717}main{width:${width};max-width:100%;margin:auto;background:#fff;padding:${thermal ? "4mm" : "14mm"};font-size:${thermal ? "9px" : "14px"}}
   header{padding:${thermal ? "8px 0" : "20px"};background:${thermal ? "#fff" : esc(settings?.receiptHeaderColor || "#8f1014")};color:${thermal ? "#000" : "#fff"};text-align:center;border-bottom:${thermal ? "1px dashed #000" : "0"}}h1{margin:6px 0}.member-badge{font-weight:800;letter-spacing:.04em}.customer{padding:12px 0;border-bottom:1px solid #ddd}.section{padding:12px 0;border-bottom:1px solid #ddd}.section-title{margin:0 0 8px;font-size:.9em;letter-spacing:.04em;text-transform:uppercase;color:${thermal ? "#000" : "#8f1014"}}table{width:100%;border-collapse:collapse}th,td{padding:4px 0;text-align:left}th{font-size:.82em;color:#555}.qty{text-align:center;width:52px}.billing{display:grid;grid-template-columns:${thermal ? "1fr" : "1fr auto"};gap:${thermal ? "4px" : "10px"};align-items:center}.billing-row{display:flex;justify-content:space-between;gap:8px}.payment-status{display:inline-block;padding:${thermal ? "0" : "4px 9px"};border-radius:999px;font-weight:800}.payment-status.paid{color:#166534;background:${thermal ? "transparent" : "#dcfce7"}}.payment-status.partial,.payment-status.pending{color:#92400e;background:${thermal ? "transparent" : "#fef3c7"}}.payment-status.unpaid{color:#991b1b;background:${thermal ? "transparent" : "#fee2e2"}}.coverage{display:flex;flex-direction:${thermal ? "column" : "row"};justify-content:space-between;gap:4px;margin:12px 0;padding:12px;border:1px solid;border-radius:${thermal ? "0" : "8px"}}.coverage span{font-size:.9em}.covered{border-color:${thermal ? "#000" : "#86c995"};background:${thermal ? "#fff" : "#f0fdf4"};color:${thermal ? "#000" : "#166534"}}.extra{border-color:#f59e0b;background:${thermal ? "#fff" : "#fffbeb"};color:#92400e}.usage{font-size:1.35em;font-weight:800}.usage-warning{margin-top:8px;padding:${thermal ? "3px 0" : "8px"};color:#991b1b;font-weight:800;background:${thermal ? "transparent" : "#fee2e2"}}.progress{height:6px;margin:8px 0;background:#e5e7eb;border-radius:999px;overflow:hidden}.progress span{display:block;height:100%;background:${primaryRate >= 100 ? "#dc2626" : "#15803d"};width:${progressRate}%}.stats{display:grid;grid-template-columns:${thermal ? "1fr" : "repeat(3,1fr)"};gap:8px}.stat{padding:${thermal ? "3px 0" : "10px"};text-align:${thermal ? "left" : "center"};border:${thermal ? "0" : "1px solid #e5e7eb"};border-radius:6px}.stat strong{display:block;font-size:1.15em}footer{text-align:center;border-top:1px dashed #999;padding-top:10px;margin-top:12px}
+  tr,.coverage,.billing,.billing-row,.stat{break-inside:avoid}td,.billing-row span,p{overflow-wrap:anywhere}.billing-row strong{flex-shrink:0}.qty{white-space:nowrap}
+  @media print{@page{margin:${thermal?"0":"8mm"}}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{max-width:100%}${thermal?"":"main{padding:0;font-size:12px}.section,header{padding:6px 0}td,th{padding:3px}.billing{gap:4px}"}}
   </style></head><body>
   <main>
   <header>
@@ -74,12 +100,12 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   ${cancelled ? cancellationBanner("fr", thermal) : ""}
   <section class="customer"><strong>${esc(customer.name)}</strong><br>${esc(customer.phone)}</section>
   ${data.orderOnly || cancelled ? "" : `<section class="section"><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div><div class="billing-row"><span>Solde restant</span><strong>${money(paymentDue)}</strong></div><div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
-  <section class="section"><h2 class="section-title">Services pris en charge</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
+  <section class="section"><h2 class="section-title">${intake&&Number(intake.laundry)>0?"Services du dépôt":"Services pris en charge"}</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
   ${garmentRows ? `<section class="section"><h2 class="section-title">Vêtements enregistrés</h2><table><thead><tr><th>Article</th><th class="qty">Pièces</th></tr></thead><tbody>${garmentRows}</tbody></table></section>` : ""}
-  ${cancelled ? "" : coverageStatus}
+  ${orderSummary}${cancelled ? "" : coverageStatus}
   <section class="section"><h2 class="section-title">Cette commande</h2><div class="usage">${number(coverage.piecesConsumed)} pièces${Number(coverage.kgConsumed || 0) > 0 ? ` · ${number(coverage.kgConsumed)} kg` : ""}</div></section>
   ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Utilisation cumulée</h2>${thermal ? "" : `<div class="progress"><span></span></div>`}<div>Niveau le plus élevé : ${number(primaryRate)} %</div><div style="margin-top:7px">${rateRows || "Non applicable"}</div>${usageWarning}</section>`}
-  ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Solde de votre abonnement</h2><div class="stats"><div class="stat"><strong>${subscription.remainingPieces ?? "—"}</strong>pièces restantes</div><div class="stat"><strong>${subscription.remainingOrders ?? "—"}</strong>commandes restantes</div><div class="stat"><strong>${esc(subscription.renewalDate || subscription.expiryDate)}</strong>renouvellement</div></div></section>`}
+  ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Solde de votre abonnement</h2><div class="stats">${subscription.remainingKg!=null?`<div class="stat"><strong>${number(subscription.remainingKg)} kg</strong>poids restant</div>`:""}<div class="stat"><strong>${subscription.remainingPieces ?? "—"}</strong>pièces restantes</div><div class="stat"><strong>${subscription.remainingOrders ?? "—"}</strong>commandes restantes</div><div class="stat"><strong>${esc(subscription.renewalDate || subscription.expiryDate)}</strong>renouvellement</div></div></section>`}
   <footer style="text-align:center;border-top:1px dashed #999;padding-top:10px">Merci d’être un membre fidèle.<br>À très bientôt.<br>${esc(settings?.receiptFooterNote || "")}${businessQr(settings, thermal)}</footer></main></body></html>`;
 }
 

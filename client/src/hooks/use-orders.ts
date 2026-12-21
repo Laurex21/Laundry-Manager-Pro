@@ -1,3 +1,4 @@
+import i18n from "i18next";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { useTranslation } from "react-i18next";
 import { accessCopy, failureKind, requireOk } from "@/lib/access-feedback";
@@ -59,7 +60,7 @@ export function useCreateOrder() {
       recordOnboardingAction("order");
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
       void invalidateFinancialQueries(queryClient);
-      toast({ title: "Success", description: "Order created successfully" });
+      toast({ title: i18n.t("intake_saved") });
     },
     onError: (error) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });

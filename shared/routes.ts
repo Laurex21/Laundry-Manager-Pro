@@ -26,7 +26,9 @@ export const errorSchemas = {
 };
 
 // Input schema for creating an order with items
+import { intakeSchema } from "./order-intake";
 export const createOrderWithItemsSchema = z.object({
+  intake: intakeSchema.optional(),
   customerId: z.number(),
   status: z.string().default("pending"),
   paymentStatus: z.string().default("unpaid"),
@@ -39,11 +41,13 @@ export const createOrderWithItemsSchema = z.object({
   advancePaymentMethod: z.string().optional().default("Cash"),
   items: z.array(z.object({
     serviceId: z.number().min(1, "Please select a service"),
+    express: z.boolean().optional(),
     quantity: z.union([z.string(), z.number()]).transform(String).refine((value) => /^[0-9]+(?:[.,][0-9]{1,6})?$/.test(value) && Number(value.replace(",", ".")) > 0, "Quantity must be greater than 0"),
   })),
   garmentItems: z.array(z.object({
     itemName: z.string(),
-    quantity: z.number(),
+    lot: z.number().int().nonnegative().optional(),
+    quantity: z.number().int().positive(),
     color: z.string().trim().max(40).optional().nullable(),
     textileReserve: z.string().trim().max(500).optional().nullable(),
   })).optional().default([]),

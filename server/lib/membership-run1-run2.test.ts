@@ -43,7 +43,7 @@ assert.match(ordersPage, /message\.receiptTitle/);
 assert.doesNotMatch(ordersPage, /catch \{\}/);
 assert.match(server, /status >= 500 \? "Internal Server Error"/);
 
-assert.match(routes, /const garments = await db\.select\(\{ itemName: garmentItems\.itemName, quantity: garmentItems\.quantity, color: garmentItems\.color \}\)/);
+assert.match(routes, /const garments = await db\.select\(\{ itemName: garmentItems\.itemName, quantity: garmentItems\.quantity, color: garmentItems\.color, textileReserve:garmentItems\.textileReserve \}\)/);
 assert.match(routes, /orderNumber/);
 assert.match(routes, /kgConsumed: Number\(row\.transaction\.kgConsumed/);
 assert.match(routes, /piecesConsumed: Number\(row\.transaction\.piecesConsumed/);

@@ -5,8 +5,8 @@ const source = fs.readFileSync(path.resolve("client/src/pages/orders.tsx"), "utf
 
 const required = [
   "const [submitExplicitlyRequested, setSubmitExplicitlyRequested] = useState(false)",
-  "if (wizardStep !== 5 || !submitExplicitlyRequested) return",
-  "if (wizardStep !== 5 || !submitExplicitlyRequested)",
+  "if (wizardStep !== 3 || !submitExplicitlyRequested) return",
+  "if (wizardStep !== 3 || !submitExplicitlyRequested)",
   "event.key === \"Enter\"",
   "onClick={() => setSubmitExplicitlyRequested(true)}",
 ];
@@ -17,7 +17,7 @@ for (const marker of required) {
   }
 }
 
-if (!source.includes('wizardStep < 5 ? <Button type="button"')) {
+if (!source.includes('wizardStep < 3 ? <Button type="button"')) {
   throw new Error("Next must remain a non-submit button");
 }
 

@@ -1,3 +1,4 @@
+import { linePrice, type IntakeSnapshot } from "@shared/order-intake";
 import type { PoolClient } from "pg";
 import { pool } from "../db";
 import { createOrderReference } from "./order-reference";
@@ -23,7 +24,7 @@ export type ControlledOrderEditInput = {
   discountPct: number;
   reason: string;
   items: Array<{ serviceId: number; quantity: string | number }>;
-  garments: Array<{ itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }>;
+  garments: Array<{ itemName: string; quantity: number; color?: string | null; textileReserve?: string | null; lot?:number }>;
 };
 
 async function dependencies(client: PoolClient, orderId: number) {
@@ -166,7 +167,7 @@ export async function editOrderControlled(
 
     const serviceIds = [...new Set(input.items.map((item) => item.serviceId))];
     const servicesResult = await client.query(
-      `SELECT sv.id, sv.price, sv.unit, sv.site_id
+      `SELECT sv.id, sv.price, sv.unit, sv.site_id, sv.name, sv.minimum_charge
        FROM services sv JOIN sites s ON s.id = sv.site_id
        WHERE sv.id = ANY($1::int[])
          AND s.organisation_id = $2
@@ -198,7 +199,23 @@ export async function editOrderControlled(
       }
       return { ...item, quantity };
     });
-    const subtotal = normalizedItems.reduce(
+    const intake: IntakeSnapshot|undefined=order.intake;
+    if(intake){
+      if(serviceIds.length!==normalizedItems.length)throw new OrderCorrectionError("Combine duplicate services");
+      intake.lines=normalizedItems.map(item=>{
+        const saved=intake.lines.find(l=>l.serviceId===item.serviceId);
+        const current=servicesResult.rows.find(s=>Number(s.id)===item.serviceId)!;
+        const line=linePrice({quantity:item.quantity,express:saved?.express,service:{
+          id:item.serviceId,name:saved?.name??current.name,unit:saved?.unit??current.unit,price:prices.get(item.serviceId)!,
+          minimumCharge:saved?saved.minimum:current.minimum_charge,expressAvailable:!!saved?.express,expressSurcharge:saved?.surcharge??null,
+        }});
+        return {...line,due:line.total,covered:"0"};
+      });
+      intake.lots=input.garments.map(g=>g.lot??null);
+      intake.laundry=addDecimals(...intake.lines.map(l=>l.total));
+      for(const t of intake.trips)if(t.kind==="delivery"&&input.pickupDate)t.day=input.pickupDate.toISOString().slice(0,10);
+    }
+    const subtotal = intake?.laundry ?? normalizedItems.reduce(
       (sum, item) => addDecimals(sum, multiplyDecimal(prices.get(item.serviceId) ?? "0", item.quantity)),
       "0",
     );
@@ -223,6 +240,7 @@ export async function editOrderControlled(
        WHERE id = $1`,
       [orderId, input.customerId, input.entryDate, input.pickupDate, subtotal, discountPct, discountAmount, totalAmount, input.reason],
     );
+    if(intake)await client.query("UPDATE orders SET intake=$2 WHERE id=$1",[orderId,intake]);
     await client.query(`DELETE FROM order_items WHERE order_id = $1`, [orderId]);
     for (const item of normalizedItems) {
       await client.query(
@@ -296,6 +314,7 @@ export async function createCorrectedOrderCopy(
       ],
     );
     const newOrderId = Number(copyResult.rows[0].id);
+    if(order.intake)await client.query("UPDATE orders SET intake=$2 WHERE id=$1",[newOrderId,order.intake]);
     const site = await client.query("SELECT name FROM sites WHERE id = $1", [siteId]);
     const newReference = createOrderReference(newOrderId, site.rows[0]?.name ?? "XP", new Date(copyResult.rows[0].created_at));
     await client.query("UPDATE orders SET order_reference = $2 WHERE id = $1", [newOrderId, newReference]);

@@ -7,7 +7,7 @@ import { db } from "../db";
 import { isAuthenticated } from "../replit_integrations/auth";
 import { users } from "@shared/models/auth";
 import {
-  businessSettings, customerSubscriptions, customers, garmentItems, membershipCards, orders, orderItems, organisations, services, sites,
+  businessSettings, customerSubscriptions, customers, garmentItems, membershipCards, orders, orderItems, organisations, services, sites, payments as orderPayments,
   loyaltyProgram, membershipSubscriptionPayments, subscriptionPlans, subscriptionPlanServices, subscriptionTransactions,
 } from "@shared/schema";
 import { generateSubscriberReceiptHTML, generateSubscriberThermalReceiptHTML, generateSubscriptionPaymentReceiptHTML } from "./subscription-receipt";
@@ -89,7 +89,7 @@ async function subscriptionInScope(subscriptionId: number, organisationId: numbe
   return !!row;
 }
 
-async function requirePlanManager(req: any, res: any, organisationId: number): Promise<boolean> {
+export async function requirePlanManager(req: any, res: any, organisationId: number): Promise<boolean> {
   const [org] = await db.select({ ownerId: organisations.ownerId }).from(organisations).where(eq(organisations.id, organisationId)).limit(1);
   if (org?.ownerId === req.userId) return true;
   const allowedSites = Array.isArray(req.authorizedSiteIds) ? req.authorizedSiteIds : [];
@@ -462,7 +462,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const serviceIds = (await db.select({ serviceId: subscriptionPlanServices.serviceId }).from(subscriptionPlanServices).innerJoin(subscriptionPlans, and(eq(subscriptionPlanServices.subscriptionPlanId, subscriptionPlans.id), eq(subscriptionPlans.organisationId, organisationId))).where(eq(subscriptionPlanServices.subscriptionPlanId, row.plan.id))).map(x=>x.serviceId);
     const expired = new Date(`${row.subscription.expiryDate}T23:59:59Z`) < new Date();
     const effectiveStatus = row.subscription.status === "active" && expired ? "expired" : row.subscription.status;
-    res.json({ ...row.subscription, status: effectiveStatus, planName: row.plan.name, serviceIds, benefits: { pickupIncluded: row.plan.pickupIncluded, deliveryIncluded: row.plan.deliveryIncluded, expressIncluded: row.plan.expressIncluded, priorityQueue: row.plan.priorityQueue, discountPercentage: row.plan.discountPercentage } });
+    res.json({ ...row.subscription, status: effectiveStatus, planName: row.plan.name, serviceIds, benefits: { overagePricePerKg: row.plan.overagePricePerKg, overagePricePerPiece: row.plan.overagePricePerPiece, pickupIncluded: row.plan.pickupIncluded, deliveryIncluded: row.plan.deliveryIncluded, expressIncluded: row.plan.expressIncluded, priorityQueue: row.plan.priorityQueue, discountPercentage: row.plan.discountPercentage } });
   });
 
   app.get("/api/customers/:id/subscription/active", isAuthenticated, async (req: any, res) => {
@@ -471,7 +471,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const [row] = await db.select({ subscription: customerSubscriptions, plan: subscriptionPlans }).from(customerSubscriptions).innerJoin(subscriptionPlans, and(eq(customerSubscriptions.subscriptionPlanId, subscriptionPlans.id), eq(subscriptionPlans.organisationId, organisationId))).where(and(eq(customerSubscriptions.organisationId, organisationId), eq(customerSubscriptions.customerId, customerId), eq(customerSubscriptions.status, "active"))).orderBy(desc(customerSubscriptions.createdAt)).limit(1);
     if (!row || new Date(`${row.subscription.expiryDate}T23:59:59Z`) < new Date()) return res.json(null);
     const serviceIds = (await db.select({ serviceId: subscriptionPlanServices.serviceId }).from(subscriptionPlanServices).innerJoin(subscriptionPlans, and(eq(subscriptionPlanServices.subscriptionPlanId, subscriptionPlans.id), eq(subscriptionPlans.organisationId, organisationId))).where(eq(subscriptionPlanServices.subscriptionPlanId, row.plan.id))).map(x=>x.serviceId);
-    res.json({ ...row.subscription, planName: row.plan.name, serviceIds, benefits: { pickupIncluded: row.plan.pickupIncluded, deliveryIncluded: row.plan.deliveryIncluded, expressIncluded: row.plan.expressIncluded, priorityQueue: row.plan.priorityQueue, discountPercentage: row.plan.discountPercentage } });
+    res.json({ ...row.subscription, planName: row.plan.name, serviceIds, benefits: { overagePricePerKg: row.plan.overagePricePerKg, overagePricePerPiece: row.plan.overagePricePerPiece, pickupIncluded: row.plan.pickupIncluded, deliveryIncluded: row.plan.deliveryIncluded, expressIncluded: row.plan.expressIncluded, priorityQueue: row.plan.priorityQueue, discountPercentage: row.plan.discountPercentage } });
   });
 
   app.post("/api/subscriptions/calculate-coverage", isAuthenticated, subscriptionWriteLimiter, async (req: any, res) => {
@@ -516,17 +516,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
       throw error;
     }
     if (applied.status !== 200) return res.status(applied.status).json({ message: applied.message });
-    const usageTrigger = applied.coverage.plan.includedWeightKg != null
-      ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingKg ?? 0), Number(applied.subscription.remainingKg ?? 0), Number(applied.coverage.plan.includedWeightKg))
-      : applied.coverage.plan.includedPieces != null
-        ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingPieces ?? 0), Number(applied.subscription.remainingPieces ?? 0), Number(applied.coverage.plan.includedPieces))
-        : applied.coverage.plan.maxOrders != null
-          ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingOrders ?? 0), Number(applied.subscription.remainingOrders ?? 0), Number(applied.coverage.plan.maxOrders))
-          : null;
-    if (usageTrigger) {
-      await createPendingSubscriptionNotification(input.customerSubscriptionId, organisationId, usageTrigger).catch((error) => console.error("[Subscriptions] Usage notification failed", error));
-    }
-    invalidateSubscriptionDashboard(organisationId);
+    await notifyIntakeUsage(organisationId, applied);
     const { subscription: _s, plan: _p, order: _o, ...result } = applied.coverage; res.json({ subscription: applied.subscription, coverage: result });
   });
 
@@ -549,7 +539,9 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     if (!row.subscription || !row.plan) return res.status(403).json({ message: "Subscription unavailable" });
     const { siteId } = row;
     const items = await db.select({ serviceName: services.name, quantity: orderItems.quantity, unitPrice: orderItems.priceAtOrder }).from(orderItems).innerJoin(services, eq(orderItems.serviceId, services.id)).innerJoin(sites, and(eq(services.siteId, sites.id), eq(sites.organisationId, organisationId))).where(eq(orderItems.orderId, orderId));
-    const garments = await db.select({ itemName: garmentItems.itemName, quantity: garmentItems.quantity, color: garmentItems.color }).from(garmentItems).where(eq(garmentItems.orderId, orderId));
+    const garments = await db.select({ itemName: garmentItems.itemName, quantity: garmentItems.quantity, color: garmentItems.color, textileReserve:garmentItems.textileReserve }).from(garmentItems).where(eq(garmentItems.orderId, orderId)).orderBy(garmentItems.id);
+    const settlements = row.order.intake && (!req.customTeamSite || permits(req.teamProfile,"payments"))
+      ? await db.select({amount:orderPayments.amount,method:orderPayments.method}).from(orderPayments).where(eq(orderPayments.orderId,orderId)) : null;
     const siteOrders = await db.select({ id: orders.id }).from(orders).where(eq(orders.siteId, siteId)).orderBy(asc(orders.createdAt), asc(orders.id));
     const siteOrderIndex = siteOrders.findIndex((siteOrder) => siteOrder.id === orderId);
     const order = { ...row.order, orderNumber: row.order.orderReference ?? (siteOrderIndex >= 0 ? siteOrderIndex + 1 : row.order.id) };
@@ -581,7 +573,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const coverage = { coveredAmount: Number(row.transaction.amountCovered ?? 0), extraAmount: Number(row.transaction.extraAmountCharged ?? 0), savingsAchieved: Number(row.transaction.amountCovered ?? 0), kgConsumed: Number(row.transaction.kgConsumed ?? 0), piecesConsumed: Number(row.transaction.piecesConsumed ?? 0) };
     const format = z.enum(["a4", "thermal58", "thermal80"]).catch("a4").parse(req.query.format);
     const customer = req.customTeamSite && !permits(req.teamProfile, "customers") ? { name: row.customer.name } : row.customer;
-    const data = { ...row, customer, orderOnly: !!req.customTeamSite, order, items, garments, settings: standardSaasSettings(settings ?? {}, await effectivePlanSlug(req, org?.ownerId)), coverage, paymentSummary };
+    const data = { ...row, customer, orderOnly: !!req.customTeamSite, order, items, garments, settlements, settings: standardSaasSettings(settings ?? {}, await effectivePlanSlug(req, org?.ownerId)), coverage, paymentSummary };
     const html = format === "thermal58" ? generateSubscriberThermalReceiptHTML(data, 58) : format === "thermal80" ? generateSubscriberThermalReceiptHTML(data, 80) : generateSubscriberReceiptHTML(data);
     res.type("html").send(html);
   });
@@ -932,4 +924,21 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const [card] = await db.select({ card: membershipCards, membershipNumber: customerSubscriptions.membershipNumber, status: customerSubscriptions.status }).from(membershipCards).innerJoin(customerSubscriptions, eq(membershipCards.customerSubscriptionId, customerSubscriptions.id)).where(and(eq(customerSubscriptions.customerId, customerId), eq(customerSubscriptions.organisationId, organisationId))).orderBy(desc(membershipCards.createdAt)).limit(1);
     if (!card) return res.status(404).json({ message: "Membership card not found" }); res.json(card);
   });
+}
+
+export async function notifyIntakeUsage(organisationId: number, applied: {
+  subscription: typeof customerSubscriptions.$inferSelect;
+  coverage: { subscription: typeof customerSubscriptions.$inferSelect; plan: typeof subscriptionPlans.$inferSelect };
+}) {
+    const usageTrigger = applied.coverage.plan.includedWeightKg != null
+      ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingKg ?? 0), Number(applied.subscription.remainingKg ?? 0), Number(applied.coverage.plan.includedWeightKg))
+      : applied.coverage.plan.includedPieces != null
+        ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingPieces ?? 0), Number(applied.subscription.remainingPieces ?? 0), Number(applied.coverage.plan.includedPieces))
+        : applied.coverage.plan.maxOrders != null
+          ? usageThresholdCrossed(Number(applied.coverage.subscription.remainingOrders ?? 0), Number(applied.subscription.remainingOrders ?? 0), Number(applied.coverage.plan.maxOrders))
+          : null;
+    if (usageTrigger) {
+      await createPendingSubscriptionNotification(applied.subscription.id, organisationId, usageTrigger).catch((error) => console.error("[Subscriptions] Usage notification failed", error));
+    }
+    invalidateSubscriptionDashboard(organisationId);
 }
