@@ -1,3 +1,5 @@
+import { Initials, useOrderLabels, useOrderAccess } from "@/components/order-workspace";
+import { ArrowLeft, Smartphone } from "lucide-react";
 import { FinancialRefresh } from "@/components/financial-refresh";
 import { financialRefresh } from "@/lib/financial-queries";
 import { clientTimeZoneHeaders } from "@/lib/queryClient";
@@ -23,7 +25,7 @@ import { orderDisplayId } from "@/lib/order-display";
 import { paymentDateWithRegistrationTime } from "@/lib/payment-date";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
-import { useSearch } from "wouter";
+import { Link, useSearch } from "wouter";
 import {
   Ban,
   CreditCard,
@@ -73,7 +75,7 @@ function todayInputDate() {
   return local.toISOString().slice(0, 10);
 }
 
-const NON_PAYABLE_ORDER_STATUSES = new Set(["cancelled", "cancellation_requested"]);
+const NON_PAYABLE_ORDER_STATUSES = new Set(["cancelled", "canceled", "cancellation_requested"]);
 
 type LedgerPayment = {
   id: number;
@@ -364,6 +366,9 @@ function PaymentLedger() {
 export default function Payments() {
   const { data: allOrders, isLoading: ordersLoading, isFetching: refreshingOrders, isError: ordersFailed } = useOrders();
   const { currentSite, allSites, planSlug, canWrite } = useAuth();
+
+  const label=useOrderLabels();
+  const access=useOrderAccess();
   const canRecord = canWrite("payments");
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
@@ -411,7 +416,7 @@ export default function Payments() {
   useEffect(() => {
     if (!canRecord || !requestedOrderId || refreshingOrders || ordersFailed || !allOrders || requestedOrderId === handledOrder.current) return;
     handledOrder.current = requestedOrderId;
-    const target = allOrders.find(o => o.id === requestedOrderId && o.siteId === currentSite?.id);
+    const target = allOrders.find(o => o.id === requestedOrderId && (!currentSite || o.siteId === currentSite.id));
     if (target && target.paymentStatus !== "paid" && !NON_PAYABLE_ORDER_STATUSES.has(target.status)) {
       setUnavailable(false);
       setSelectedOrderId(target.id);
@@ -479,6 +484,24 @@ export default function Payments() {
   const amountReceived = Math.max(0, Number(amount) || 0);
   const surplus = Math.max(0, amountReceived - remainingAfterCredit);
 
+
+  // Follow the refreshed balance and credits only until the cashier types a custom amount.
+  const [autoFill,setAutoFill]=useState(true);
+  const canCollect=!!selectedOrder&&access(selectedOrder).charge;
+  const orderLink="/orders/"+selectedOrderId;
+  useEffect(()=>{
+    if(!selectedOrderId||!canCollect||!orderPayments||checkingPayments||paymentsFailed||!autoFill)return;
+    setAmount(remainingAfterCredit>0?remainingAfterCredit.toFixed(2):"");
+  },[selectedOrderId,canCollect,orderPayments,checkingPayments,paymentsFailed,autoFill,remainingAfterCredit]);
+  useEffect(()=>{
+    setReference("");
+    setMethod("Cash");
+    setCreditToApply("0");
+    setAmount("");
+    setAutoFill(true);
+    setShowSurplusConfirmation(false);
+  },[selectedOrderId]);
+  const lastOrder=allOrders?.find(o=>o.id===successPayment?.orderId);
   const handleSelectOrder = useCallback((orderId: number) => {
     setUnavailable(false);
     setSelectedOrderId(orderId);
@@ -495,7 +518,7 @@ export default function Payments() {
   }, [amount, t]);
 
   function recordPayment(disposition: "return" | "credit") {
-    if (!orderPayments || checkingPayments || paymentsFailed || !selectedOrderId || !selectedOrder || NON_PAYABLE_ORDER_STATUSES.has(selectedOrder.status) || amountError || !paymentDate) return;
+    if (!canCollect || !remainingBalance || ordersFailed || refreshingOrders || !orderPayments || checkingPayments || paymentsFailed || !selectedOrderId || !selectedOrder || NON_PAYABLE_ORDER_STATUSES.has(selectedOrder.status) || amountError || !paymentDate) return;
     if (amountReceived <= 0 && appliedCredit <= 0) return;
     if (paymentSubmissionLock.current || isPending) return;
     paymentSubmissionLock.current = true;
@@ -662,13 +685,11 @@ export default function Payments() {
     ];
   }, [remainingAfterCredit, t]);
 
+
   return (
-    <div className="space-y-6 page-fade-in" data-testid="payments-page-redesign">
-      <div className="rounded-2xl border border-primary/10 bg-card p-5 shadow-sm">
-        <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary"><Wallet className="h-4 w-4" aria-hidden="true" />{t("payments")}</div>
-        <h1 className="text-2xl font-display font-bold leading-tight text-[#082D5B]">{t("payments")}</h1>
-        <p className="text-muted-foreground text-sm mt-0.5">{t("payments_subtitle")}</p>
-      </div>
+    <div className="xp-space xp-payments" data-testid="payments-page-redesign">
+      {selectedOrder&&view==="register"&&<Link className="xp-back" href={orderLink}><ArrowLeft size={16}/>{t("order_number",{id:orderDisplayId(selectedOrder)})}</Link>}
+      <div className="xp-title"><h1>{view==="register"?label("Encaissement","Collect payment","Recebimento"):t("payments")}</h1>
       <div className="grid grid-cols-2 rounded-xl border border-primary/10 bg-card p-1.5 shadow-sm">
         <Button disabled={!canRecord} data-testid="onboarding-register-payment" className="min-w-0 px-2 sm:px-4" variant={view === "register" ? "default" : "ghost"} onClick={() => setView("register")}>
           <span className="sm:hidden">{t("collect_payment_short")}</span><span className="hidden sm:inline">{t("register_payment")}</span>
@@ -677,6 +698,7 @@ export default function Payments() {
           <span className="sm:hidden">{t("history_short")}</span><span className="hidden sm:inline">{t("payment_history")}</span>
         </Button>
       </div>
+</div>
       {!canRecord || view === "history" ? <PaymentLedger key={currentSite?.id ?? "all"} /> : <>
 
       {unavailable && <p role="status" className="rounded-xl border bg-muted p-3">{t("desk_unavailable")}</p>}
@@ -691,7 +713,7 @@ export default function Payments() {
               {t("payment_recorded_success")}
             </p>
             <p className="text-green-700 dark:text-green-400 text-xs mt-0.5">
-              {symbol}{successPayment.amount} {t("paid_for_order")} #{successPayment.orderNumber} {t("via")} {t(successPayment.method, { defaultValue: successPayment.method })}.{" "}
+              {formatMoney(Number(successPayment.amount)+Number(successPayment.creditApplied||0))} {t("paid_for_order")} #{successPayment.orderNumber} {Number(successPayment.amount)>0&&<>{t("via")} {t(successPayment.method, { defaultValue: successPayment.method })}</>}{" "}
               <Badge
                 variant="outline"
                 className={
@@ -703,6 +725,9 @@ export default function Payments() {
                 {successPayment.newStatus === "paid" ? t("fully_paid") : t("partially_paid")}
               </Badge>
             </p>
+            {Number(successPayment.creditApplied)>0&&<p>{t("credit_applied")} · {formatMoney(successPayment.creditApplied)}</p>}
+            {Number(successPayment.changeReturned)>0&&<p>{label("Monnaie à rendre","Change due","Troco")} · {formatMoney(successPayment.changeReturned)}</p>}
+            {Number(successPayment.creditAdded)>0&&<p>{label("Avoir ajouté","Credit added","Crédito adicionado")} · {formatMoney(successPayment.creditAdded)}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <ReceiptDownloadMenu
@@ -722,21 +747,19 @@ export default function Payments() {
               <Printer className="w-3.5 h-3.5" />
               {receiptLoading ? t("preparing") : t("print_thermal_receipt")}
             </Button>
+
+            <Button variant="outline" asChild size="sm"><Link href={"/orders/"+successPayment.orderId+"?panel=invoice"}>{label("Facture","Invoice","Fatura")}</Link></Button>
+            {lastOrder&&access(lastOrder).deliver&&<Button asChild size="sm"><Link href={"/orders/"+successPayment.orderId+"?panel=handover"}>{label("Remise","Hand over","Entrega")}</Link></Button>}
           </div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-start">
-        {paymentsFailed && <p role="alert" className="text-destructive lg:col-span-3">{t("financial_refresh_failed")}</p>}
-        {/* Payment form - 2/3 */}
-        <div className={`${requestedOrderId && selectedOrder ? "order-first" : "order-2"} overflow-hidden rounded-2xl border border-primary/10 bg-card shadow-sm lg:order-1 lg:col-span-2`}>
-          <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-[#082D5B] text-white">
-            <CreditCard className="w-4 h-4 text-violet-200" />
-            <span className="font-semibold text-sm">{t("register_payment")}</span>
-          </div>
 
-          <form onSubmit={handleSubmit} className="p-4 space-y-5">
-            {/* Order selector - shown when no order selected */}
+      <div className={selectedOrder?"xp-stack":"grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-start"}>
+        {paymentsFailed && <p role="alert" className="text-destructive lg:col-span-3">{t("financial_refresh_failed")}</p>}
+
+        <div className={selectedOrder?"":"order-2 lg:order-1 lg:col-span-2"}>
+          <form onSubmit={handleSubmit} className={selectedOrder?"xp-columns":"xp-person"}>
             {!selectedOrder && (
               <div className="grid min-h-40 place-items-center rounded-xl border border-dashed border-primary/15 bg-muted/15 p-6 text-center">
                 <div className="max-w-sm space-y-2">
@@ -755,55 +778,55 @@ export default function Payments() {
               </div>
             )}
 
-            {selectedOrder && (
-              <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-muted/40 border border-border">
-                <div>
-                  <p className="text-sm font-semibold">
-                    {t("order_number", { id: orderDisplayId(selectedOrder) })}
-                    {(selectedOrder as any)?.customer?.name && (
-                      <span className="font-normal text-muted-foreground"> - {(selectedOrder as any).customer.name}</span>
-                    )}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {t("status")}: <span>{selectedOrder.paymentStatus === "partial" ? t("partial") : selectedOrder.paymentStatus === "unpaid" ? t("unpaid") : t("paid")}</span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
-                  onClick={() => { setSelectedOrderId(null); setAmount(""); setCreditToApply("0"); }}
-                >
-                  {t("change")}
-                </button>
-              </div>
-            )}
 
-            {selectedOrder && (
-              <>
-                <div className="grid grid-cols-3 gap-px bg-border rounded-md overflow-hidden border border-border">
-                  <div className="bg-background px-3 py-2.5 text-center">
-                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("order_total")}</p>
-                    <p className="font-mono font-bold text-base mt-0.5" data-testid="text-order-total">
-                      {formatMoney(totalAmount)}
-                    </p>
+            {selectedOrder&&<>
+              <section className="xp-person xp-fields space-y-5">
+                <h2 className="flex gap-2 items-center"><Banknote className="text-primary" size={20}/>{t("register_payment")}</h2>
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    {t("amount")}
+                  </label>
+                  <div className="flex gap-2">
+                    <div className="flex flex-1 rounded-md border border-input overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0">
+                      <span className="flex items-center px-3 bg-muted text-muted-foreground text-sm font-medium border-r border-input whitespace-nowrap select-none">
+                        {symbol}
+                      </span>
+                      <Input
+                        inputMode="decimal" type="number" aria-label={t("amount")}
+                        step="0.01"
+                        min="0"
+                        placeholder={remainingAfterCredit.toFixed(2)}
+                        value={amount}
+                        onChange={(e) => {setAutoFill(false);setAmount(e.target.value)}}
+                        className={`border-0 rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 font-mono flex-1 ${amountError ? "border-destructive" : ""}`}
+                        data-testid="input-amount"
+                      />
+                    </div>
                   </div>
-                  <div className="bg-background px-3 py-2.5 text-center">
-                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("amount_paid")}</p>
-                    <p className="font-mono font-bold text-base mt-0.5 text-green-600 dark:text-green-400" data-testid="text-amount-paid">
-                      {formatMoney(totalPaid)}
-                    </p>
-                  </div>
-                  <div className="bg-background px-3 py-2.5 text-center">
-                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{t("remaining")}</p>
-                    <p className="font-mono font-bold text-base mt-0.5 text-orange-600 dark:text-orange-400" data-testid="text-remaining-balance">
-                      {formatMoney(remainingBalance)}
-                    </p>
-                  </div>
+                  {remainingBalance > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {presets.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {setAutoFill(false);setAmount(p.value)}}
+                          className={`flex-1 min-h-10 px-2 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                            amount === p.value
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "border-border bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {amountError && <p className="text-xs text-destructive">{amountError}</p>}
                 </div>
 
                 {availableCredit > 0 && (
                   <div
-                    className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+                    className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20"
                     role="status"
                     aria-live="polite"
                     data-testid="customer-credit-panel"
@@ -844,48 +867,6 @@ export default function Payments() {
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                    {t("amount")}
-                  </label>
-                  <div className="flex gap-2">
-                    <div className="flex flex-1 rounded-md border border-input overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0">
-                      <span className="flex items-center px-3 bg-muted text-muted-foreground text-sm font-medium border-r border-input whitespace-nowrap select-none">
-                        {symbol}
-                      </span>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder={remainingAfterCredit.toFixed(2)}
-                        value={amount}
-                        onChange={(e) => setAmount(e.target.value)}
-                        className={`border-0 rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 font-mono flex-1 ${amountError ? "border-destructive" : ""}`}
-                        data-testid="input-amount"
-                      />
-                    </div>
-                  </div>
-                  {remainingBalance > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {presets.map((p) => (
-                        <button
-                          key={p.label}
-                          type="button"
-                          onClick={() => setAmount(p.value)}
-                          className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
-                            amount === p.value
-                              ? "bg-primary text-primary-foreground border-primary"
-                              : "border-border bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {amountError && <p className="text-xs text-destructive">{amountError}</p>}
-                </div>
-
                 {appliedCredit > 0 && (
                   <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
                     <div className="flex justify-between"><span>{t("credit_applied")}</span><strong>-{formatMoney(appliedCredit)}</strong></div>
@@ -893,6 +874,12 @@ export default function Payments() {
                   </div>
                 )}
 
+
+                <div className="xp-methods">
+                  {["Cash","MTN Mobile Money","Orange Money"].map(v=><button type="button" aria-pressed={method===v} key={v} onClick={()=>{setMethod(v);setReference("")}}>
+                    {v==="Cash"?<Banknote size={18}/>:<Smartphone size={18}/>}{v==="MTN Mobile Money"?"MTN MoMo":t(v,{defaultValue:v})}
+                  </button>)}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
@@ -953,10 +940,33 @@ export default function Payments() {
                   </div>
                 )}
 
+
+              </section>
+              <aside className="xp-stack xp-payment-summary">
+                <div className="xp-person">
+                  <div className="flex gap-3 items-center">
+                    <Initials name={selectedOrder.customer?.name}/>
+                    <div className="flex-1"><h2>{selectedOrder.customer?.name}</h2><p>{selectedOrder.customer?.phone} · #{orderDisplayId(selectedOrder)}</p></div>
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
+                  onClick={() => { setOrderSearch("");setSelectedOrderId(null); setAmount(""); setCreditToApply("0"); }}
+                >
+                  {t("change")}
+                </button>
+              </div>
+
+                  <div className="xp-pair"><span>{t("order_total")}</span><b data-testid="text-order-total">{formatMoney(totalAmount)}</b></div>
+                  <div className="xp-pair"><span>{label("Déjà versé","Paid","Pago")}</span><b data-testid="text-already-paid">{orderPayments?formatMoney(totalPaid):"—"}</b></div>
+                  <div className="xp-due"><span>{label("Solde initial","Balance","Saldo inicial")}</span><strong data-testid="text-remaining-balance">{orderPayments?formatMoney(remainingBalance):"—"}</strong></div>
+                  <div className="xp-pair" aria-live="polite"><span>{label("Solde après paiement","Balance after payment","Saldo após pagamento")}</span><b className="text-emerald-600">{orderPayments?formatMoney(Math.max(0,remainingAfterCredit-amountReceived)):"—"}</b></div>
+                  {surplus>0&&<div className="xp-warning">{label("Excédent","Surplus","Excedente")} · {formatMoney(surplus)}</div>}
+                  {!canCollect&&<p role="alert">{t("desk_unavailable")}</p>}
+                  <div className="xp-cta">
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={!orderPayments || checkingPayments || paymentsFailed || isPending || (amountReceived <= 0 && appliedCredit <= 0) || !paymentDate || !!amountError}
+                  disabled={!canCollect || !remainingBalance || ordersFailed || refreshingOrders || !orderPayments || checkingPayments || paymentsFailed || isPending || (amountReceived <= 0 && appliedCredit <= 0) || !paymentDate || !!amountError}
                   data-testid="button-submit-payment"
                 >
                   {isPending
@@ -964,6 +974,8 @@ export default function Payments() {
                     : `${t("record_payment_of")} ${formatMoney(Math.min(amountReceived, remainingAfterCredit) + appliedCredit)}`}
                 </Button>
 
+                  </div>
+                </div>
                 <AlertDialog open={showSurplusConfirmation} onOpenChange={setShowSurplusConfirmation}>
                   <AlertDialogContent
                     className="w-[calc(100%_-_2rem)] max-w-xl overflow-hidden"
@@ -1026,18 +1038,17 @@ export default function Payments() {
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
-
                 {orderPayments && orderPayments.length > 0 && (
-                  <div className="pt-2 border-t border-border space-y-1.5">
+                  <div className="xp-person space-y-1.5">
                     <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                       {t("payment_history_title")}
                     </p>
                     {orderPayments.map((p: any) => (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between px-3 py-2 rounded-md bg-muted/30 text-xs"
+                        className="flex flex-wrap items-center justify-between px-3 py-2 rounded-md bg-muted/30 text-xs"
                       >
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Banknote className="w-3.5 h-3.5 text-muted-foreground" />
                           <span className="text-muted-foreground">{t(p.method, { defaultValue: p.method })}</span>
                           {p.reference && (
@@ -1046,24 +1057,28 @@ export default function Payments() {
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
                           <span className="font-mono font-medium text-green-600 dark:text-green-400">
                             {formatMoney(p.amount)}
                           </span>
-                          <span className="text-muted-foreground flex items-center gap-1">
+                          <span className="text-muted-foreground flex flex-wrap items-center gap-1">
                             <Calendar className="w-3 h-3" />
                             {format(new Date(p.date), "MMM d", { locale: dateLocaleFor(i18n.language) })}
                           </span>
+                          <Link className="text-primary underline" href={orderLink+"?panel=receipts"}>{t("receipt_short")}</Link>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
+
+              </aside>
               </>
-            )}
+            }
           </form>
         </div>
 
+        {!selectedOrder&&<>
         {/* Unpaid queue - 1/3 */}
         <div className="order-1 overflow-hidden rounded-2xl border border-primary/10 bg-card shadow-sm lg:order-2">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-[#082D5B] text-white">
@@ -1146,6 +1161,8 @@ export default function Payments() {
             )}
           </div>
         </div>
+
+        </>}
       </div></>}
     </div>
   );

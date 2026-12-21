@@ -106,6 +106,9 @@ export function projectTeamOrder(order: any, profile: TeamProfile) {
     createdByEmployee: employee(order.createdByEmployee),
     payments: permits(profile, "payments") ? order.payments?.map((p: any) => ({ ...p, collectedByEmployee: employee(p.collectedByEmployee) })) : [],
     intake: !order.intake || permits(profile, "customers") ? order.intake : { ...order.intake, note: "", trips: order.intake.trips.map((t:any)=>({...t,address:"",memo:"",driver:""})) },
+    hasComplaint: permits(profile, "qualityOperations") ? order.hasComplaint : undefined,
+    hasMembership: permits(profile, "memberships") ? order.hasMembership : undefined,
+    paidToDate: permits(profile, "payments") ? order.paidToDate : undefined,
     paymentsRestricted: !permits(profile, "payments"),
     corrections: [],
   };

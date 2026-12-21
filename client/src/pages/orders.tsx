@@ -1,3 +1,7 @@
+import { Clock3, ClockAlert, SlidersHorizontal, Store, PackageCheck } from "lucide-react";
+import { Initials, MoreActions, useOrderAccess, useOrderLabels } from "@/components/order-workspace";
+import { outstanding, quantities } from "@/lib/order-workspace";
+import { addDays, startOfWeek, endOfWeek } from "date-fns";
 import { MembershipEnrollment, useCanEnroll, type EnrollmentResult } from "@/components/membership-enrollment";
 import type { MemberTerms } from "@shared/order-intake";
 import { TransportFields, useTransportRates, type Logistics } from "@/components/transport-rates";
@@ -22,9 +26,9 @@ import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { localizedZodResolver as zodResolver } from "@/lib/validation";
 import { createOrderWithItemsSchema } from "@shared/routes";
 import { insertCustomerSchema, type Service } from "@shared/schema";
-import { PRODUCTION_STAGE_KEYS, normalizeProductionStatus } from "@shared/production-workflow";
+import { PRODUCTION_STAGE_KEYS, normalizeProductionStatus, isMachineStage } from "@shared/production-workflow";
 import { z } from "zod";
-import { Link, useSearch } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
 import { generateDepositReceipt } from "@/lib/receipt";
@@ -44,7 +48,6 @@ import {
   MessageCircle,
   Eye,
   Star,
-  CalendarDays,
   ChevronLeft,
   Save,
   X,
@@ -59,7 +62,6 @@ import {
   DialogClose,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   Form,
@@ -99,7 +101,7 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
 import { format } from "date-fns";
@@ -111,19 +113,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { queryClient } from "@/lib/queryClient";
 import {
   addDecimals,
-  compareDecimals,
   formatExactDecimal,
   formatExactMoney,
   isIntegerDecimal,
-  multiplyDecimal,
   normalizeDecimalInput,
 } from "@shared/exact-decimal";
 
 type CreateOrderFormValues = z.infer<typeof createOrderWithItemsSchema>;
 type CreateOrderFormInput = z.input<typeof createOrderWithItemsSchema>;
 
-const ACTIVE_STATUSES = new Set(["pending", "received", "sorting", "washing", "drying", "ironing", "packaging", "stain_treatment"]);
-const PIPELINE_STATUSES = new Set(["received", "washing", "ready", "delivered"]);
+const ACTIVE_STATUSES = new Set(["processing","pending", "received", "sorting", "washing", "drying", "ironing", "packaging", "stain_treatment"]);
+const PIPELINE_STATUSES = new Set<string>(PRODUCTION_STAGE_KEYS);
 const ORDER_PIPELINE = PRODUCTION_STAGE_KEYS;
 const STATUS_SELECT_COLORS: Record<string, string> = {
   received: "border-yellow-200 bg-yellow-100 text-yellow-700 dark:border-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
@@ -136,7 +136,7 @@ const STATUS_SELECT_COLORS: Record<string, string> = {
   ready: "border-indigo-200 bg-indigo-100 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400",
   delivered: "border-green-200 bg-green-100 text-green-700 dark:border-green-800 dark:bg-green-900/30 dark:text-green-400",
 };
-type OrderStatusFilter = "late" | "all" | "active" | "ready" | "unpaid" | "received" | "washing" | "delivered";
+type OrderStatusFilter = "rework" | "complaints" | "cancelled" | "cancellation_requested" | typeof PRODUCTION_STAGE_KEYS[number] | "late" | "all" | "active" | "ready" | "unpaid" | "received" | "washing" | "delivered";
 type OrderPeriodFilter = "all" | "today" | "week" | "month";
 
 function dashboardOrderFilters(): { status: OrderStatusFilter; period: OrderPeriodFilter; discounted: boolean } {
@@ -346,8 +346,18 @@ function buildOrderConfirmationWhatsAppMessage({
 }
 
 export default function Orders() {
-  const { data: orders, isLoading } = useOrders();
-  const { currentSite, allSites, switchSite, isOwner, planSlug, canWrite } = useAuth() as any;
+  const { data: orders, isLoading, isError: listFailed, refetch } = useOrders();
+  const { currentSite, allSites, switchSite, isOwner, userRole, planSlug, canWrite, canAccess } = useAuth() as any;
+  const label = useOrderLabels();
+  const access = useOrderAccess();
+  const [showFilters,setShowFilters]=useState(false);
+  const [kind,setKind]=useState("");
+  const [member,setMember]=useState("");
+  const [deadline,setDeadline]=useState("");
+  const kindNames:Record<string,string> = {mixed:label("Mixte","Mixed","Misto"),kg:label("Au kg","By weight","Por kg"),piece:label("À la pièce","Per item","Por peça")};
+  const displayDate=(raw:string,time=false)=>!raw||Number.isNaN(Date.parse(raw))?"—":new Intl.DateTimeFormat(i18n.language, {
+    day:"numeric",month:"short",...(time&&raw.length>10?{hour:"2-digit",minute:"2-digit"}:{})
+  }).format(new Date(raw.length===10?raw+"T12:00:00":raw));
   const [search, setSearch] = useState("");
   const [savedDraft, setSavedDraft] = useState<any | null>(null);
   const query = useSearch();
@@ -361,6 +371,7 @@ export default function Orders() {
   const drafts = new URLSearchParams(query).get("draft") === "true" && canWrite("orders");
   const [draftLoading, setDraftLoading] = useState(true);
   useEffect(() => {
+    setMember(""); setKind(""); setDeadline("");
     setStatusFilter(initialDashboardFilters.status);
     setPeriodFilter(initialDashboardFilters.period);
     setDiscountedOnly(initialDashboardFilters.discounted);
@@ -370,12 +381,13 @@ export default function Orders() {
   const { getSymbol } = useCurrency();
   const { openWhatsApp } = useWhatsAppLauncher();
   const symbol = getSymbol();
-  const formatListMoney = (value: unknown) => `${Number(value || 0).toLocaleString(i18n.language, { maximumFractionDigits: 2 })} ${symbol}`;
+  const formatListMoney = (total: string | number) => formatExactMoney(total, symbol, i18n.language);
   const { data: settings } = useSettingsQuery<any>({ queryKey: ["/api/settings", planSlug] });
   const [createdOrder, setCreatedOrder] = useState<any | null>(null);
   const { toast } = useToast();
   const [notifyingCustomer, setNotifyingCustomer] = useState(false);
-  const correctionOrderId = Number(new URLSearchParams(window.location.search).get("correct"));
+  const correctionOrderId = (isOwner || userRole==="manager") && canWrite("orders")
+    ? Number(new URLSearchParams(window.location.search).get("correct")) : 0;
   const {
     data: correctionOrder,
     error: correctionOrderError,
@@ -451,10 +463,28 @@ export default function Orders() {
   const filteredOrders = useMemo(() => {
     if (!orders) return [];
     let result = orders;
+    if(kind) result=result.filter(o=>quantities(o).kind===kind);
+    if(member) result=result.filter(o=>Boolean(o.hasMembership||o.intake?.member)===(member==="yes"));
+    if(deadline) {
+      const base=new Date(dueDay+"T12:00:00");
+      const tomorrow=format(addDays(base,1),"yyyy-MM-dd");
+      const monday=format(startOfWeek(base,{weekStartsOn:1}),"yyyy-MM-dd");
+      const sunday=format(endOfWeek(base,{weekStartsOn:1}),"yyyy-MM-dd");
+      result=result.filter(o=>{
+        if(!o.pickupDate)return false;
+        const d=String(o.pickupDate).length===10?String(o.pickupDate):format(new Date(o.pickupDate),"yyyy-MM-dd");
+        return deadline==="week"?d>=monday&&d<=sunday:deadline==="past"?d<dueDay:d===(deadline==="today"?dueDay:tomorrow);
+      });
+    }
+    if(statusFilter==="rework")result=result.filter(o=>o.hasReturnedItems&&!["cancelled","cancellation_requested","delivered"].includes(o.status));
+    if(statusFilter==="complaints")result=result.filter(o=>o.hasComplaint);
+    if(statusFilter==="cancelled"||statusFilter==="cancellation_requested")result=result.filter(o=>o.status===statusFilter||(statusFilter==="cancelled"&&o.status==="canceled"));
     if (search) {
-      const q = search.toLowerCase();
+      const q = search.trim().toLowerCase();
+      const phone = q.replace(/[^0-9]/g,"").replace(/^(?:00)?237/,"");
       result = result.filter((o: any) =>
         o.id.toString().includes(q) ||
+        (phone && String(o.customer?.phone??"").replace(/[^0-9]/g,"").includes(phone)) ||
         String(orderDisplayLabel(o)).toLowerCase().includes(q) ||
         (o.customer?.name || "").toLowerCase().includes(q)
       );
@@ -464,7 +494,7 @@ export default function Orders() {
     if (statusFilter === "unpaid") result = result.filter(isUnpaid);
     if (statusFilter === "late") result = result.filter(o => isOverdue(o, dueDay, dayStart));
     if (PIPELINE_STATUSES.has(statusFilter) && statusFilter !== "ready") {
-      result = result.filter((o: any) => o.status === statusFilter);
+      result = result.filter((o: any) => normalizeProductionStatus(o.status) === statusFilter);
     }
     if (discountedOnly) {
       result = result.filter((o: any) => Number(o.discountAmount ?? o.discount ?? 0) > 0);
@@ -484,46 +514,33 @@ export default function Orders() {
       }
       result = result.filter((o: any) => {
         const entryDate = new Date(o.entryDate || o.createdAt || 0);
-        return o.status !== "cancelled" && entryDate >= start && entryDate <= now;
+        return (statusFilter === "cancelled" || o.status !== "cancelled") && entryDate >= start && entryDate <= now;
       });
     }
     return result;
-  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart]);
+  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart,kind,member,deadline]);
 
-  const chips: { key: OrderStatusFilter; labelKey: string; count: number; color: string }[] = [
-    { key: "all",    labelKey: "all",           count: summary.total,  color: "bg-muted text-foreground" },
-    { key: "active", labelKey: "orders_active", count: summary.active, color: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300" },
-    { key: "ready",  labelKey: "orders_ready",  count: summary.ready,  color: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300" },
-    { key: "unpaid", labelKey: "orders_unpaid", count: summary.unpaid, color: "bg-orange-50 text-orange-700 dark:bg-orange-950 dark:text-orange-300" },
-  ];
+  const [visibleCount,setVisibleCount]=useState(40);
+  useEffect(()=>{
+    setVisibleCount(40);
+  },[currentSite?.id,search,statusFilter,periodFilter,discountedOnly,kind,member,deadline]);
+
+  const extraCount=[periodFilter!=="all",discountedOnly,kind,member,deadline].filter(Boolean).length;
+  const metrics = [
+    {key:"active",name:label("En cours","In progress","Em curso"),count:summary.active,icon:Clock3},
+    {key:"ready",name:label("Prêtes","Ready","Prontos"),count:summary.ready,icon:PackageCheck},
+    {key:"late",name:label("En retard","Overdue","Atrasados"),count:orders?.filter(o=>isOverdue(o,dueDay,dayStart)).length??0,icon:ClockAlert},
+    {key:"unpaid",name:label("Impayées","Unpaid","Em aberto"),count:summary.unpaid,icon:Wallet},
+  ].filter(m=>m.key!=="unpaid"||canAccess("payments")) as {key:OrderStatusFilter;name:string;count:number;icon:typeof Clock3}[];
   const emptySiteMessage = currentSite?.name
     ? t("no_orders_for_site", "Aucune commande trouvée pour le site {{site}}.", { site: currentSite.name })
     : t("no_orders_found");
   const canViewAllSites = isOwner && currentSite && allSites?.length > 1;
-  if (initialDashboardFilters.status === "late") {
-    chips.push({key:"late", labelKey:"owner_late_filter", count:orders?.filter(o=>isOverdue(o,dueDay,dayStart)).length ?? 0, color:"bg-red-50 text-red-700"});
-  }
-  if (PIPELINE_STATUSES.has(statusFilter) && !chips.some((chip) => chip.key === statusFilter)) {
-    chips.push({
-      key: statusFilter,
-      labelKey: `stage_${statusFilter}`,
-      count: orders?.filter((order: any) => order.status === statusFilter).length || 0,
-      color: "bg-primary/10 text-primary",
-    });
-  }
-
   return (
-    <div className="space-y-6 page-fade-in" data-testid="orders-page-redesign">
-      {/* Header */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-primary/10 bg-card p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary">
-            <Shirt className="h-4 w-4" aria-hidden="true" />
-            {t("orders")}
-          </div>
-          <h1 className="text-2xl font-display font-bold text-[#082D5B] sm:text-3xl">{t('orders')}</h1>
-          <p className="text-muted-foreground mt-0.5 text-sm">{t("orders_subtitle")}</p>
-        </div>
+    <div className="xp-space page-fade-in" data-testid="orders-page-redesign">
+      <div className="xp-title">
+        <div><h1>{t("orders")}</h1><p>{new Intl.DateTimeFormat(i18n.language,{dateStyle:"full"}).format(new Date())} · {currentSite?.name||t("all_sites")}</p></div>
+        {canWrite("orders")&&<Button className="rounded-xl" data-testid="onboarding-new-order" onClick={()=>setOpen(true)}><Plus size={16}/>{t('new_order')}</Button>}
         <Dialog open={open && canWrite("orders")} onOpenChange={(next) => { setOpen(next); if (!next && correctionOrderId) window.history.replaceState({}, "", "/orders"); }}>
           <DialogContent data-testid="new-order-dialog" className="inset-0 top-0 left-0 h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 gap-3 overflow-x-hidden overflow-y-auto overscroll-contain border-0 bg-[#F8FAFC] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[94dvh] sm:w-full sm:max-w-[700px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6 sm:[scrollbar-gutter:stable] content-start lg:h-[calc(100dvh-1.5rem)] lg:max-h-none lg:max-w-[1080px] lg:gap-2 lg:overflow-y-auto lg:px-5 lg:py-3">
             <DialogHeader className="sticky top-0 z-20 -mx-2 rounded-xl border border-primary/10 bg-background/95 px-4 py-3 shadow-sm backdrop-blur-sm lg:mb-1">
@@ -609,226 +626,110 @@ export default function Orders() {
         </DialogContent>
       </Dialog>
 
-      {/* Summary chips */}
-      <div className="rounded-2xl border border-primary/10 bg-card p-3 shadow-sm" data-testid="onboarding-order-status">
-        <div className="flex flex-wrap gap-2">
-        {chips.map(chip => (
-          <button
-            key={chip.key}
-            onClick={() => setStatusFilter(chip.key)}
-            className={cn(
-              "inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all",
-              statusFilter === chip.key
-                ? "border-primary ring-1 ring-primary/30 shadow-sm"
-                : "border-transparent hover:border-border",
-              chip.color
-            )}
-          >
-            {t(chip.labelKey)}
-            <span className={cn(
-              "inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold",
-              statusFilter === chip.key ? "bg-primary/15 text-primary" : "bg-black/10 dark:bg-white/10"
-            )}>
-              {chip.count}
-            </span>
+      <div className="xp-metrics">
+        {metrics.map(({key, name, count, icon: Icon}) => (
+          <button key={key} className={"xp-metric xp-" + key} aria-pressed={statusFilter===key} onClick={()=>setStatusFilter(statusFilter===key?"all":key)}>
+            <span><Icon aria-hidden="true"/></span><div>{name}<strong>{count}</strong></div><ChevronRight/>
           </button>
         ))}
-        {periodFilter !== "all" && (
-          <button
-            type="button"
-            onClick={() => setPeriodFilter("all")}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            aria-label={t("clear_period_filter")}
-            data-testid="button-clear-dashboard-period"
-          >
-            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-            {periodFilter === "today" ? t("today") : periodFilter === "week" ? t("this_week") : t("this_month")}
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-        {discountedOnly && (
-          <button
-            type="button"
-            onClick={() => setDiscountedOnly(false)}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-primary bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            aria-label={`${t("clear_filter")}: ${t("discounts")}`}
-            data-testid="button-clear-discount-filter"
-          >
-            {t("discounts")}
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-        </div>
       </div>
-
-      {/* Operations toolbar */}
-      <div className="flex flex-col gap-2 rounded-2xl border border-primary/10 bg-card p-3 shadow-sm sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            placeholder={t('search_orders')}
-            className="h-10 rounded-xl border-primary/15 bg-background pl-9 text-sm"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      <section className="xp-list" data-testid="onboarding-order-status">
+        <div className="xp-filters">
+          <label className="xp-search"><Search size={17}/><input aria-label={t("search_orders")} value={search} onChange={e=>setSearch(e.target.value)} placeholder={label("Nom, téléphone ou n° de commande","Name, phone or order number","Nome, telefone ou nº do pedido")}/></label>
+          <select aria-label={t("status")} value={statusFilter} onChange={e=>setStatusFilter(e.target.value as OrderStatusFilter)}>
+            <option value="all">{t("all")}</option>
+            {metrics.map(m=><option key={m.key} value={m.key}>{m.name}</option>)}
+            {ORDER_PIPELINE.filter(k=>k!=="ready").map(k=><option key={k} value={k}>{t("stage_"+k)}</option>)}
+            <option value="cancelled">{t("cancelled")}</option>
+            <option value="cancellation_requested">{t("cancellation_requested")}</option>
+            <option value="rework">{label("Reprises","Rework","Retrabalho")}</option>
+            {canAccess("qualityOperations")&&<option value="complaints">{label("Réclamations","Complaints","Reclamações")}</option>}
+          </select>
+          <Button variant="outline" onClick={()=>setShowFilters(v=>!v)} aria-expanded={showFilters}><SlidersHorizontal size={16}/>{label("Filtres","Filters","Filtros")}{extraCount>0?" · "+extraCount:""}</Button>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button disabled={!canWrite("orders")} size="sm" className="h-10 rounded-xl px-4 shadow-sm shadow-primary/20 transition-all hover:-translate-y-px" data-testid="onboarding-new-order">
-              <Plus className="w-3.5 h-3.5 mr-1.5" /> {t('new_order')}
-            </Button>
-          </DialogTrigger>
-        </Dialog>
-      </div>
-
-      {/* Desktop table */}
-      <Card className="hidden overflow-hidden rounded-2xl border-primary/10 shadow-sm md:block">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="border-b border-[#082D5B]/10 bg-[#082D5B] text-xs font-semibold uppercase tracking-wide text-white">
-              <tr>
-                <th className="px-3 py-2.5">{t("order_id_col")}</th>
-                <th className="px-3 py-2.5">{t('customers')}</th>
-                <th className="px-3 py-2.5">{t('date')}</th>
-                <th className="px-3 py-2.5">{t('status')}</th>
-                <th className="px-3 py-2.5">{t('payment')}</th>
-                <th className="px-3 py-2.5 text-right">{t('amount')}</th>
-                <th className="px-2 py-2.5 w-8"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">{t("loading_orders")}</td>
-                </tr>
-              ) : filteredOrders.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-3 py-14 text-center">
-                    <div className="flex flex-col items-center gap-3">
-                      <PackageOpen className="w-8 h-8 text-muted-foreground/40" />
-                      <p className="text-muted-foreground text-sm">{emptySiteMessage}</p>
-                      {canViewAllSites && <Button size="sm" variant="outline" onClick={() => switchSite(null)}>{t("view_all_sites", "Voir tous les sites")}</Button>}
-                      {!search && statusFilter === "all" && (
-                        <Dialog open={open} onOpenChange={setOpen}>
-                          <DialogTrigger asChild>
-                            <Button disabled={!canWrite("orders")} size="sm" variant="outline">{t('new_order')}</Button>
-                          </DialogTrigger>
-                        </Dialog>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                filteredOrders.map((order: any) => (
-                  <tr key={order.id} className="group transition-colors hover:bg-primary/[0.035]">
-                    <td className="px-3 py-2.5 font-mono text-xs font-semibold text-muted-foreground">
-                      <OrderIdentity order={order}/>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="font-medium text-foreground leading-tight">{order.customer?.name || t("unknown")}</div>
-                      {order.customer?.phone && (
-                        <div className="text-xs text-muted-foreground mt-0.5">{order.customer.phone}</div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums">
-                      {format(new Date(order.entryDate || order.createdAt), "MMM d, yyyy")}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-1">
-                        <InlineOrderStatus order={order} />
-                        {order.hasReturnedItems && (
-                          <AlertTriangle className="w-3 h-3 text-orange-500 shrink-0" />
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <StatusBadge status={order.paymentStatus} />
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-sm font-semibold tabular-nums">
-                      {formatListMoney(order.totalAmount)}
-                    </td>
-                    <td className="px-2 py-2.5 text-right">
-                      <Link href={`/orders/${order.id}`}>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-primary">
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </Button>
-                      </Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+        {showFilters&&<div className="xp-options">
+          <label>{label("Dépôt","Intake","Entrada")}
+            <select value={periodFilter} onChange={e=>setPeriodFilter(e.target.value as OrderPeriodFilter)}>
+              <option value="all">{t("all")}</option><option value="today">{t("today")}</option><option value="week">{t("this_week")}</option><option value="month">{t("this_month")}</option>
+            </select>
+          </label>
+          <label>{label("Échéance","Due date","Prazo")}<select value={deadline} onChange={e=>setDeadline(e.target.value)}>
+            <option value="">{t("all")}</option><option value="today">{t("today")}</option><option value="tomorrow">{label("Demain","Tomorrow","Amanhã")}</option><option value="past">{label("Avant aujourd’hui","Before today","Antes de hoje")}</option><option value="week">{t("this_week")}</option>
+          </select></label>
+          <label>{label("Service","Service","Serviço")}<select value={kind} onChange={e=>setKind(e.target.value)}>
+            <option value="">{t("all")}</option>{Object.entries(kindNames).map(([k,n])=><option value={k} key={k}>{n}</option>)}
+          </select></label>
+          {canAccess("memberships")&&<label>{label("Abonnement","Membership","Assinatura")}<select value={member} onChange={e=>setMember(e.target.value)}>
+            <option value="">{t("all")}</option><option value="yes">{label("Avec abonnement","Subscriber","Com assinatura")}</option><option value="no">{label("Sans abonnement","Non-subscriber","Sem assinatura")}</option>
+          </select></label>}
+          <label className="flex items-center gap-2"><input type="checkbox" checked={discountedOnly} onChange={e=>setDiscountedOnly(e.target.checked)}/>{t("discounts")}</label>
+        </div>}
+        {(search||extraCount>0||statusFilter!=="all")&&<div className="flex flex-wrap items-center justify-between px-4 pb-2 text-sm">
+          <span>{filteredOrders.length} / {summary.total} </span>
+          {periodFilter!=="all"&&<Button variant="ghost" data-testid="button-clear-dashboard-period" onClick={()=>setPeriodFilter("all")}>{t(periodFilter==="today"?"today":periodFilter==="week"?"this_week":"this_month")} ×</Button>}
+          {discountedOnly&&<Button variant="ghost" data-testid="button-clear-discount-filter" onClick={()=>setDiscountedOnly(false)}>{t("discounts")} ×</Button>}
+          <Button variant="ghost" onClick={()=>{setSearch("");setStatusFilter("all");setDiscountedOnly(false);setPeriodFilter("all");setKind("");setMember("");setDeadline("")}}>{label("Tout effacer","Clear filters","Limpar filtros")}</Button>
+        </div>}
+        <div className="xp-row xp-head">
+          <span>{label("Client / Commande","Customer / Order","Cliente / Pedido")}</span><span>{label("Service","Service","Serviço")}</span>
+          <span>{label("Échéance / Dépôt","Due / Intake","Prazo / Entrada")}</span><span>{t("status")}</span>
+          <span>{canAccess("payments")?label("Solde / Total","Balance / Total","Saldo / Total"):""}</span><span>{t("actions")}</span>
         </div>
-      </Card>
-
-      {/* Mobile cards */}
-      <div className="space-y-3 md:hidden">
-        {isLoading ? (
-          <div className="space-y-2">
-            {[1,2,3].map(i => <div key={i} className="h-20 bg-muted/40 rounded-xl animate-pulse" />)}
-          </div>
-        ) : filteredOrders.length === 0 ? (
-          <div className="flex flex-col items-center gap-4 py-16 border-2 border-dashed border-border rounded-xl text-center">
-            <PackageOpen className="w-10 h-10 text-muted-foreground/40" />
-            <div>
-              <p className="font-medium text-foreground">{emptySiteMessage}</p>
-              {canViewAllSites && <Button size="sm" variant="outline" className="mt-3" onClick={() => switchSite(null)}>{t("view_all_sites", "Voir tous les sites")}</Button>}
-              {!search && statusFilter === "all" && (
-                <p className="text-sm text-muted-foreground mt-1">{t("orders_empty_hint")}</p>
-              )}
+        {isLoading?<p className="p-6 text-center">{t("loading_orders")}</p>:listFailed?<div className="p-6 text-center" role="alert">{t("financial_refresh_failed")} <Button variant="outline" onClick={()=>refetch()}>{label("Réessayer","Retry","Tentar novamente")}</Button></div>:!filteredOrders.length?<div className="grid justify-items-center gap-3 p-8 text-center text-muted-foreground">
+          <PackageOpen size={32}/>{emptySiteMessage}
+          {canViewAllSites&&<Button variant="outline" onClick={()=>switchSite(null)}>{t("view_all_sites")}</Button>}
+          {canWrite("orders")&&<Button onClick={()=>setOpen(true)}>{t("new_order")}</Button>}
+        </div>:filteredOrders.slice(0,visibleCount).map((order:any)=>{
+          const rights=access(order);
+          const due=rights.finance?outstanding(order):null;
+          const link="/orders/"+order.id;
+          const qty=quantities(order);
+          const late=isOverdue(order,dueDay,dayStart);
+          const delivery=order.intake?.trips?.some((trip:any)=>trip.kind==="delivery");
+          const rework=order.hasReturnedItems && rights.process;
+          const charge=!rework&&rights.charge&&due!=null&&Number(due)>0;
+          const agency=allSites?.find((a:any)=>a.id===order.siteId)?.name;
+          return <Card key={order.id} className="xp-row xp-order" data-testid={`card-order-${order.id}`}>
+            <Link href={link} className="xp-client">
+              <Initials name={order.customer?.name}/><div><b>{order.customer?.name||t("unknown")}</b>
+              <small>{order.customer?.phone}</small><div className="xp-id"><OrderIdentity order={order}/>{canAccess("memberships")&&(order.hasMembership||order.intake?.member)&&<span><Star size={12}/>{label("Abonné","Member","Assinante")}</span>}</div></div>
+            </Link>
+            <div className="xp-service">{kindNames[qty.kind]||"—"}<small>{[Number(qty.kg)>0&&formatExactDecimal(qty.kg,i18n.language)+" kg",Number(qty.pieces)>0&&formatExactDecimal(qty.pieces,i18n.language)+" "+label("pce(s)","pcs","un.")].filter(Boolean).join(" + ")}</small></div>
+            <div className={"xp-deadline "+(late?"text-destructive":"")}>
+              {order.pickupDate?displayDate(order.pickupDate,true):"—"}
+              <small>{delivery?<Truck size={14}/>:<Store size={14}/>}{delivery?label("Livraison","Delivery","Entrega"):label("Retrait","Collection","Retirada")}{late&&" · "+label("En retard","Overdue","Atrasado")}</small>
+              <small>{label("Dépôt","Intake","Entrada")} · {displayDate(order.entryDate||order.createdAt)} {!currentSite&&agency}</small>
             </div>
-            {!search && statusFilter === "all" && (
-              <Dialog open={open} onOpenChange={setOpen}>
-                <DialogTrigger asChild>
-                  <Button disabled={!canWrite("orders")} size="sm">
-                    <Plus className="w-4 h-4 mr-1.5" />{t('new_order')}
-                  </Button>
-                </DialogTrigger>
-              </Dialog>
-            )}
-          </div>
-        ) : (
-          filteredOrders.map((order: any) => (
-            <Card key={order.id} className="border-border/50 shadow-sm" data-testid={`card-order-${order.id}`}>
-                <CardContent className="p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    {/* Left: customer + meta */}
-                    <div className="flex-1 min-w-0">
-                      <Link href={`/orders/${order.id}`} className="block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="font-semibold text-foreground truncate text-sm">{order.customer?.name || t("unknown")}</span>
-                          {order.hasReturnedItems && <AlertTriangle className="w-3 h-3 text-orange-500 shrink-0" />}
-                        </div>
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                          <span className="font-mono font-medium"><OrderIdentity order={order}/></span>
-                          <span>·</span>
-                          <span>{format(new Date(order.entryDate || order.createdAt), "MMM d, yyyy")}</span>
-                        </div>
-                      </Link>
-                    </div>
-                    {/* Right: amount + chevron */}
-                    <Link href={`/orders/${order.id}`} className="flex shrink-0 items-center gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-                      <span className="font-mono font-bold text-sm tabular-nums">{formatListMoney(order.totalAmount)}</span>
-                      <ChevronRight className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-                    </Link>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/50 pt-3">
-                    <InlineOrderStatus order={order} mobile />
-                    <StatusBadge status={order.paymentStatus} />
-                  </div>
-                </CardContent>
-              </Card>
-          ))
-        )}
-      </div>
+            <div className="xp-state"><InlineOrderStatus order={order} mobile />
+              {order.hasReturnedItems&&<small className="text-destructive"><AlertTriangle size={14}/>{label("Reprise","Rework","Retrabalho")}</small>}
+              {order.hasComplaint&&canAccess("qualityOperations")&&<small>{label("Réclamation","Complaint","Reclamação")}</small>}
+            </div>
+            <div className="xp-balance">{rights.finance&&<>
+              <strong>{due===null?"—":formatExactMoney(due,symbol,i18n.language)}</strong>
+              {rights.active&&<StatusBadge status={order.paymentStatus}/>}
+              <small>Total {formatListMoney(order.totalAmount)}</small>
+            </>}</div>
+            <div className="xp-row-actions">
+              <Link className="xp-quick" href={charge?"/payments?orderId="+order.id:rework?link+"?panel=garments":rights.deliver?link+"?panel=handover":link}>{charge?label("Encaisser","Collect","Receber"):rework?label("Reprise","Rework","Retrabalho"):rights.deliver?label("Remettre","Hand over","Entregar"):label("Voir la fiche","Details","Detalhes")}</Link>
+              <MoreActions order={order}/>
+            </div>
+          </Card>
+        })}
+        {filteredOrders.length>visibleCount&&<div className="flex justify-center p-3">
+          <Button variant="outline" onClick={()=>setVisibleCount(n=>n+40)}>
+            {label("Afficher plus","Show more","Ver mais")} · {visibleCount} / {filteredOrders.length}
+          </Button>
+        </div>}
+      </section>
+
     </div>
   );
 }
 
 function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boolean }) {
   const { t, i18n } = useTranslation();
-  const { user, canWrite } = useAuth();
+  const { user, canWrite, canAccess, hasFeature } = useAuth();
+  const [, navigate]=useLocation();
   const readOnly = !canWrite("orders") || historicalSite(user, order.siteId);
   const { mutate: updateStatus, isPending } = useUpdateOrderStatus();
   const [confirmationStatus, setConfirmationStatus] = useState<string | null>(null);
@@ -836,9 +737,17 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
   const currentIndex = ORDER_PIPELINE.indexOf(normalizedCurrentStatus as typeof ORDER_PIPELINE[number]);
 
   function requestStatusChange(nextStatus: string) {
-    if (nextStatus === normalizedCurrentStatus) return;
+    if (nextStatus === normalizedCurrentStatus || readOnly) return;
     const nextIndex = ORDER_PIPELINE.indexOf(nextStatus as typeof ORDER_PIPELINE[number]);
     const isBackward = currentIndex >= 0 && nextIndex >= 0 && nextIndex < currentIndex;
+    if (nextStatus === "delivered" && order.status==="ready") {
+      navigate("/orders/"+order.id+"?panel=handover");
+      return;
+    }
+    if (isMachineStage(nextStatus) && canAccess("machines") && canWrite("machines") && hasFeature("machines")) {
+      navigate("/orders/"+order.id+"?panel=stage&target="+nextStatus);
+      return;
+    }
     if (nextStatus === "delivered" || isBackward) {
       setConfirmationStatus(nextStatus);
       return;
@@ -855,8 +764,8 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
   }
 
   const isDelivered = order.status === "delivered";
-  const isCancelled = order.status === "cancelled" || order.status === "cancellation_requested";
-  if (isDelivered || isCancelled) return <StatusBadge status={order.status} />;
+  const isCancelled = order.status === "cancelled" || order.status === "canceled" || order.status === "cancellation_requested";
+  if (isDelivered || isCancelled || readOnly) return <StatusBadge status={order.status} />;
 
   return (
     <>
@@ -864,7 +773,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
         <SelectTrigger
           className={cn(
             "h-9 rounded-full border px-2.5 text-xs font-semibold focus:ring-2 focus:ring-ring",
-            mobile ? "w-[154px]" : "w-[142px]",
+            "max-w-full w-auto rounded-full text-[11px] px-2 gap-1",
             STATUS_SELECT_COLORS[order.status] || "border-border bg-muted text-foreground",
           )}
           title={readOnly ? accessCopy(i18n.language).historical : undefined}
@@ -892,7 +801,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirmationStatus === "delivered"
-                ? order.paymentStatus === "paid"
+                ? order.hasReturnedItems ? t("returns_pending") : order.paymentStatus === "paid"
                   ? t("confirm_delivery_description")
                   : t("confirm_delivery_unpaid_description")
                 : t("confirm_status_change_description", { status: t(`stage_${confirmationStatus}`) })}
@@ -900,7 +809,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isPending}>{t("cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmStatusChange} disabled={isPending}>
+            <AlertDialogAction onClick={confirmStatusChange} disabled={isPending || (confirmationStatus==="delivered" && order.hasReturnedItems)}>
               {isPending ? t("saving") : t("confirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -912,7 +821,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
 
 function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: any) => void; correctionOrder?: any }) {
   const { t, i18n } = useTranslation();
-  const { isOwner, currentSite, allSites, planSlug, canWrite, canAccess } = useAuth();
+  const { currentSite, allSites, planSlug, canWrite, canAccess } = useAuth();
   const { mutate: createOrder, isPending: isOrderPending } = useCreateOrder();
   const { mutate: createCustomer, isPending: isCustomerPending } = useCreateCustomer();
   const { toast } = useToast();

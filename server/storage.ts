@@ -14,7 +14,7 @@ import {
   customers, services, orders, orderItems, payments, expenditures, garmentItems,
   machines, employees, employeeActivities, employeeAttendance, machineUsage,
   plans, subscriptions, orderStatusHistory,
-  orderCorrections,
+  orderCorrections, garmentReturnCases, subscriptionTransactions,
   businessSettings, organisations, sites, siteMembers, siteInvitations,
   type Customer, type InsertCustomer,
   type Service, type InsertService,
@@ -317,6 +317,19 @@ export class DatabaseStorage implements IStorage {
         hasReturnedItems,
       };
     });
+  }
+
+  async getOrderMachineHistory(orderId: number, siteId: number) {
+    return db.select({
+      id: machineUsage.id,
+      name: machines.name,
+      weight: machineUsage.weightProcessed,
+      minutes: machineUsage.cycleDurationMinutes,
+      date: machineUsage.usageDate,
+    }).from(machineUsage)
+      .innerJoin(machines, eq(machines.id, machineUsage.machineId))
+      .where(and(eq(machineUsage.orderId, orderId), eq(machineUsage.siteId, siteId), eq(machines.siteId, siteId)))
+      .orderBy(machineUsage.usageDate);
   }
 
   async getOrder(id: number): Promise<OrderWithDetails | undefined> {
@@ -840,24 +853,40 @@ export class DatabaseStorage implements IStorage {
       : await db.select().from(orders).orderBy(desc(orders.createdAt)));
     const allCustomers = await this.customersForScopedOrders(allOrders);
     const customerMap = new Map(allCustomers.map(c => [c.id, c]));
-    // The order list only needs return-state fields. Keep this projection narrow
-    // so adding optional garment details cannot make the entire list unavailable
-    // while a production schema migration is still pending.
-    const allGarments = await db.select({
-      orderId: garmentItems.orderId,
-      returnedForTreatment: garmentItems.returnedForTreatment,
-      resolvedAt: garmentItems.resolvedAt,
-    }).from(garmentItems);
-    const garmentsByOrder = new Map<number, typeof allGarments>();
-    for (const g of allGarments) {
-      const list = garmentsByOrder.get(g.orderId) || [];
-      list.push(g);
-      garmentsByOrder.set(g.orderId, list);
-    }
+    if (!allOrders.length) return [];
+    // Group each one-to-many relationship separately. Joining payments to
+    // garments or services before summing would multiply partial payments.
+    const scoped = db.select({ id: orders.id }).from(orders).where(siteWhere);
+    const [totals, quantities, returns, members, complaints] = await Promise.all([
+      db.select({
+        id: payments.orderId,
+        paid: sql<string>`sum(${payments.amount})::text`,
+      }).from(payments).where(inArray(payments.orderId, scoped)).groupBy(payments.orderId),
+      db.select({
+        id: orderItems.orderId,
+        kg: sql<string>`coalesce(sum(${orderItems.quantity}) filter (where ${services.unit} = 'kg'), 0)::text`,
+        pieces: sql<string>`coalesce(sum(${orderItems.quantity}) filter (where ${services.unit} is distinct from 'kg'), 0)::text`,
+      }).from(orderItems).leftJoin(services, eq(services.id, orderItems.serviceId))
+        .where(inArray(orderItems.orderId, scoped)).groupBy(orderItems.orderId),
+      db.selectDistinct({ id: garmentItems.orderId }).from(garmentItems)
+        .where(and(inArray(garmentItems.orderId, scoped), eq(garmentItems.returnedForTreatment, true), isNull(garmentItems.resolvedAt))),
+      db.selectDistinct({ id: subscriptionTransactions.orderId }).from(subscriptionTransactions)
+        .where(inArray(subscriptionTransactions.orderId, scoped)),
+      db.selectDistinct({ id: garmentReturnCases.orderId }).from(garmentReturnCases)
+        .where(inArray(garmentReturnCases.orderId, scoped)),
+    ]);
+    const memberIds = new Set(members.map(row => row.id));
+    const complaintIds = new Set(complaints.map(row => row.id));
+    const paid = new Map(totals.map(row => [row.id, row.paid]));
+    const units = new Map(quantities.map(row => [row.id, { kg: row.kg, pieces: row.pieces }]));
+    const pending = new Set(returns.map(row => row.id));
     return allOrders.map(order => {
-      const orderGarments = garmentsByOrder.get(order.id) || [];
-      const hasReturnedItems = orderGarments.some(g => g.returnedForTreatment && !g.resolvedAt);
-      return { ...order, customer: customerMap.get(order.customerId) || null, hasReturnedItems };
+      return {
+        ...order, customer: customerMap.get(order.customerId) || null,
+        hasMembership: order.intake?.member || memberIds.has(order.id), hasComplaint: complaintIds.has(order.id),
+        hasReturnedItems: pending.has(order.id), serviceQuantities: units.get(order.id),
+        paidToDate: paid.get(order.id) ?? "0",
+      };
     });
   }
 
