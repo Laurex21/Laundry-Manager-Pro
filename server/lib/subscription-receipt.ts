@@ -1,3 +1,5 @@
+import { currentCycleFinancials, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
+import { currentSubscriptionPaymentCycle, type SubscriptionPaymentRow } from "./subscription-payment-cycle";
 import { cancellationBanner } from "../../shared/receipt-cancellation";
 
 function esc(value: unknown) {
@@ -17,6 +19,38 @@ function businessQr(settings: any, thermal = false) {
     ? `<div style="margin-top:5px;font-size:${thermal ? "8px" : "11px"};color:#555">${esc(settings.receiptQrCodeLabel)}</div>`
     : "";
   return `<div style="margin-top:10px;text-align:center;break-inside:avoid"><img src="${esc(settings.receiptQrCodeBase64)}" alt="QR entreprise" width="${size}" height="${size}" style="display:block;margin:auto;background:#fff;padding:3px;border:1px solid #ddd">${caption}</div>`;
+}
+
+// A cancelled subscription has no collectible balance. Only allocations to
+// the relevant cycle establish how much was actually paid.
+export const cancelledMembershipMarker = 'data-subscription-status="cancelled"';
+
+function cancelledPaymentStatus(paid: number, cost: number) {
+  if (!(paid > 0)) return "none";
+  return paid >= cost ? "paid" : "partial";
+}
+
+export function subscriberReceiptPaymentSummary(
+  subscription: { status?: string | null },
+  plan: { recurringPrice?: unknown; activationFee?: unknown },
+  payments: SubscriptionPaymentRow[],
+) {
+  if (subscription.status === "cancelled") {
+    const recurring = Number(plan.recurringPrice ?? 0);
+    const cycle = currentSubscriptionPaymentCycle(payments, recurring + Number(plan.activationFee ?? 0), recurring);
+    const subscriptionCost = Number(cycle.cost.toFixed(2));
+    const amountPaid = Number(cycle.paid.toFixed(2));
+    return { subscriptionCost, amountPaid, paymentDue: 0, status: cancelledPaymentStatus(amountPaid, subscriptionCost) };
+  }
+
+  const received = payments.filter(p => isReceivedSubscriptionPayment(p.status))
+    .reduce((sum, p) => sum + Number(p.amount), 0);
+  const financials = currentCycleFinancials(subscription, plan, received,
+    payments.some(p => p.status === "renewal_completed"));
+  const status = financials.paymentDue <= 0 ? "paid"
+    : financials.amountPaid > 0 ? "partial"
+    : payments[0]?.status === "pending" ? "pending" : "unpaid";
+  return { ...financials, status };
 }
 
 export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80) {
@@ -69,16 +103,21 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   const applicableRates = [kgRate, piecesRate, ordersRate].filter((rate): rate is number => rate != null);
   const primaryRate = !data.orderOnly && applicableRates.length ? Math.max(...applicableRates) : 0;
   const progressRate = Math.min(100, Math.max(0, primaryRate)).toFixed(2);
-  const paymentStatus = paymentSummary?.status === "paid"
-    ? { label: "Payé", className: "paid" }
-    : paymentSummary?.status === "partial"
-      ? { label: "Partiellement payé", className: "partial" }
-    : paymentSummary?.status === "pending"
-      ? { label: "En attente", className: "pending" }
-      : { label: "Impayé", className: "unpaid" };
+  const membershipCancelled = subscription.status === "cancelled";
   const subscriptionCost = paymentSummary?.subscriptionCost ?? plan.recurringPrice;
   const amountPaid = Number(paymentSummary?.amountPaid ?? 0);
   const paymentDue = Number(paymentSummary?.paymentDue ?? Math.max(0, Number(subscriptionCost) - amountPaid));
+  const status = membershipCancelled
+    ? cancelledPaymentStatus(amountPaid, Number(subscriptionCost))
+    : paymentSummary?.status;
+  const paymentStatus = status === "none" ? { label: "Aucun versement", className: "none" }
+    : status === "paid" ? { label: "Payé", className: "paid" }
+    : status === "partial" ? { label: "Partiellement payé", className: "partial" }
+    : status === "pending" ? { label: "En attente", className: "pending" }
+    : { label: "Impayé", className: "unpaid" };
+  const balanceRow = membershipCancelled
+    ? rowLine("Abonnement", "Annulé")
+    : rowLine("Solde restant", money(paymentDue));
   const exhaustedWarnings = [
     kgRate === 100 ? "Quota poids épuisé" : "",
     piecesRate === 100 ? "Quota pièces épuisé" : "",
@@ -99,13 +138,13 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   <h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="member-badge">★ REÇU MEMBRE ${esc(plan.name).toUpperCase()}</div>${data.orderOnly ? "" : `<div>#${esc(subscription.membershipNumber)}</div>`}${qr}<div>Reçu #${esc(receiptNumber)} · ${new Date(order.createdAt || order.entryDate).toLocaleString("fr-FR")}</div></header>
   ${cancelled ? cancellationBanner("fr", thermal) : ""}
   <section class="customer"><strong>${esc(customer.name)}</strong><br>${esc(customer.phone)}</section>
-  ${data.orderOnly || cancelled ? "" : `<section class="section"><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div><div class="billing-row"><span>Solde restant</span><strong>${money(paymentDue)}</strong></div><div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
+  ${data.orderOnly || cancelled ? "" : `<section class="section"${membershipCancelled ? " " + cancelledMembershipMarker : ""}><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div>${balanceRow}<div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}
   <section class="section"><h2 class="section-title">${intake&&Number(intake.laundry)>0?"Services du dépôt":"Services pris en charge"}</h2><table><thead><tr><th>Service</th><th class="qty">Qté</th></tr></thead><tbody>${serviceRows}</tbody></table></section>
   ${garmentRows ? `<section class="section"><h2 class="section-title">Vêtements enregistrés</h2><table><thead><tr><th>Article</th><th class="qty">Pièces</th></tr></thead><tbody>${garmentRows}</tbody></table></section>` : ""}
   ${orderSummary}${cancelled ? "" : coverageStatus}
   <section class="section"><h2 class="section-title">Cette commande</h2><div class="usage">${number(coverage.piecesConsumed)} pièces${Number(coverage.kgConsumed || 0) > 0 ? ` · ${number(coverage.kgConsumed)} kg` : ""}</div></section>
   ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Utilisation cumulée</h2>${thermal ? "" : `<div class="progress"><span></span></div>`}<div>Niveau le plus élevé : ${number(primaryRate)} %</div><div style="margin-top:7px">${rateRows || "Non applicable"}</div>${usageWarning}</section>`}
-  ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Solde de votre abonnement</h2><div class="stats">${subscription.remainingKg!=null?`<div class="stat"><strong>${number(subscription.remainingKg)} kg</strong>poids restant</div>`:""}<div class="stat"><strong>${subscription.remainingPieces ?? "—"}</strong>pièces restantes</div><div class="stat"><strong>${subscription.remainingOrders ?? "—"}</strong>commandes restantes</div><div class="stat"><strong>${esc(subscription.renewalDate || subscription.expiryDate)}</strong>renouvellement</div></div></section>`}
+  ${data.orderOnly ? "" : `<section class="section"><h2 class="section-title">Solde de votre abonnement</h2><div class="stats">${subscription.remainingKg!=null?`<div class="stat"><strong>${number(subscription.remainingKg)} kg</strong>poids restant</div>`:""}<div class="stat"><strong>${subscription.remainingPieces ?? "—"}</strong>pièces restantes</div><div class="stat"><strong>${subscription.remainingOrders ?? "—"}</strong>commandes restantes</div>${membershipCancelled ? "" : `<div class="stat"><strong>${esc(subscription.renewalDate || subscription.expiryDate)}</strong>renouvellement</div>`}</div></section>`}
   <footer style="text-align:center;border-top:1px dashed #999;padding-top:10px">Merci d’être un membre fidèle.<br>À très bientôt.<br>${esc(settings?.receiptFooterNote || "")}${businessQr(settings, thermal)}</footer></main></body></html>`;
 }
 
@@ -115,13 +154,23 @@ export function generateSubscriberThermalReceiptHTML(data: any, width: 58 | 80) 
 
 export function generateSubscriptionPaymentReceiptHTML(data: any) {
   const { customer, subscription, plan, payment, settings, paymentPosition } = data;
-  const status = data.receiptStatus ?? (paymentPosition.due <= 0 ? "Payé intégralement" : "Avance · Abonnement actif");
+  const membershipCancelled = subscription.status === "cancelled";
+  const paid = Number(paymentPosition.paid);
+  const settled = membershipCancelled
+    ? cancelledPaymentStatus(paid, Number(paymentPosition.cost)) === "paid"
+    : paymentPosition.due <= 0;
+  const noPayment = membershipCancelled && !(paid > 0);
+  const defaultStatus = settled ? "Payé intégralement" : membershipCancelled ? "Partiellement payé" : "Avance · Abonnement actif";
+  const status = noPayment ? "Aucun versement" : data.receiptStatus ?? defaultStatus;
+  const balance = membershipCancelled
+    ? "<span>Abonnement</span><strong>Annulé</strong>"
+    : `<span>Solde restant</span><strong>${money(paymentPosition.due)}</strong>`;
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reçu de paiement abonnement #${esc(payment.id)}</title><style>
   *{box-sizing:border-box}body{margin:0;background:#f3f4f6;font-family:Arial,sans-serif;color:#171717}main{width:210mm;max-width:100%;min-height:297mm;margin:auto;background:#fff;padding:14mm}header{padding:20px;background:${esc(settings?.receiptHeaderColor || "#8f1014")};color:#fff;text-align:center}h1{margin:6px 0;font-size:24px}.subtitle{font-weight:800;letter-spacing:.04em}.section{padding:18px 0;border-bottom:1px solid #ddd}.section h2{margin:0 0 12px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#8f1014}.row{display:flex;justify-content:space-between;gap:20px;padding:6px 0}.amount{font-size:28px;font-weight:800;color:#166534}.status{display:inline-block;padding:5px 10px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:800}.paid{background:#dcfce7;color:#166534}footer{text-align:center;border-top:1px dashed #999;padding-top:14px;margin-top:24px;color:#555}@media print{body{background:#fff}main{min-height:auto;padding:8mm}}
   </style></head><body><main><header>${settings?.logoBase64 ? `<img src="${esc(settings.logoBase64)}" alt="" style="max-height:48px">` : ""}<h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="subtitle">REÇU DE PAIEMENT D’ABONNEMENT</div><div>Reçu #${esc(payment.id)} · ${new Date(payment.paymentDate).toLocaleString("fr-FR")}</div></header>
   <section class="section"><h2>Abonné</h2><div class="row"><span>Client</span><strong>${esc(customer.name)}</strong></div><div class="row"><span>Téléphone</span><strong>${esc(customer.phone)}</strong></div><div class="row"><span>N° membre</span><strong>${esc(subscription.membershipNumber)}</strong></div><div class="row"><span>Plan</span><strong>${esc(plan.name)}</strong></div></section>
-  <section class="section"><h2>Paiement reçu</h2><div class="row"><span>Montant versé</span><strong class="amount">${money(payment.amount)}</strong></div><div class="row"><span>Moyen de paiement</span><strong>${esc(payment.paymentMethod || "—")}</strong></div><div class="row"><span>Référence</span><strong>${esc(payment.reference || "Aucune")}</strong></div></section>
-  <section class="section"><h2>Situation après ce paiement</h2><div class="row"><span>Coût du cycle</span><strong>${money(paymentPosition.cost)}</strong></div><div class="row"><span>Total affecté</span><strong>${money(paymentPosition.paid)}</strong></div><div class="row"><span>Solde restant</span><strong>${money(paymentPosition.due)}</strong></div><div class="row"><span>Statut</span><strong class="status ${paymentPosition.due <= 0 ? "paid" : ""}">${esc(status)}</strong></div></section>
+  <section class="section"><h2>${noPayment ? "Paiement" : "Paiement reçu"}</h2><div class="row"><span>Montant versé</span><strong class="amount">${money(noPayment ? 0 : payment.amount)}</strong></div><div class="row"><span>Moyen de paiement</span><strong>${esc(payment.paymentMethod || "—")}</strong></div><div class="row"><span>Référence</span><strong>${esc(payment.reference || "Aucune")}</strong></div></section>
+  <section class="section"><h2>Situation après ce paiement</h2><div class="row"><span>Coût du cycle</span><strong>${money(paymentPosition.cost)}</strong></div><div class="row"><span>Total affecté</span><strong>${money(paymentPosition.paid)}</strong></div><div class="row">${balance}</div><div class="row"><span>Statut</span><strong class="status ${settled ? "paid" : ""}">${esc(status)}</strong></div></section>
   <footer>Merci pour votre paiement.<br>${esc(settings?.receiptFooterNote || "")}${businessQr(settings)}</footer></main>
   <script>
     window.addEventListener("load", function () {

@@ -1,3 +1,4 @@
+import { SubscriberList, type Subscriber } from "@/components/subscriber-list";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -75,19 +76,7 @@ type DashboardData = {
     planName: string;
     balance: number;
   }>;
-  subscribers: Array<{
-    subscriptionId: number;
-    clientId: number;
-    clientName: string;
-    membershipNumber: string;
-    planName: string;
-    status: string;
-    expiryDate: string;
-    utilizationPct: number;
-    subscriptionCost: number;
-    amountPaid: number;
-    paymentDue: number;
-  }>;
+  subscribers: Subscriber[];
   mrrTrend: Array<{ month: string; mrr: number }>;
   subscriptionGrowth: Array<{
     month: string;
@@ -123,9 +112,10 @@ export default function SubscriptionDashboardPage({
   const { data, isLoading, error } = useQuery({
     queryKey: ["subscription-dashboard", period],
     queryFn: () => fetchDashboard(period),
+    staleTime: 0,
   });
   const money = (value: number) =>
-    `${value.toLocaleString(i18n.language, { maximumFractionDigits: 0 })} ${getSymbol()}`;
+    `${value.toLocaleString(i18n.language, { maximumFractionDigits: 2 })} ${getSymbol()}`;
   const copy = i18n.language.startsWith("fr")
     ? { plans: "Plans", subscribers: "Abonnés", revenue: "Revenus", updated: "Mis à jour", subscriberTitle: "Suivi des abonnés", subscriberHelp: "Plans, utilisation et situation de paiement actuelle des abonnés.", attention: "Attention requise", pendingPayments: "Paiements d’abonnement en attente", collected: "Encaissé sur la période", collectedDetail: "Encaissements reçus sur la période", outstanding: "Solde restant", pendingDetail: "abonnés en attente", advance: "Crédit d’avance détenu", advanceDetail: "Disponible pour les prochains renouvellements", health: "Fidélisation et santé des abonnés", tabs: "Vues de gestion des abonnements", search: "Rechercher un abonné" }
     : i18n.language.startsWith("pt")
@@ -224,7 +214,7 @@ export default function SubscriptionDashboardPage({
             {viewTabs}
           </header>
         )}
-        <SubscriberOverview
+        <SubscriberList
           subscribers={data?.subscribers ?? []}
           money={money}
           searchLabel={copy.search}
@@ -310,7 +300,7 @@ export default function SubscriptionDashboardPage({
                       >
                         <div>
                           <Link
-                            href={`/customers/${item.clientId}`}
+                            href={`/customers/${item.clientId}?tab=membership`}
                             className="text-sm font-medium underline-offset-4 hover:underline"
                           >
                             {item.clientName}
@@ -336,7 +326,7 @@ export default function SubscriptionDashboardPage({
                     >
                       <div>
                         <Link
-                          href={`/customers/${item.clientId}`}
+                          href={`/customers/${item.clientId}?tab=membership`}
                           className="text-sm font-medium underline-offset-4 hover:underline"
                         >
                           {item.clientName}
@@ -536,7 +526,7 @@ export default function SubscriptionDashboardPage({
                 </span>
                 <div className="min-w-0 flex-1">
                   <Link
-                    href={`/customers/${subscriber.clientId}`}
+                    href={`/customers/${subscriber.clientId}?tab=membership`}
                     className="block truncate text-sm font-medium underline-offset-4 hover:underline"
                   >
                     {subscriber.clientName}
@@ -683,7 +673,7 @@ function SubscriberOverview({
                       >
                         <td className="py-4 pr-4">
                           <Link
-                            href={`/customers/${subscriber.clientId}`}
+                            href={`/customers/${subscriber.clientId}?tab=membership`}
                             className="font-semibold underline-offset-4 hover:underline focus-visible:underline"
                           >
                             {subscriber.clientName}
@@ -715,7 +705,7 @@ function SubscriberOverview({
                         </td>
                         <td className="py-4 pl-4 text-right">
                           <Button variant="outline" size="sm" asChild>
-                            <Link href={`/customers/${subscriber.clientId}`}>
+                            <Link href={`/customers/${subscriber.clientId}?tab=membership`}>
                               {t("view")}
                             </Link>
                           </Button>
@@ -734,7 +724,7 @@ function SubscriberOverview({
                     <div className="mb-4 flex items-start justify-between gap-3">
                       <div>
                         <Link
-                          href={`/customers/${subscriber.clientId}`}
+                          href={`/customers/${subscriber.clientId}?tab=membership`}
                           className="font-semibold underline-offset-4 hover:underline"
                         >
                           {subscriber.clientName}
@@ -780,7 +770,7 @@ function SubscriberOverview({
                       </div>
                     </dl>
                     <Button variant="outline" className="mt-4 w-full" asChild>
-                      <Link href={`/customers/${subscriber.clientId}`}>
+                      <Link href={`/customers/${subscriber.clientId}?tab=membership`}>
                         {t("view_membership")}
                       </Link>
                     </Button>

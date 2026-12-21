@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasSaasFeature } from "@shared/saas-plans";
-import { useLocation } from "wouter";
+import { lazy } from "react";
+import { Layers } from "lucide-react";
+import { useLocation, useSearch } from "wouter";
 import { TransportRates } from "@/components/transport-rates";
 import { Switch } from "@/components/ui/switch";
 import { ArrowRight, Shirt, Weight, Truck } from "lucide-react";
@@ -71,8 +73,10 @@ import { labelForCategory } from "@/lib/display-labels";
 
 const DEFAULT_CATEGORIES = ["dry_cleaning", "laundry", "pressing", "ironing", "washing"];
 
+const MembershipPlansPage = lazy(() => import("./membership-plans"));
+
 export default function Services() {
-  const { canWrite } = useAuth();
+  const { canWrite, canAccess } = useAuth();
   const { data: services, isLoading } = useServices();
   const [createOpen, setCreateOpen] = useState(false);
   const [editService, setEditService] = useState<Service | null>(null);
@@ -82,7 +86,9 @@ export default function Services() {
   const symbol = getSymbol();
   const [,navigate] = useLocation();
   const [created,setCreated]=useState<Service>();
-  const [transport,setTransport]=useState(false);
+  const view = new URLSearchParams(useSearch()).get("view");
+  const transport = view === "transport";
+  const showPlans = view === "plans" && canAccess("memberships");
   const [unit,setUnit]=useState("all");
   const toggle=useUpdateService();
   const [search, setSearch] = useState("");
@@ -123,11 +129,14 @@ export default function Services() {
     });
   }
 
-  return (
-    <div className="space-y-6 page-fade-in" data-testid="services-page-redesign">
+  const header = (newPlan?: () => void) => <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-xl font-bold text-[#082D5B] dark:text-white sm:text-3xl">{t("services_rates")}</h1>
-        {!transport&&<>
+        {canWrite("orders") && <Button className="ml-auto sm:hidden" size="icon" variant="outline" aria-label={t("new_order")} onClick={()=>navigate("/orders?create=true")}><ArrowRight size={16}/></Button>}
+        {newPlan && <Button onClick={newPlan} aria-label={t("new_formula")} data-testid="create-membership-plan">
+          <Plus size={16}/><span className="hidden sm:inline">{t("new_formula")}</span>
+        </Button>}
+        {!transport && !showPlans && <>
         <Dialog open={createOpen} onOpenChange={setCreateOpen}>
           <DialogTrigger asChild>
             <Button disabled={!canWrite("services")} data-testid="button-add-service" aria-label={t("add_service")} className="shadow-lg shadow-primary/25">
@@ -143,11 +152,30 @@ export default function Services() {
         </Dialog>
         </>}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-b text-sm font-semibold sm:gap-4">
-        {[[false,Tag,"catalogue"],[true,Truck,"transport_tab"]].map(([on,Icon,key]:any)=>
-          <button key={key} onClick={()=>setTransport(on)} className={"flex items-center gap-2 border-b-2 py-3 "+(transport===on?"border-primary text-primary":"border-transparent text-muted-foreground")}><Icon size={16}/>{t(key)}{!on&&<Badge variant="secondary">{services?.length??0}</Badge>}</button>)}
-        {canWrite("orders")&&<Button variant="ghost" aria-label={t("new_order")} className="ml-auto px-2 text-primary" onClick={()=>navigate("/orders?create=true")}><span className="hidden sm:inline">{t("new_order")}</span><ArrowRight size={16}/></Button>}
-      </div>
+      <nav aria-label={t("services_rates")} className="flex items-center justify-between gap-1 border-b text-xs font-semibold sm:justify-start sm:gap-5 sm:text-sm">
+        {([
+          ["catalogue", Tag, "catalogue", "catalogue"],
+          ["plans", Layers, "member_plans", "plans_short"],
+          ["transport", Truck, "transport_tab", "transport_tab"],
+        ] as const).map(([id, Icon, label, short]) => {
+          if (id === "plans" && !canAccess("memberships")) return null;
+          const selected = id === (transport ? "transport" : showPlans ? "plans" : "catalogue");
+          return <button key={id} aria-current={selected ? "page" : undefined} data-testid={`services-${id}`}
+            onClick={() => navigate(id === "catalogue" ? "/services" : "/services?view=" + id)}
+            className={"flex min-h-11 items-center gap-1 border-b-2 py-3 sm:gap-2 " + (selected ? "border-primary text-primary" : "border-transparent text-muted-foreground")}>
+            <Icon className="hidden min-[370px]:block" size={16}/>
+            <span className="sm:hidden">{t(short)}</span><span className="hidden sm:inline">{t(label)}</span>
+            {id === "catalogue" && <Badge className="hidden lg:inline" variant="secondary">{services?.length??0}</Badge>}
+          </button>;
+        })}
+        {canWrite("orders") && <Button variant="ghost" aria-label={t("new_order")} className="hidden px-2 text-primary sm:ml-auto sm:flex" onClick={()=>navigate("/orders?create=true")}><span className="hidden lg:inline">{t("new_order")}</span><ArrowRight size={16}/></Button>}
+      </nav>
+    </>;
+
+  return (
+    <div className="space-y-6 page-fade-in" data-testid="services-page-redesign">
+      {showPlans ? <MembershipPlansPage renderHeader={header}/> : <>
+      {header()}
       {created?.active&&canWrite("orders")&&!transport&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-900">
         {created.name}<Button onClick={()=>navigate("/orders?create=true&service="+created.id)}><Plus size={16}/>{t("add_order")}</Button>
       </div>}
@@ -262,6 +290,7 @@ export default function Services() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      </>}
     </div>
   );
 }

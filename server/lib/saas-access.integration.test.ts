@@ -1,3 +1,4 @@
+import { cancelledMembershipMarker } from './subscription-receipt';
 import { cancellationBanner } from '../../shared/receipt-cancellation';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -73,8 +74,8 @@ try{
  const {registerSaasRoutes}=await import('./saas-routes');
  const handlers=new Map<string,Function>();
  const app:any={get:(path:string,...fn:Function[])=>handlers.set('GET '+path,fn[fn.length-1]),post:(path:string,...fn:Function[])=>handlers.set('POST '+path,fn[fn.length-1])};registerSaasRoutes(app);
- async function snapshot(html:string,org=1,team={}){let status=200;let result:any;const res:any={status:(c:number)=>{status=c;return res;},json:(value:any)=>{result=value;return res;},sendStatus:(c:number)=>{status=c;return res;}};
- await handlers.get('POST /api/receipt-snapshots')!({...team,saas:state,organisationId:org,authorizedSiteIds:org===1?[10,11]:[20],body:{orderId:1,kind:'deposit',html}},res);return{status,result};}
+ async function snapshot(html:string,org=1,team={},kind='deposit',width?:58|80){let status=200;let result:any;const res:any={status:(c:number)=>{status=c;return res;},json:(value:any)=>{result=value;return res;},sendStatus:(c:number)=>{status=c;return res;}};
+ await handlers.get('POST /api/receipt-snapshots')!({...team,saas:state,organisationId:org,authorizedSiteIds:org===1?[10,11]:[20],body:{orderId:1,kind,width,html}},res);return{status,result};}
  const original='<html><body>Receipt before downgrade</body></html>';
  assert.equal((await snapshot(original)).result.html,original);
  assert.equal((await snapshot('<html><body>Changed settings</body></html>')).result.html,original,'First issued receipt remains immutable');
@@ -83,6 +84,16 @@ try{
  assert.equal((await snapshot(limitedCopy,1,restricted)).result.html,limitedCopy);
  assert.equal((await snapshot(limitedCopy)).result.html,original);
  assert.equal((await snapshot(original,2)).status,404,'Receipt archive cannot cross organisation boundaries');
+ const legacyMember = '<html><body><strong class="payment-status paid">Payé</strong></body></html>';
+ for (const width of [undefined,58,80] as const) {
+   const corrected = `<html><body><section ${cancelledMembershipMarker}>Aucun versement · ${width ?? 'A4'}</section></body></html>`;
+   const memberCopy = (html: string) => snapshot(html,1,{},'subscriber',width);
+   assert.equal((await memberCopy(legacyMember)).result.html,legacyMember);
+   assert.equal((await memberCopy(corrected)).result.html,corrected);
+   assert.equal((await memberCopy(corrected.replace('Aucun versement','Changed'))).result.html,corrected);
+   assert.equal((await memberCopy(legacyMember)).result.html,legacyMember);
+   assert.equal((await snapshot(corrected,2,{},'subscriber',width)).status,404);
+ }
  const cancelledHtml = `<html><body>${cancellationBanner("fr")}Copy</body></html>`;
  assert.equal((await snapshot(cancelledHtml)).status,409,'An active order cannot archive a cancelled copy');
  await query("UPDATE orders SET status='cancelled' WHERE id=1");

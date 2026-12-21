@@ -1,7 +1,7 @@
 import { permits } from "../../shared/team-access";
 import { standardSaasSettings } from "./saas-access";
 import type { Express } from "express";
-import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { isAuthenticated } from "../replit_integrations/auth";
@@ -10,7 +10,7 @@ import {
   businessSettings, customerSubscriptions, customers, garmentItems, membershipCards, orders, orderItems, organisations, services, sites, payments as orderPayments,
   loyaltyProgram, membershipSubscriptionPayments, subscriptionPlans, subscriptionPlanServices, subscriptionTransactions,
 } from "@shared/schema";
-import { generateSubscriberReceiptHTML, generateSubscriberThermalReceiptHTML, generateSubscriptionPaymentReceiptHTML } from "./subscription-receipt";
+import { subscriberReceiptPaymentSummary, generateSubscriberReceiptHTML, generateSubscriberThermalReceiptHTML, generateSubscriptionPaymentReceiptHTML } from "./subscription-receipt";
 import { buildMembershipCard } from "./membership-card-generator";
 import { buildLoyaltyCard } from "./loyalty-card-generator";
 import { createPendingSubscriptionNotification } from "./subscription-notifications";
@@ -19,7 +19,7 @@ import { awardRenewalPoints, LoyaltyRedemptionError, redeemLoyaltyReward } from 
 import { rateLimit } from "./rate-limit";
 import { currentSubscriptionPaymentCycle } from "./subscription-payment-cycle";
 import { invalidateSubscriptionDashboard } from "./subscription-dashboard";
-import { currentCycleFinancials, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
+import { isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
 import { addDecimals } from "@shared/exact-decimal";
 
 // Capture the receiving shop at payment time, within the same database transaction.
@@ -550,26 +550,7 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const subscriptionPayments = await db.select({ id: membershipSubscriptionPayments.id, status: membershipSubscriptionPayments.status, amount: membershipSubscriptionPayments.amount }).from(membershipSubscriptionPayments)
       .where(and(eq(membershipSubscriptionPayments.organisationId, organisationId), eq(membershipSubscriptionPayments.subscriptionId, row.subscription.id)))
       .orderBy(desc(membershipSubscriptionPayments.paymentDate), desc(membershipSubscriptionPayments.id));
-    const latestPayment = subscriptionPayments[0];
-    const receivedAmount = subscriptionPayments
-      .filter((payment) => isReceivedSubscriptionPayment(payment.status))
-      .reduce((total, payment) => total + Number(payment.amount), 0);
-    const financials = currentCycleFinancials(
-      row.subscription,
-      row.plan,
-      receivedAmount,
-      subscriptionPayments.some((payment) => payment.status === "renewal_completed"),
-    );
-    const paymentSummary = {
-      ...financials,
-      status: financials.paymentDue <= 0
-        ? "paid"
-        : financials.amountPaid > 0
-          ? "partial"
-          : latestPayment?.status === "pending"
-          ? "pending"
-          : "unpaid",
-    };
+    const paymentSummary = subscriberReceiptPaymentSummary(row.subscription, row.plan, subscriptionPayments);
     const coverage = { coveredAmount: Number(row.transaction.amountCovered ?? 0), extraAmount: Number(row.transaction.extraAmountCharged ?? 0), savingsAchieved: Number(row.transaction.amountCovered ?? 0), kgConsumed: Number(row.transaction.kgConsumed ?? 0), piecesConsumed: Number(row.transaction.piecesConsumed ?? 0) };
     const format = z.enum(["a4", "thermal58", "thermal80"]).catch("a4").parse(req.query.format);
     const customer = req.customTeamSite && !permits(req.teamProfile, "customers") ? { name: row.customer.name } : row.customer;
@@ -610,8 +591,8 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
       const [subscriber] = await db.select({ value: count() }).from(customerSubscriptions)
         .innerJoin(customers, eq(customers.id, customerSubscriptions.customerId)).where(and(
           eq(customerSubscriptions.organisationId, organisationId), eq(customerSubscriptions.subscriptionPlanId, plan.id),
-          eq(customerSubscriptions.status, "active"),
-          ...(req.customTeamSite ? [eq(customers.siteId, req.customTeamSite)] : []),
+          eq(customerSubscriptions.status, "active"), gte(customerSubscriptions.expiryDate, dateOnly(new Date())),
+          inArray(customers.siteId, siteScope(req)),
         ));
       return { ...plan, services: included, subscriberCount: subscriber.value };
     }));
@@ -724,26 +705,43 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
       startDate: z.string().date(),
       notes: z.string().nullish(),
       paymentMethod: z.string().min(1).default("cash"),
-      paymentAmount: z.coerce.number().min(0),
+      paymentAmount: z.coerce.number().finite().min(0).multipleOf(0.01),
+      expectedPlanVersion: z.coerce.date().optional(),
       paymentDate: z.coerce.date().optional(),
       paymentReference: z.string().max(100).nullish(),
     }).parse(req.body);
-    const [plan] = await db.select().from(subscriptionPlans).where(and(eq(subscriptionPlans.id, input.subscriptionPlanId), eq(subscriptionPlans.organisationId, organisationId), eq(subscriptionPlans.status, "active"), isNull(subscriptionPlans.deletedAt))).limit(1);
-    if (!plan) return res.status(400).json({ message: "Invalid subscription plan" });
-    const membershipNumber = `XP-${organisationId}-${Date.now()}`; const expiryDate = addDays(input.startDate, plan.durationDays);
-    const amountDue = Number(plan.recurringPrice) + Number(plan.activationFee ?? 0);
-    if (input.paymentAmount > amountDue) return res.status(400).json({ message: `Payment cannot exceed the total amount due (${amountDue})` });
-    const paymentStatus = input.paymentAmount <= 0 ? "pending" : input.paymentAmount < amountDue ? "partial" : "completed";
-    const hasConfirmedAdvance = paymentStatus !== "pending";
+    // Serialize enrolments from the order, customer record and subscriber list.
+    // The customer row exists even when there is no previous contract to lock.
     const subscription = await db.transaction(async (tx) => {
+      const [customer] = await tx.select({ id: customers.id }).from(customers)
+        .where(and(eq(customers.id, customerId), inArray(customers.siteId, siteScope(req))))
+        .for("update");
+      if (!customer) return { error: "Customer not found", code: 404 };
+      const [existing] = await tx.select({ id: customerSubscriptions.id }).from(customerSubscriptions)
+        .where(and(eq(customerSubscriptions.organisationId, organisationId), eq(customerSubscriptions.customerId, customerId),
+          inArray(customerSubscriptions.status, ["active", "suspended", "pending"]))).limit(1);
+      if (existing) return { error: "Membership already exists", code: 409 };
+      const [plan] = await tx.select().from(subscriptionPlans).where(and(
+        eq(subscriptionPlans.id, input.subscriptionPlanId), eq(subscriptionPlans.organisationId, organisationId),
+        eq(subscriptionPlans.status, "active"), isNull(subscriptionPlans.deletedAt),
+      )).for("share");
+      if (!plan || (input.expectedPlanVersion && plan.updatedAt?.getTime() !== input.expectedPlanVersion.getTime()))
+        return { error: "Subscription plan changed", code: 409 };
+      const membershipNumber = `XP-${organisationId}-${Date.now()}`;
+      const expiryDate = addDays(input.startDate, plan.durationDays);
+      const amountDue = Number(addDecimals(plan.recurringPrice, plan.activationFee ?? "0"));
+      if (input.paymentAmount > amountDue) return { error: `Payment cannot exceed the total amount due (${amountDue})`, code: 400 };
+      const paymentStatus = input.paymentAmount <= 0 ? "pending" : input.paymentAmount < amountDue ? "partial" : "completed";
+      const hasConfirmedAdvance = paymentStatus !== "pending";
       const [created] = await tx.insert(customerSubscriptions).values({ organisationId, customerId, subscriptionPlanId: plan.id, membershipNumber, startDate: input.startDate, expiryDate, renewalDate: expiryDate, nextBillingDate: expiryDate, remainingKg: plan.includedWeightKg, remainingPieces: plan.includedPieces, remainingOrders: plan.maxOrders, autoRenew: plan.autoRenew, notes: input.notes, status: hasConfirmedAdvance ? "active" : "pending" }).returning();
       await insertCashbookSubscriptionPayment(tx, req, { subscriptionId: created.id, organisationId, amount: String(input.paymentAmount), paymentMethod: input.paymentMethod, paymentDate: input.paymentDate ?? new Date(), reference: input.paymentReference || null, status: paymentStatus, notes: input.notes || null });
       await tx.insert(membershipCards).values({ customerSubscriptionId: created.id, cardNumber: membershipNumber, barcode: membershipNumber, expiryDate });
       return created;
     });
+    if ("error" in subscription) return res.status(subscription.code).json({ message: subscription.error });
     await createPendingSubscriptionNotification(subscription.id, organisationId, "welcome").catch((error) => console.error("[Subscriptions] Welcome notification failed", error));
     await createPendingSubscriptionNotification(subscription.id, organisationId, "card_ready").catch((error) => console.error("[Subscriptions] Card notification failed", error));
-    if (hasConfirmedAdvance) {
+    if (subscription.status === "active") {
       await createPendingSubscriptionNotification(subscription.id, organisationId, "payment_confirmed", { amount: input.paymentAmount }).catch((error) => console.error("[Subscriptions] Payment notification failed", error));
     }
     invalidateSubscriptionDashboard(organisationId);

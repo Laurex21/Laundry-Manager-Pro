@@ -19,9 +19,12 @@ test("membership management uses localized responsive presentation", () => {
 
 test("current subscription uses localized money and branded header", () => {
   const source = readPage("subscriptions");
-  assert.match(source, /current-subscription-redesign/);
+  assert.match(source, /card-current-subscription/);
+  assert.match(source, /<SaasSubscriptions/);
   assert.match(source, /toLocaleString\(i18n\.language/);
-  assert.match(source, /text-\[#082D5B\]/);
+  const billing = readPage("saas-subscriptions");
+  assert.match(billing, /<header>.*<h1.*Mon abonnement XpressPro/);
+  assert.match(billing, /toLocaleString\(i18n\.language/);
 });
 
 test("settings tabs remain usable on narrow screens", () => {
