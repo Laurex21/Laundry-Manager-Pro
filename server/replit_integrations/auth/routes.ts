@@ -72,7 +72,7 @@ async function buildUserResponse(userId: string, sessionSiteId?: number | null) 
         ));
       agencyAccessRevoked = memberships.length === 0;
       if (!memberships.some(member => member.siteId === siteId)) siteId = null;
-      allSites = memberships.map(member => ({ id: member.siteId, name: member.name }));
+      allSites = memberships.map(member => ({ id: member.siteId, name: member.name, role: member.role }));
       const selected = selectedTeamSite(memberships, siteId);
       if (selected) {
         siteId = selected.siteId;

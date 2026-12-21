@@ -11,6 +11,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { useServices, useCreateService, useUpdateService, useDeleteService } from "@/hooks/use-services";
 import { useForm, useWatch } from "react-hook-form";
 import { localizedZodResolver as zodResolver } from "@/lib/validation";
+import type { z } from "zod";
 import { insertServiceSchema, type InsertService, type Service } from "@shared/schema";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/hooks/use-currency";
@@ -97,7 +98,7 @@ export default function Services() {
   const { mutate: deleteMutate, isPending: isDeleting } = useDeleteService();
 
   const existingCategories = services
-    ? Array.from(new Set(services.map((s) => s.category).filter(Boolean)))
+    ? Array.from(new Set(services.map((s) => s.category?.trim()).filter(Boolean)))
     : [];
   const allCategories = Array.from(new Set([...DEFAULT_CATEGORIES, ...existingCategories]));
 
@@ -105,12 +106,12 @@ export default function Services() {
     const groups: Record<string, Service[]> = Object.create(null);
     const normalizedSearch = search.trim().toLocaleLowerCase(i18n.language);
     services?.filter((service) => {
-      const matchesCategory = categoryFilter === "all" || (service.category || t("uncategorized")) === categoryFilter;
+      const matchesCategory = categoryFilter === "all" || categoryFilter === `category:${service.category?.trim() || ""}`;
       const matchesExpress = !expressOnly || service.expressAvailable;
       const searchable = `${service.name} ${service.description || ""}`.toLocaleLowerCase(i18n.language);
       return (unit==="all" || service.unit===unit) && matchesCategory && matchesExpress && (!normalizedSearch || searchable.includes(normalizedSearch));
     }).forEach((s) => {
-      const cat = s.category || t("uncategorized");
+      const cat = s.category?.trim() || "";
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push(s);
     });
@@ -190,8 +191,9 @@ export default function Services() {
             <SelectTrigger data-testid="select-service-category-filter"><SelectValue placeholder={t("category", "Catégorie")} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("all_categories", "Toutes les catégories")}</SelectItem>
+              <SelectItem value="category:">{t("uncategorized")}</SelectItem>
               {existingCategories.map((category) => (
-                <SelectItem key={category} value={category}>{labelForCategory(category, t)}</SelectItem>
+                <SelectItem key={category} value={`category:${category}`}>{labelForCategory(category, t)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -327,12 +329,14 @@ function CreatableCategorySelect({
       <PopoverTrigger asChild>
         <Button
           variant="outline"
+          type="button"
           role="combobox"
+          aria-label={t("service_category_optional")}
           aria-expanded={open}
           className="w-full justify-between font-normal"
           data-testid="select-category"
         >
-          {value ? labelForCategory(value, t) : t("select_category")}
+          {labelForCategory(value, t)}
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -347,8 +351,20 @@ function CreatableCategorySelect({
           />
         </div>
         <div className="max-h-48 overflow-y-auto p-1">
+          {!search.trim() && (
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm hover-elevate"
+              onClick={() => { onChange(""); setOpen(false); setSearch(""); }}
+              data-testid="option-service-no-category"
+            >
+              {!value && <Check className="h-3 w-3 text-primary" />}
+              {t("uncategorized")}
+            </button>
+          )}
           {filtered.map((cat) => (
             <button
+              type="button"
               key={cat}
               className="flex items-center gap-2 w-full px-2 py-1.5 text-sm rounded-md hover-elevate cursor-pointer"
               onClick={() => {
@@ -364,6 +380,7 @@ function CreatableCategorySelect({
           ))}
           {showCreate && (
             <button
+              type="button"
               className="flex items-center gap-2 w-full px-2 py-1.5 text-sm rounded-md hover-elevate cursor-pointer text-primary"
               onClick={() => {
                 onChange(search.trim());
@@ -376,7 +393,7 @@ function CreatableCategorySelect({
               {t("create_category")}: "{search.trim()}"
             </button>
           )}
-          {filtered.length === 0 && !showCreate && (
+          {search.trim() && filtered.length === 0 && !showCreate && (
             <p className="text-sm text-muted-foreground text-center py-2">{t("no_results")}</p>
           )}
         </div>
@@ -408,14 +425,14 @@ export function ServiceForm({ onSuccess, categories, service }: { onSuccess: (sa
   const isEditing = !!service;
   const isPending = isCreating || isUpdating;
 
-  const form = useForm<InsertService>({
+  const form = useForm<z.input<typeof insertServiceSchema>, unknown, InsertService>({
     resolver: zodResolver(insertServiceSchema),
     defaultValues: {
       name: service?.name || "",
       description: service?.description || "",
       unit: service?.unit || "piece",
       price: service?.price || "0",
-      category: service?.category || "",
+      category: service?.category?.trim() || "",
       active: service?.active ?? true,
       minimumCharge: service?.minimumCharge || undefined,
       estimatedDuration: service?.estimatedDuration || undefined,
@@ -429,7 +446,7 @@ export function ServiceForm({ onSuccess, categories, service }: { onSuccess: (sa
   const expressAvailable = useWatch({ control: form.control, name: "expressAvailable" });
 
   function onSubmit(data: InsertService) {
-    if (!data.name.trim() || !data.category.trim() || !data.price || Number(data.price)<0 || Number(data.minimumCharge)<0){
+    if (!data.name.trim() || !data.price || Number(data.price)<0 || Number(data.minimumCharge)<0){
       form.setError("name",{message:t("service_invalid")});return;
     }
     const payload: any = { ...data, name:data.name.trim(),
@@ -562,10 +579,10 @@ export function ServiceForm({ onSuccess, categories, service }: { onSuccess: (sa
           name="category"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>{t("category")}</FormLabel>
+              <FormLabel>{t("service_category_optional")}</FormLabel>
               <FormControl>
                 <CreatableCategorySelect
-                  value={field.value}
+                  value={field.value ?? ""}
                   onChange={field.onChange}
                   categories={categories}
                 />

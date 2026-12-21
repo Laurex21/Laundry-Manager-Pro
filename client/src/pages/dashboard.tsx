@@ -7,6 +7,7 @@ import { CustomerFollowUpNotice } from "@/components/customer-follow-up-notice";
 import { AccessNotice } from "@/components/access-notice";
 import { historicalSite, requireOk } from "@/lib/access-feedback";
 import { useStats } from "@/hooks/use-stats";
+import { PendingCancellations } from "@/components/pending-cancellations";
 import { useOrders } from "@/hooks/use-orders";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -162,6 +163,7 @@ function GeneralDashboard() {
   return (
     <div className="space-y-5 page-fade-in" data-testid="dashboard-global-redesign">
 
+      <PendingCancellations />
       {overview && (
         <OwnerDashboard key={JSON.stringify(scope)} data={overview} today={dashData.reportingDate}
           sites={overviewSites} refresh={refresh} />

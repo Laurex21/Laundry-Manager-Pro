@@ -113,7 +113,7 @@ const ACCOUNT_TOOLS: NavItem[] = [
 const BOTTOM_NAV_HREFS = ["/", "/orders", "/customers", "/payments"];
 
 function useWorkspace() {
-  const { user, userRole, canAccess, canWrite, currentSite, hasFeature } = useAuth();
+  const { user, userRole, canAccess, canWrite, currentSite, hasFeature, canSeePilotageOverview } = useAuth();
   const reception = !!currentSite && !historicalSite(user) && canAccess("dashboard") && canAccess("orders")
     && isReceptionRole(userRole, user?.accessProfile?.title);
   const ambassador = useAmbassador();
@@ -126,11 +126,7 @@ function useWorkspace() {
         (userRole === "owner" || userRole === "manager") && canAccess("reports") && canAccess("pilotage") && !historicalSite(user)
       );
     if (page === "customerFollowUps" && (!hasFeature("reports") || historicalSite(user))) return false;
-    if (
-      page === "pilotage" &&
-      (user?.saas?.plan === "starter" || (userRole === "custom" && user?.accessProfile?.permissions.pilotage !== "read"))
-    )
-      return false;
+    if (page === "pilotage" && !canSeePilotageOverview) return false;
     return canAccess(page);
   }
   const groups = NAV_GROUPS.map((g) => ({

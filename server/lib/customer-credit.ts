@@ -82,7 +82,7 @@ export async function recordPaymentWithCredit(input: PaymentOperationInput) {
     if (order.organisation_id !== input.organisationId || order.site_id !== input.siteId) {
       throw new CreditOperationError("Order does not belong to the selected organisation and site", 403);
     }
-    if (["cancelled", "cancellation_requested"].includes(order.status)) {
+    if (["cancelled", "canceled", "cancellation_requested"].includes(order.status)) {
       throw new CreditOperationError("Payments cannot be registered for cancelled orders");
     }
     const remainingResult = await client.query(

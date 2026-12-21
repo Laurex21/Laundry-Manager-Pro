@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { 
   insertCustomerSchema, 
-  insertServiceSchema, 
+  insertServiceSchema,
+  updateServiceSchema,
   insertOrderSchema, 
   insertPaymentSchema, 
   insertExpenditureSchema,
@@ -113,7 +114,7 @@ export const api = {
     update: {
       method: 'PATCH' as const,
       path: '/api/services/:id',
-      input: insertServiceSchema.partial(),
+      input: updateServiceSchema,
       responses: {
         200: z.custom<typeof services.$inferSelect>(),
       },

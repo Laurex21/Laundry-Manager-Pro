@@ -17,9 +17,9 @@ export function DailySiteReportCard({ item, onEdit, readOnly = false }: { item: 
   const metricKeys = ["ordersCreated", "ordersDelivered", "pendingOrders", "paymentsCollected", "expensesRecorded", "outstandingBalance", "returnsCreated", "returnsOpen", "returnsDecided"];
 
   return <Card><CardHeader className="pb-3"><div className="flex items-start justify-between gap-3"><div><CardTitle className="text-sm">{item.site.name} · {report.reportDate}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{t("daily_report_version", { version: report.version })}</p></div><Badge variant={report.status === "draft" ? "outline" : "secondary"}>{t(`daily_report_status_${report.status}`)}</Badge></div></CardHeader><CardContent className="space-y-4">
-    <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label={t("daily_report_metrics")}>
+    {report.metricsSnapshot && userRole !== "operator" && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label={t("daily_report_metrics")}>
       {metricKeys.map((key) => <div key={key} className="rounded-md bg-muted/40 p-2"><dt className="text-[11px] text-muted-foreground">{t(`daily_report_metric_${key}`)}</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{Number(metrics[key] ?? 0).toLocaleString()}</dd></div>)}
-    </dl>
+    </dl>}
     {(["summary", "difficulties", "needs", "handover"] as const).map((field) => report[field] ? <section key={field}><h3 className="text-xs font-semibold">{t(`daily_report_${field}`)}</h3><p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{report[field]}</p></section> : null)}
     {(userRole === "owner" || userRole === "manager") && item.orderCorrections?.length ? <section data-testid="daily-report-order-corrections"><h3 className="text-xs font-semibold">{t("daily_report_order_modifications")}</h3><div className="mt-2 space-y-3">{item.orderCorrections.map((entry: any) => {
       const before = entry.beforeSnapshot || {}; const after = entry.afterSnapshot || {};

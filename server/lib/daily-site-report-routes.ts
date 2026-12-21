@@ -30,12 +30,22 @@ async function canManage(req: any, organisationId: number, siteId: number): Prom
   return !!manager;
 }
 
+// Keep the full snapshot for management, including when an operator submits it.
+function canReadSiteMetrics(req: any, siteId: number) {
+  return req.managedSiteIds?.includes(siteId) || permits(req.teamProfile, "dailyReports");
+}
+
+function visibleReport(req: any, report: typeof dailySiteReports.$inferSelect) {
+  return canReadSiteMetrics(req, report.siteId) ? report : { ...report, metricsSnapshot: null };
+}
+
 async function scopedReport(req: any, reportId: number) {
   const organisationId = await organisationIdFor(req);
   const siteIds = authorisedSites(req);
   if (!organisationId || !siteIds.length) return null;
   const [report] = await db.select().from(dailySiteReports).where(and(eq(dailySiteReports.id, reportId), eq(dailySiteReports.organisationId, organisationId), inArray(dailySiteReports.siteId, siteIds))).limit(1);
-  return report ?? null;
+  if (!report || (report.authorUserId !== req.userId && !canReadSiteMetrics(req, report.siteId))) return null;
+  return report;
 }
 
 export function registerDailySiteReportRoutes(app: Express) {
@@ -55,9 +65,10 @@ export function registerDailySiteReportRoutes(app: Express) {
     if (["draft", "submitted", "acknowledged"].includes(req.query.status)) clauses.push(eq(dailySiteReports.status, req.query.status));
     const reports = await db.select({ report: dailySiteReports, site: sites }).from(dailySiteReports).innerJoin(sites, eq(dailySiteReports.siteId, sites.id)).where(and(...clauses)).orderBy(desc(dailySiteReports.reportDate), desc(dailySiteReports.version));
     const comments = reports.length ? await db.select().from(dailySiteReportComments).where(and(eq(dailySiteReportComments.organisationId, organisationId), inArray(dailySiteReportComments.reportId, reports.map(({ report }) => report.id)))) : [];
-    const correctionRows = reports.length ? await db.select().from(orderCorrections).where(inArray(orderCorrections.siteId, [...new Set(reports.map(({ report }) => report.siteId))])).orderBy(desc(orderCorrections.createdAt)) : [];
+    const correctionSites = siteIds.filter((siteId: number) => req.managedSiteIds?.includes(siteId));
+    const correctionRows = correctionSites.length ? await db.select().from(orderCorrections).where(inArray(orderCorrections.siteId, correctionSites)).orderBy(desc(orderCorrections.createdAt)) : [];
     res.json(reports.map((row) => ({
-      ...row,
+      ...row, report: visibleReport(req, row.report),
       comments: comments.filter((item) => item.reportId === row.report.id),
       orderCorrections: correctionRows.filter((item) => item.siteId === row.report.siteId && item.createdAt && item.createdAt.toISOString().slice(0, 10) === row.report.reportDate),
     })));
@@ -70,11 +81,11 @@ export function registerDailySiteReportRoutes(app: Express) {
     const { siteId, reportDate } = parsed.data;
     if (!authorisedSites(req).includes(siteId)) return res.status(403).json({ message: "Site not authorised" });
     const [existing] = await db.select().from(dailySiteReports).where(and(eq(dailySiteReports.siteId, siteId), eq(dailySiteReports.reportDate, reportDate), eq(dailySiteReports.status, "draft"), eq(dailySiteReports.authorUserId, req.userId))).limit(1);
-    if (existing) return res.json(existing);
+    if (existing) return res.json(visibleReport(req, existing));
     const metricsSnapshot = await snapshotDailySiteMetrics(siteId, reportDate);
     const [versionRow] = await db.select({ max: sql<number>`coalesce(max(${dailySiteReports.version}), 0)` }).from(dailySiteReports).where(and(eq(dailySiteReports.siteId, siteId), eq(dailySiteReports.reportDate, reportDate)));
     const [created] = await db.insert(dailySiteReports).values({ organisationId, siteId, reportDate, version: Number(versionRow.max) + 1, metricsSnapshot, authorUserId: req.userId }).returning();
-    res.status(201).json(created);
+    res.status(201).json(visibleReport(req, created));
   });
 
   app.patch("/api/daily-site-reports/:id", isAuthenticated, async (req: any, res) => {
@@ -84,7 +95,8 @@ export function registerDailySiteReportRoutes(app: Express) {
     const organisationId = await organisationIdFor(req);
     if (report.authorUserId !== req.userId && !(await canManage(req, organisationId!, report.siteId))) return res.status(403).json({ message: "Not allowed to edit this draft" });
     const [updated] = await db.update(dailySiteReports).set({ ...parsed.data, updatedAt: new Date() }).where(and(eq(dailySiteReports.id, id), eq(dailySiteReports.status, "draft"))).returning();
-    res.json(updated);
+    if (!updated) return res.status(409).json({ message: "Report status changed" });
+    res.json(visibleReport(req, updated));
   });
 
   app.post("/api/daily-site-reports/:id/submit", isAuthenticated, async (req: any, res) => {
@@ -96,7 +108,7 @@ export function registerDailySiteReportRoutes(app: Express) {
     const metricsSnapshot = await snapshotDailySiteMetrics(report.siteId, report.reportDate);
     const [updated] = await db.update(dailySiteReports).set({ status: "submitted", metricsSnapshot, submittedAt: new Date(), updatedAt: new Date() }).where(and(eq(dailySiteReports.id, id), eq(dailySiteReports.status, "draft"))).returning();
     if (!updated) return res.status(409).json({ message: "Report status changed" });
-    res.json(updated);
+    res.json(visibleReport(req, updated));
   });
 
   app.post("/api/daily-site-reports/:id/comments", isAuthenticated, async (req: any, res) => {
@@ -112,6 +124,7 @@ export function registerDailySiteReportRoutes(app: Express) {
     if (!(await canManage(req, organisationId, report.siteId))) return res.status(403).json({ message: "Only a manager or owner can acknowledge a report" });
     if (report.status === "draft") return res.status(409).json({ message: "A draft cannot be acknowledged" });
     const [updated] = await db.update(dailySiteReports).set({ status: "acknowledged", acknowledgedByUserId: req.userId, acknowledgedAt: new Date(), updatedAt: new Date() }).where(eq(dailySiteReports.id, id)).returning();
-    res.json(updated);
+    if (!updated) return res.status(409).json({ message: "Report status changed" });
+    res.json(visibleReport(req, updated));
   });
 }

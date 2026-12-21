@@ -88,7 +88,7 @@ import { requirePlatformAdmin, registerPlatformAdminRoutes } from "./lib/platfor
 import { registerPawapaySandboxCallback } from "./lib/pawapay-sandbox-callback";
 import { registerPawapaySandboxCheckoutRoutes } from "./lib/pawapay-sandbox-checkout-routes";
 import { rateLimit } from "./lib/rate-limit";
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { refreshCustomerAnalyticsFromHistory } from "./lib/temporal-intelligence";
 import { GarmentVerificationError } from "./lib/garment-verification";
 
@@ -156,7 +156,23 @@ function orgScopedSites(req: any): number[] {
   return Array.isArray(req.organisationSiteScope) ? req.organisationSiteScope : scopedSites(req);
 }
 
+function managementSites(req: any, scope = scopedSites(req)): number[] {
+  return scope.filter(id => req.managedSiteIds?.includes(id));
+}
+
+function pilotageSites(req: any) {
+  return permits(req.teamProfile, "pilotage") ? scopedSites(req) : managementSites(req);
+}
+
 function reportSiteScope(req: any): number[] | null {
+  const allowed = (ids: number[]) => permits(req.teamProfile, "reports") ? ids : managementSites(req, ids);
+  const scope = requestedReportSites(req);
+  if (!scope) return null;
+  const selected = allowed(scope);
+  return selected.length ? selected : null;
+}
+
+function requestedReportSites(req: any): number[] | null {
   const requested = req.query.site;
   if (requested === undefined || requested === "current") return scopedSites(req);
   const allowed = orgScopedSites(req);
@@ -421,14 +437,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
   });
 
-  const VALID_PIPELINE_STATUSES = ["received", "sorting", "washing", "drying", "ironing", "packaging", "ready", "delivered", "cancelled", "cancellation_requested"];
-  const NON_PAYABLE_ORDER_STATUSES = new Set(["cancelled", "cancellation_requested"]);
+  const VALID_PIPELINE_STATUSES = ["received", "sorting", "washing", "drying", "ironing", "packaging", "ready", "delivered"];
+  const NON_PAYABLE_ORDER_STATUSES = new Set(["cancelled", "canceled", "cancellation_requested"]);
   const garmentReturnUpdateSchema = z.object({
     returnStage: z.enum(["sorting", "washing", "stain_treatment", "drying", "ironing", "packaging", "quality_check"]),
     returnNotes: z.string().trim().max(1000).optional().default(""),
   }).strict();
   const cancellationRequestSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
-  const cancellationRejectionSchema = z.object({ note: z.string().trim().max(500).optional().default("") }).strict();
+  const cancellationReviewSchema = z.object({ requestedAt: z.string().datetime().optional() }).strict();
+  const cancellationRejectionSchema = cancellationReviewSchema.extend({ note: z.string().trim().max(500).optional().default("") });
   const orderDraftSchema = z.object({
     currentStep: z.number().int().min(1).max(5),
     payload: z.record(z.string(), z.unknown()),
@@ -629,8 +646,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json({ success: true });
   });
 
+  app.get("/api/orders/pending-cancellations/count", isAuthenticated, async (req, res) => {
+    const siteIds = managementSites(req);
+    if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
+    const [result] = await db.select({ count: count() }).from(orders)
+      .where(and(inArray(orders.siteId, siteIds), eq(orders.status, "cancellation_requested")));
+    res.json(result);
+  });
+
   app.get("/api/orders/pending-cancellations", isAuthenticated, async (req: any, res) => {
-    const pending = await storage.getPendingCancellations(scopedSites(req));
+    const siteIds = managementSites(req);
+    if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
+    const pending = await storage.getPendingCancellations(siteIds);
     res.json(pending);
   });
 
@@ -882,7 +909,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.patch(api.orders.updateStatus.path, isAuthenticated, async (req, res) => {
     const input = api.orders.updateStatus.input.parse(req.body);
-    if (input.status && !VALID_PIPELINE_STATUSES.includes(input.status)) {
+    if (!VALID_PIPELINE_STATUSES.includes(input.status)) {
       return res.status(400).json({ message: `Invalid status. Must be one of: ${VALID_PIPELINE_STATUSES.join(", ")}` });
     }
     const userId = (req.session as any)?.userId || null;
@@ -894,13 +921,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (error instanceof GarmentVerificationError) return res.status(error.statusCode).json({ message: error.message });
       throw error;
     }
-    if (!updated) return res.status(404).json({ message: "Order not found" });
+    if (!updated) return res.status(409).json({ message: "Order status cannot be changed" });
     if (updated.siteId != null) {
-      const actionType = input.status === "delivered"
-        ? "order_delivered"
-        : input.status === "cancelled"
-          ? "order_cancelled"
-          : "order_processed";
+      const actionType = input.status === "delivered" ? "order_delivered" : "order_processed";
       await trackEmployeeActivity(req, {
         siteId: updated.siteId,
         actionType,
@@ -990,11 +1013,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const userId = (req.session as any)?.userId || "unknown";
     if (!(await canAccessOrder(req, Number(req.params.id)))) return res.status(403).json({ message: "Forbidden" });
     const updated = await storage.requestCancellation(Number(req.params.id), reason, userId);
-    if (!updated) return res.status(404).json({ message: "Order not found" });
+    if (!updated) return res.status(409).json({ message: "Cancellation no longer available" });
     if (updated.siteId != null) {
       await trackEmployeeActivity(req, {
         siteId: updated.siteId,
-        actionType: "order_cancelled",
+        actionType: "order_cancellation_requested",
         orderId: updated.id,
         amount: updated.totalAmount,
         metadata: { reason, requested: true },
@@ -1004,10 +1027,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.post("/api/orders/:id/approve-cancellation", isAuthenticated, async (req, res) => {
+    const parsed = cancellationReviewSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ message: "Invalid cancellation request" });
     const userId = (req.session as any)?.userId || "unknown";
-    if (!(await canAccessOrder(req, Number(req.params.id)))) return res.status(403).json({ message: "Forbidden" });
     const order = await storage.getOrder(Number(req.params.id));
-    if (!order?.siteId || !(await requireSiteRole(req, res, order.siteId, ["owner", "manager"]))) return;
+    if (!order?.siteId || !(await canAccessSite(req, order.siteId)) || !(req as any).managedSiteIds?.includes(order.siteId)) {
+      return res.status(403).json({ message: "Insufficient permissions" });
+    }
     const orderId = Number(req.params.id);
     const cancellation = await db.transaction(async tx => {
       const [cancelled] = await tx.update(orders).set({
@@ -1016,17 +1042,20 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         cancellationReviewedBy: userId,
         cancellationReviewedAt: new Date(),
         updatedAt: new Date(),
-      }).where(and(eq(orders.id, orderId), eq(orders.status, "cancellation_requested"))).returning();
+      }).where(and(
+        eq(orders.id, orderId), eq(orders.status, "cancellation_requested"),
+        parsed.data.requestedAt ? eq(orders.cancellationRequestedAt, new Date(parsed.data.requestedAt)) : undefined,
+      )).returning();
       if (!cancelled) return undefined;
       await tx.insert(orderStatusHistory).values({ orderId, status: "cancelled", changedBy: userId, notes: "Cancellation approved" });
       const [site] = await tx.select({ organisationId: sites.organisationId }).from(sites).where(eq(sites.id, cancelled.siteId!)).limit(1);
       if (!site) throw new Error("Order site organisation not found");
       await restoreSubscriptionUsageForCancelledOrder(tx, site.organisationId, orderId);
+      await refreshCustomerAnalyticsFromHistory(cancelled.customerId, tx);
       return { order: cancelled, organisationId: site.organisationId };
     });
-    if (!cancellation) return res.status(404).json({ message: "Order not found" });
+    if (!cancellation) return res.status(409).json({ message: "Cancellation already processed" });
     const { order: updated, organisationId } = cancellation;
-    await refreshCustomerAnalyticsFromHistory(updated.customerId);
     invalidateSubscriptionDashboard(organisationId);
     if (updated.siteId != null) {
       await trackEmployeeActivity(req, {
@@ -1045,11 +1074,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!parsed.success) return res.status(400).json({ message: "Invalid rejection note" });
     const { note } = parsed.data;
     const userId = (req.session as any)?.userId || "unknown";
-    if (!(await canAccessOrder(req, Number(req.params.id)))) return res.status(403).json({ message: "Forbidden" });
     const order = await storage.getOrder(Number(req.params.id));
-    if (!order?.siteId || !(await requireSiteRole(req, res, order.siteId, ["owner", "manager"]))) return;
-    const updated = await storage.rejectCancellation(Number(req.params.id), userId, note || "");
-    if (!updated) return res.status(404).json({ message: "Order not found" });
+    if (!order?.siteId || !(await canAccessSite(req, order.siteId)) || !(req as any).managedSiteIds?.includes(order.siteId)) {
+      return res.status(403).json({ message: "Insufficient permissions" });
+    }
+    const updated = await storage.rejectCancellation(Number(req.params.id), userId, note, parsed.data.requestedAt);
+    if (!updated) return res.status(409).json({ message: "Cancellation no longer available" });
     res.json(updated);
   });
 
@@ -1062,7 +1092,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (error instanceof GarmentVerificationError) return res.status(error.statusCode).json({ message: error.message });
       throw error;
     }
-    if (!updated) return res.status(404).json({ message: "Order not found" });
+    if (!updated) return res.status(409).json({ message: "Order cannot be delivered" });
     if (updated.siteId != null) {
       await trackEmployeeActivity(req, {
         siteId: updated.siteId,
@@ -1403,7 +1433,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get("/api/pilotage/overview", isAuthenticated, async (req: any, res) => {
     try {
-      res.json(await getPilotageOverview(pool, scopedSites(req), new Date(), await financialZone(req)));
+      const siteIds = pilotageSites(req);
+      if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
+      res.json(await getPilotageOverview(pool, siteIds, new Date(), await financialZone(req, siteIds)));
     } catch (error) {
       console.error("Pilotage overview failed", error);
       res.status(500).json({ message: "Overview unavailable" });
@@ -1411,10 +1443,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get("/api/pilotage/today", isAuthenticated, async (req: any, res) => {
-    const siteIds = scopedSites(req);
-    const timeZone = await financialZone(req);
+    const siteIds = pilotageSites(req);
+    if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
+    const timeZone = await financialZone(req, siteIds);
     const date = reportingDateString(new Date(), timeZone);
-    if (!siteIds.length) return res.json({ date, ordersCount: 0, recentOrders: [], newCustomersCount: 0, newCustomers: [], collections: 0, expenses: 0 });
     const { start, end } = reportingDateRange(date, date, timeZone);
     const args = [siteIds, start, end];
     try {
@@ -1732,7 +1764,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       );
       await client.query(
         `UPDATE orders SET status = $2, updated_at = NOW()
-         WHERE site_id = $3
+         WHERE site_id = $3 AND status NOT IN ('cancelled', 'canceled', 'cancellation_requested', 'delivered')
            AND id IN (SELECT order_id FROM production_cycle_orders WHERE cycle_id = $1)`,
         [cycleId, cycle.stage, cycle.site_id],
       );
@@ -1741,7 +1773,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
          SELECT pco.order_id, $2, $3, 'Production cycle #' || $1
          FROM production_cycle_orders pco
          INNER JOIN orders o ON o.id = pco.order_id AND o.site_id = $4
-         WHERE pco.cycle_id = $1`,
+         WHERE pco.cycle_id = $1 AND o.status = $2`,
         [cycleId, cycle.stage, userId, cycle.site_id],
       );
       await client.query("COMMIT");
@@ -1799,7 +1831,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       );
       await client.query(
         `UPDATE orders SET status = $2, updated_at = NOW()
-         WHERE site_id = $3
+         WHERE site_id = $3 AND status NOT IN ('cancelled', 'canceled', 'cancellation_requested', 'delivered')
            AND id IN (SELECT order_id FROM production_cycle_orders WHERE cycle_id = $1)`,
         [cycleId, nextStatus, cycle.site_id],
       );
@@ -1809,7 +1841,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
          FROM production_cycle_orders pco
          INNER JOIN production_cycles pc ON pc.id = pco.cycle_id
          INNER JOIN orders o ON o.id = pco.order_id AND o.site_id = $3
-         WHERE pco.cycle_id = $1`,
+         WHERE pco.cycle_id = $1 AND o.status = $2`,
         [cycleId, nextStatus, cycle.site_id],
       );
       await client.query("COMMIT");

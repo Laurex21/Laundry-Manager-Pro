@@ -153,8 +153,7 @@ export interface IStorage {
   createSubscription(userId: string, planId: number): Promise<Subscription>;
 
   requestCancellation(id: number, reason: string, requestedBy: string): Promise<Order | undefined>;
-  approveCancellation(id: number, reviewedBy: string): Promise<Order | undefined>;
-  rejectCancellation(id: number, reviewedBy: string, note: string): Promise<Order | undefined>;
+  rejectCancellation(id: number, reviewedBy: string, note: string, requestedAt?: string): Promise<Order | undefined>;
   getPendingCancellations(siteId: number | number[] | null): Promise<any[]>;
   markDelivered(id: number, deliveredAt: Date): Promise<Order | undefined>;
   getProductionDelays(siteId: number | number[] | null): Promise<any[]>;
@@ -196,6 +195,10 @@ export interface IStorage {
   switchSite(userId: string, siteId: number | null): Promise<void>;
   migrateToMultiSite(): Promise<void>;
   getUserSiteRole(userId: string, siteId: number): Promise<string | null>;
+}
+
+function isCancellationStatus(status: string) {
+  return ["cancelled", "canceled", "cancellation_requested"].includes(status);
 }
 
 export class DatabaseStorage implements IStorage {
@@ -370,7 +373,7 @@ export class DatabaseStorage implements IStorage {
       return line ? { ...item, lineTotal:line.total, fee:line.fee, minimumApplied:line.minimumApplied,
         service:{...item.service,name:line.name,unit:line.unit} } : item;
     });
-    const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, id)).orderBy(orderStatusHistory.changedAt);
+    const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, id)).orderBy(orderStatusHistory.changedAt, orderStatusHistory.id);
     const corrections = await db.select().from(orderCorrections).where(eq(orderCorrections.orderId, id)).orderBy(desc(orderCorrections.createdAt));
 
     return {
@@ -395,86 +398,77 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null): Promise<Order | undefined> {
-    if (status === "delivered") {
-      return db.transaction(async (tx) => {
-        await tx.execute(sql`SELECT id FROM orders WHERE id = ${id} FOR UPDATE`);
-        const [order] = await tx.select().from(orders).where(eq(orders.id, id)).limit(1);
-        if (!order) return undefined;
+    if (isCancellationStatus(status)) return undefined;
+    return db.transaction(async (tx) => {
+      const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+      if (!order || isCancellationStatus(order.status)) return undefined;
+      if (status === "delivered") {
         if (order.status === "delivered") return order;
         if (order.requiresGarmentVerification) {
           const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
           if (!canDeliverGarments(garments)) throw new GarmentVerificationError("Resolve the garment return before delivery");
         }
-        const [updated] = await tx.update(orders).set({ status, paymentStatus: paymentStatus || order.paymentStatus, deliveredAt: order.deliveredAt ?? new Date(), updatedAt: new Date() }).where(eq(orders.id, id)).returning();
-        if (updated) await tx.insert(orderStatusHistory).values({ orderId: id, status, changedBy: changedBy || null });
-        return updated;
-      });
-    }
-    const [existing] = await db.select().from(orders).where(eq(orders.id, id)).limit(1);
-    if (!existing) return undefined;
-    const now = new Date();
-    const updates: any = { status, updatedAt: new Date() };
-    if (paymentStatus) updates.paymentStatus = paymentStatus;
-    if (status === "ready" && !existing.readyAt) updates.readyAt = now;
-    if (status === "delivered" && !existing.deliveredAt) updates.deliveredAt = now;
-    if (status === "cancelled" && !existing.cancelledAt) updates.cancelledAt = now;
-    const [updated] = await db.update(orders).set(updates).where(eq(orders.id, id)).returning();
-    if (updated) {
-      await db.insert(orderStatusHistory).values({
-        orderId: id,
-        status,
-        changedBy: changedBy || null,
-      });
-      if (status === "cancelled") await refreshCustomerAnalyticsFromHistory(updated.customerId);
-    }
-    return updated;
+      }
+      const now = new Date();
+      const [updated] = await tx.update(orders).set({
+        status, updatedAt: now,
+        ...(paymentStatus ? { paymentStatus } : {}),
+        ...(status === "ready" && !order.readyAt ? { readyAt: now } : {}),
+        ...(status === "delivered" && !order.deliveredAt ? { deliveredAt: now } : {}),
+      }).where(eq(orders.id, id)).returning();
+      await tx.insert(orderStatusHistory).values({ orderId: id, status, changedBy: changedBy || null });
+      return updated;
+    });
   }
 
   async getOrderStatusHistory(orderId: number): Promise<OrderStatusHistoryEntry[]> {
-    return await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.changedAt);
+    return await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.changedAt, orderStatusHistory.id);
   }
 
   async requestCancellation(id: number, reason: string, requestedBy: string): Promise<Order | undefined> {
-    const [updated] = await db.update(orders).set({
-      status: "cancellation_requested",
-      cancellationReason: reason,
-      cancellationRequestedBy: requestedBy,
-      cancellationRequestedAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(orders.id, id)).returning();
-    if (updated) {
-      await db.insert(orderStatusHistory).values({ orderId: id, status: "cancellation_requested", changedBy: requestedBy, notes: `Cancellation requested: ${reason}` });
-    }
-    return updated;
+    return db.transaction(async tx => {
+      const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+      if (!order || order.status === "delivered" || isCancellationStatus(order.status)) return undefined;
+      // Legacy imports can have no history, or a last event out of sync with the order.
+      const [last] = await tx.select({ status: orderStatusHistory.status }).from(orderStatusHistory)
+        .where(eq(orderStatusHistory.orderId, id)).orderBy(desc(orderStatusHistory.id)).limit(1);
+      if (last?.status !== order.status) {
+        await tx.insert(orderStatusHistory).values({ orderId: id, status: order.status, notes: "Status before cancellation request" });
+      }
+      const now = new Date();
+      const [updated] = await tx.update(orders).set({
+        status: "cancellation_requested", cancellationReason: reason,
+        cancellationRequestedBy: requestedBy, cancellationRequestedAt: now, updatedAt: now,
+        cancellationReviewedBy: null, cancellationReviewedAt: null, cancellationRejectionNote: null,
+      }).where(eq(orders.id, id)).returning();
+      await tx.insert(orderStatusHistory).values({
+        orderId: id, status: "cancellation_requested", changedBy: requestedBy, notes: `Cancellation requested: ${reason}`,
+      });
+      return updated;
+    });
   }
 
-  async approveCancellation(id: number, reviewedBy: string): Promise<Order | undefined> {
-    const [updated] = await db.update(orders).set({
-      status: "cancelled",
-      cancelledAt: new Date(),
-      cancellationReviewedBy: reviewedBy,
-      cancellationReviewedAt: new Date(),
-      updatedAt: new Date(),
-    }).where(eq(orders.id, id)).returning();
-    if (updated) {
-      await db.insert(orderStatusHistory).values({ orderId: id, status: "cancelled", changedBy: reviewedBy, notes: "Cancellation approved" });
-      await refreshCustomerAnalyticsFromHistory(updated.customerId);
-    }
-    return updated;
-  }
-
-  async rejectCancellation(id: number, reviewedBy: string, note: string): Promise<Order | undefined> {
-    const [updated] = await db.update(orders).set({
-      status: "received",
-      cancellationReviewedBy: reviewedBy,
-      cancellationReviewedAt: new Date(),
-      cancellationRejectionNote: note,
-      updatedAt: new Date(),
-    }).where(eq(orders.id, id)).returning();
-    if (updated) {
-      await db.insert(orderStatusHistory).values({ orderId: id, status: "received", changedBy: reviewedBy, notes: `Cancellation rejected: ${note}` });
-    }
-    return updated;
+  async rejectCancellation(id: number, reviewedBy: string, note: string, requestedAt?: string): Promise<Order | undefined> {
+    return db.transaction(async tx => {
+      const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+      if (order?.status !== "cancellation_requested") return undefined;
+      if (requestedAt && order.cancellationRequestedAt?.getTime() !== Date.parse(requestedAt)) return undefined;
+      // Ignore duplicate requests from older versions. IDs break ties between events in one transaction.
+      const [prior] = await tx.select({ status: orderStatusHistory.status }).from(orderStatusHistory)
+        .where(and(eq(orderStatusHistory.orderId, id), ne(orderStatusHistory.status, "cancellation_requested")))
+        .orderBy(desc(orderStatusHistory.id)).limit(1);
+      const status = prior?.status ?? (order.readyAt ? "ready" : "received");
+      if (isCancellationStatus(status)) return undefined;
+      const now = new Date();
+      const [updated] = await tx.update(orders).set({
+        status, cancellationReviewedBy: reviewedBy, cancellationReviewedAt: now,
+        cancellationRejectionNote: note, updatedAt: now,
+      }).where(and(eq(orders.id, id), eq(orders.status, "cancellation_requested"))).returning();
+      await tx.insert(orderStatusHistory).values({
+        orderId: id, status, changedBy: reviewedBy, notes: `Cancellation rejected: ${note}`,
+      });
+      return updated;
+    });
   }
 
   async getPendingCancellations(siteId: number | number[] | null): Promise<any[]> {
@@ -491,7 +485,7 @@ export class DatabaseStorage implements IStorage {
     return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM orders WHERE id = ${id} FOR UPDATE`);
     const [order] = await tx.select().from(orders).where(eq(orders.id, id));
-    if (!order) return undefined;
+    if (!order || isCancellationStatus(order.status)) return undefined;
     if (order.status === "delivered") return order;
     if (order.requiresGarmentVerification) {
       const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
