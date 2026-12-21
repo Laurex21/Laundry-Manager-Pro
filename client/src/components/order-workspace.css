@@ -31,7 +31,8 @@
 .xp-order{border:0;border-radius:0;box-shadow:none;border-bottom:1px solid hsl(var(--border))}
 .xp-order:last-child{border-radius:0 0 1rem 1rem;border-bottom:0}
 .xp-client:hover b{text-decoration:underline}
-.xp-id,.xp-id>span,.xp-row small{display:flex;align-items:center;gap:.23rem;flex-wrap:wrap;font-size:.73rem;font-weight:500}
+.xp-id,.xp-id>span:not([data-testid="order-identity"]),.xp-row small{display:flex;align-items:center;gap:.23rem;flex-wrap:wrap;font-size:.73rem;font-weight:500}
+.xp-id>[data-testid="order-identity"]{font-size:.9rem}
 .xp-id{color:hsl(var(--primary));margin-top:.25rem}
 .xp-balance strong{display:block;font-size:.95rem}
 .xp-state button{max-width:100%;min-width:0;white-space:normal;height:auto;min-height:2.25rem;line-height:1.2}

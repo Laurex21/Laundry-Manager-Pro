@@ -1,6 +1,7 @@
 export type Pickup = {
   id: number;
   reference: string;
+  legacyOrderNumber?: number;
   customer: string;
   pickupDay: string | null;
   pieces: string;

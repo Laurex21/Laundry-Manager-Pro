@@ -20,8 +20,15 @@ export function classicOrderNumber(source: OrderIdentifierSource): string {
   return !source.orderReference && !source.orderNumber ? numeric(source.id) : '';
 }
 
-export function appendClassicOrderNumber(primary: number | string, source: OrderIdentifierSource): string {
-  const code = String(primary ?? '');
-  const classic = classicOrderNumber(source);
-  return classic && classic !== code ? `${code} · N° ${classic}` : code;
+/** A payment or alert can have its own id. Only an order's site number belongs here. */
+export function orderIdentity(source: OrderIdentifierSource, language = "fr") {
+  const number = classicOrderNumber(source);
+  const code = String(typeof source === "object"
+    ? source?.orderReference || source?.orderNumber || ""
+    : source ?? "").trim();
+  const prefix = language.startsWith("en") ? "No." : language.startsWith("pt") ? "N.º" : "N°";
+  return {
+    primary: number ? `${prefix} ${number}` : code,
+    reference: number && code !== number && !numeric(code) ? code : "",
+  };
 }

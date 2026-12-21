@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, Loader2, Plus, Wallet } from "lucide-react";
@@ -62,7 +63,7 @@ export function CustomerCreditTab({ customerId }: { customerId: number }) {
                 <p className="text-sm font-medium">{t(`credit_reason_${entry.reason}`, { defaultValue: entry.reason })}</p>
                 <p className="truncate text-xs text-muted-foreground">
                   {new Date(entry.created_at).toLocaleString()} · {entry.site_name}
-                  {entry.linked_order_id ? ` · #${entry.linked_order_id}` : ""}
+                  {entry.linked_order_id && <OrderIdentity order={{orderReference: entry.orderReference, legacyOrderNumber: entry.legacyOrderNumber}} />}
                   {entry.created_by_name ? ` · ${entry.created_by_name}` : ""}
                   {entry.notes ? ` · ${entry.notes}` : ""}
                 </p>

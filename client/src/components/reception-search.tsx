@@ -1,10 +1,10 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useQuery } from "@tanstack/react-query";
 import { Camera, ScanLine, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { orderDisplayLabel } from "@/lib/order-display";
 import { receptionMatches, type DirectoryEntry, type OrderEntry } from "@/lib/reception";
 import { StatusBadge } from "./status-badge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
@@ -96,7 +96,7 @@ export function ReceptionSearch() {
         {failed && <button className="ml-2 font-bold text-primary" onClick={() => { void orders.refetch(); if (contacts) void customers.refetch(); }}>{t("retry")}</button>}
       </div>
       {results.orders.slice(0,limit).map(o => <Link key={o.id} href={"/orders/"+o.id} className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-muted">
-        <span className="min-w-0 break-words"><b>{o.customer?.name}</b><br />{orderDisplayLabel(o)}</span><StatusBadge status={o.status} />
+        <span className="min-w-0 break-words"><b>{o.customer?.name}</b><br /><OrderIdentity order={o} /></span><StatusBadge status={o.status} />
       </Link>)}
       {results.customers.slice(0,limit).map(c => <Link key={c.id} href={"/customers/"+c.id} className="block break-words px-4 py-3 hover:bg-muted">
         <b>{c.name}</b> · {c.phone}

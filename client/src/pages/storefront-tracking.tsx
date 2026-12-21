@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { REQUEST_LABELS } from "@shared/storefront";
@@ -17,7 +18,7 @@ export default function StorefrontTracking() {
     {data && <div className="sf-stack"><div className="sf-hero"><span className="sf-eyebrow">{data.shop.name}</span><h1>{REQUEST_LABELS[data.status]}</h1><p className="sf-muted">{data.reference}</p></div>
     {data.status === "submitted" && <Message>Le pressing doit encore accepter votre dépôt. Vous pouvez revenir sur cette page pour suivre sa réponse.</Message>}
     {data.status === "awaiting_dropoff" && <Message>Votre dépôt est accepté. Apportez les vêtements à cette adresse : {data.shop.address}. Le pressing vérifiera les articles et leur poids.</Message>}
-    {data.order && <Message>Commande {data.order.reference} : {statuses[data.order.status] ?? data.order.status}. Paiement : {data.order.paymentStatus === "paid" ? "réglé" : data.order.paymentStatus === "partial" ? "partiellement réglé" : "à régler au pressing"}.</Message>}
+    {data.order && <Message>Commande <OrderIdentity order={{ orderReference: data.order.reference, legacyOrderNumber: data.order.legacyOrderNumber }} /> · {statuses[data.order.status] ?? data.order.status}. Paiement : {data.order.paymentStatus === "paid" ? "réglé" : data.order.paymentStatus === "partial" ? "partiellement réglé" : "à régler au pressing"}.</Message>}
     <QuoteSummary quote={data.finalQuote ?? data.estimate} />
     {data.status === "awaiting_customer_approval" && <section className="sf-card sf-stack"><h2>Confirmez le devis définitif</h2><p>Le pressing a vérifié votre dépôt. Votre accord porte sur le montant affiché ci-dessus.</p><label className="sf-check"><input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} />J’accepte ce montant et le mode de facturation indiqué.</label><div className="sf-actions"><button disabled={!agreed || action.busy} onClick={() => decide(true)}>Accepter le devis</button><button className="sf-secondary" disabled={action.busy} onClick={() => decide(false)}>Refuser ce devis</button></div></section>}
     {data.status === "ready_to_convert" && <Message>Votre accord est enregistré. Le pressing va créer la commande.</Message>}

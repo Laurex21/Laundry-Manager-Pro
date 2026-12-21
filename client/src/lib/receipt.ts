@@ -1,3 +1,4 @@
+import { receiptOrderIdentity } from "@shared/receipt-order-identity";
 import type { IntakeSnapshot } from "@shared/order-intake";
 import { cancellationBanner } from "@shared/receipt-cancellation";
 import { safeReceiptDocument } from "./receipt-safety";
@@ -178,16 +179,6 @@ function getContactLines(settings: ReceiptSettings): string[] {
   return [addressPart, settings.country, registrationLine, settings.phone, settings.phone2, settings.email, settings.website].filter(Boolean) as string[];
 }
 
-function getReceiptContactLines(settings: ReceiptSettings, receiptNumber: number | string, lang: string): string[] {
-  const receiptLine = `${label("Receipt No.", "N° Reçu", lang)} #${receiptNumber}`;
-  const lines = getContactLines(settings);
-  const phoneIndex = lines.findIndex((line) => line === settings.phone);
-  if (phoneIndex >= 0) {
-    return [...lines.slice(0, phoneIndex + 1), receiptLine, ...lines.slice(phoneIndex + 1)];
-  }
-  return [...lines, receiptLine];
-}
-
 function chronologicalPayments(payments: any[]): any[] {
   return [...payments].sort((a: any, b: any) => {
     const aTime = new Date(a.date || a.createdAt || 0).getTime();
@@ -362,6 +353,7 @@ function buildThermalReceiptHtml(args: {
   depositCredit?:number;
   title: string;
   orderId: number | string;
+  legacyOrderNumber?: number | string | null;
   businessName: string;
   contactLines: string[];
   customerName: string;
@@ -429,7 +421,7 @@ function buildThermalReceiptHtml(args: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(args.title)} #${args.orderId}</title>
+  <title>${escapeHtml(args.title)} #${escapeHtml(args.orderId)}</title>
   <style>
     @page { size: 80mm auto; margin: 0; }
     * { box-sizing: border-box; }
@@ -472,7 +464,7 @@ function buildThermalReceiptHtml(args: {
     </section>
     ${args.cancelled ? cancellationBanner(args.lang, true) : ""}
     ${thermalDivider()}
-    ${thermalLine(label("Order No.", "N° Commande", args.lang), `#${args.orderId}`)}
+    ${receiptOrderIdentity({orderNumber: args.orderId, legacyOrderNumber: args.legacyOrderNumber}, args.lang, true)}
     ${thermalLine(label("Customer", "Client", args.lang), args.customerName || label("N/A", "N/D", args.lang))}
     ${args.customerPhone ? thermalLine(label("Phone", "Téléphone", args.lang), args.customerPhone) : ""}
     ${thermalLine(label("Order Date", "Date de commande", args.lang), args.orderDate)}
@@ -617,7 +609,7 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
     ? buildPaymentHistoryHtml(order.payments || [], orderTotal, symbol, lang, order.entryDate, cancelled)
     : `<div style="font-size:12px;color:#94a3b8;font-style:italic;">${label("No payments recorded", "Aucun paiement enregistré", lang)}</div>`;
 
-  const contactLines = getReceiptContactLines(settings, displayOrderId, lang);
+  const contactLines = getContactLines(settings);
   const tagline = settings.tagline || label("Laundry Service", "Service de Blanchisserie", lang);
   const headerHtml = buildHeader(settings.businessName, tagline, contactLines, settings.receiptHeaderColor, settings.logoBase64, settings.showLogo);
   const termsHtml = settings.showTerms ? buildTermsHtml(settings, lang) : "";
@@ -631,7 +623,7 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${depositLabel} - ${orderTitle} ${orderDisplayId(order)}</title>
+  <title>${depositLabel} - ${orderTitle} ${escapeHtml(displayOrderId)}</title>
   <style>
     ${receiptPrintCss()}
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -678,10 +670,7 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
     <div class="header">
       <div class="brand">
         ${headerHtml}
-        <div class="order-id-inline">
-          <div class="label">${label("Order No.", "N° Commande", lang)}</div>
-          <div class="id">#${orderDisplayId(order)}</div>
-        </div>
+        ${receiptOrderIdentity(order, lang)}
         <div class="deposit-badge">${depositLabel}</div>
       </div>
     </div>
@@ -800,8 +789,9 @@ export function thermalDocument(order:any,symbol:string,settings:ReceiptSettings
     cancelled: order.status === "cancelled",
     title: label("Thermal Receipt", "Ticket thermique", lang),
     orderId: displayOrderId,
+    legacyOrderNumber: order.legacyOrderNumber ?? order.orderNumber,
     businessName: settings.businessName,
-    contactLines: getReceiptContactLines(settings, displayOrderId, lang),
+    contactLines: getContactLines(settings),
     customerName: customer.name || "",
     customerPhone: customer.phone || "",
     orderDate: entryDate,
@@ -844,6 +834,7 @@ export function printDepositReceipt(order: any, symbol: string, settings: Receip
 }
 
 type ReceiptPayment = {
+  legacyOrderNumber?: number | string | null;
   amount: string;
   method: string;
   date: string;
@@ -883,8 +874,9 @@ export function generateThermalPaymentReceipt(
     cancelled: payment.orderStatus === "cancelled",
     title: label("Thermal Payment Receipt", "Ticket paiement thermique", lang),
     orderId,
+    legacyOrderNumber: payment.legacyOrderNumber,
     businessName: settings.businessName,
-    contactLines: getReceiptContactLines(settings, orderId, lang),
+    contactLines: getContactLines(settings),
     customerName: customer?.name || "",
     customerPhone: customer?.phone || "",
     orderDate: formatReceiptDateTime(entryDate || new Date(), lang),
@@ -924,6 +916,7 @@ export type PaymentReceiptOrder = Pick<OrderWithDetails,
   "id" | "siteId" | "status" | "orderReference" | "customer" | "items" | "garmentItems" | "discount" | "pickupCost" | "totalAmount"
 > & {
   orderNumber?: number | string;
+  legacyOrderNumber?: number;
   entryDate: string | null;
   pickupDate: string | null;
   payments: RecordedPayment[];
@@ -946,7 +939,7 @@ export function downloadRecordedPaymentReceipt(
 
   return generatePaymentReceipt(
     orderDisplayId(order), order.customer, order.items, order.garmentItems,
-    { amount: payment.amount, method: payment.method, date: payment.date, newStatus, orderStatus: order.status, agentName: payment.collectedByEmployee?.name },
+    { legacyOrderNumber: order.legacyOrderNumber ?? order.orderNumber, amount: payment.amount, method: payment.method, date: payment.date, newStatus, orderStatus: order.status, agentName: payment.collectedByEmployee?.name },
     paymentsThroughSelection, order.entryDate || payment.date, order.pickupDate || "", Number(order.discount || 0),
     symbol, { ...settings, receiptLanguage: "fr" }, Number(order.pickupCost || 0), format, undefined,
     { paymentId, orderTotal: order.totalAmount },
@@ -1014,7 +1007,7 @@ export function generatePaymentReceipt(
     ? buildPaymentHistoryHtml(allPayments, orderTotal, symbol, lang, payment.date, cancelled)
     : "";
 
-  const contactLines = getReceiptContactLines(settings, orderId, lang);
+  const contactLines = getContactLines(settings);
   const tagline = settings.tagline || label("Laundry Service", "Service de Blanchisserie", lang);
   const headerHtml = buildHeader(settings.businessName, tagline, contactLines, settings.receiptHeaderColor, settings.logoBase64, settings.showLogo);
   const termsHtml = settings.showTerms ? buildTermsHtml(settings, lang) : "";
@@ -1028,7 +1021,7 @@ export function generatePaymentReceipt(
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${receiptTitle} - ${orderTitle} ${orderId}</title>
+  <title>${receiptTitle} - ${orderTitle} ${escapeHtml(orderId)}</title>
   <style>
     ${receiptPrintCss()}
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -1069,10 +1062,7 @@ export function generatePaymentReceipt(
     <div class="header">
       <div class="brand">
         ${headerHtml}
-        <div class="order-id-inline">
-          <div class="label">${label("Order No.", "N° Commande", lang)}</div>
-          <div class="id">#${orderId}</div>
-        </div>
+        ${receiptOrderIdentity({orderNumber: orderId, legacyOrderNumber: payment.legacyOrderNumber}, lang)}
         ${recordedCopy ? `<p style="margin-top:8px;font-size:13px;">${receiptTitle} · Paiement n° ${recordedCopy.paymentId}</p>` : ""}
       </div>
     </div>

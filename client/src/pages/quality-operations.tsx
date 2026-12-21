@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -77,7 +78,7 @@ export default function QualityOperations({ embedded = false }: { embedded?: boo
                 <p className="font-semibold">{item.garment.quantity}× {item.garment.itemName}</p>
                 <Badge variant={item.returnCase.status === "pending_review" ? "destructive" : "secondary"}>{t(`customer_return_status_${item.returnCase.status}`)}</Badge>
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">{item.customer.name} · #{item.order.id}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{item.customer.name} · <OrderIdentity order={item.order} /></p>
               <p className="mt-2 line-clamp-2 text-sm">{item.returnCase.customerComment}</p>
               <p className="mt-2 text-xs text-muted-foreground">{formatBusinessDateTime(item.returnCase.returnedAt)}</p>
             </div>

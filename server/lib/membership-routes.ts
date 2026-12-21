@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { permits } from "../../shared/team-access";
 import { standardSaasSettings } from "./saas-access";
 import type { Express } from "express";
@@ -542,9 +543,10 @@ export function registerMembershipRoutes(app: Express, effectivePlanSlug: (req: 
     const garments = await db.select({ itemName: garmentItems.itemName, quantity: garmentItems.quantity, color: garmentItems.color, textileReserve:garmentItems.textileReserve }).from(garmentItems).where(eq(garmentItems.orderId, orderId)).orderBy(garmentItems.id);
     const settlements = row.order.intake && (!req.customTeamSite || permits(req.teamProfile,"payments"))
       ? await db.select({amount:orderPayments.amount,method:orderPayments.method}).from(orderPayments).where(eq(orderPayments.orderId,orderId)) : null;
-    const siteOrders = await db.select({ id: orders.id }).from(orders).where(eq(orders.siteId, siteId)).orderBy(asc(orders.createdAt), asc(orders.id));
-    const siteOrderIndex = siteOrders.findIndex((siteOrder) => siteOrder.id === orderId);
-    const order = { ...row.order, orderNumber: row.order.orderReference ?? (siteOrderIndex >= 0 ? siteOrderIndex + 1 : row.order.id) };
+    const ranks = siteOrderRanks(db, [siteId]);
+    const [rank] = await db.select().from(ranks).where(eq(ranks.id, orderId));
+    const legacyOrderNumber = rank?.legacyOrderNumber;
+    const order = { ...row.order, legacyOrderNumber, orderNumber: row.order.orderReference ?? legacyOrderNumber ?? row.order.id };
     const [org] = await db.select({ ownerId: organisations.ownerId }).from(organisations).where(eq(organisations.id, organisationId)).limit(1);
     const [settings] = org ? await db.select().from(businessSettings).where(eq(businessSettings.userId, org.ownerId)).limit(1) : [];
     const subscriptionPayments = await db.select({ id: membershipSubscriptionPayments.id, status: membershipSubscriptionPayments.status, amount: membershipSubscriptionPayments.amount }).from(membershipSubscriptionPayments)

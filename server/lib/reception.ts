@@ -48,7 +48,7 @@ export async function getReception(
           AND p.date >= $4::timestamp AND p.date < $5::timestamp
       ) END AS receipts,
       (SELECT coalesce(json_agg(json_build_object(
-        'id', q.id, 'reference', coalesce(q.order_reference, q.classic::text),
+        'id', q.id, 'reference', coalesce(q.order_reference, q.classic::text), 'legacyOrderNumber', q.classic,
         'customer', c.name, 'pickupDay', to_char(q.pickup_date AT TIME ZONE 'UTC' AT TIME ZONE $3::text,'YYYY-MM-DD'),
         'pieces', coalesce(i.pieces,0)::text, 'kg', coalesce(i.kg,0)::text,
         'balance', CASE WHEN $6 THEN greatest(0,q.total_amount - coalesce(p.paid,0))::text END

@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { db } from "../db";
@@ -124,7 +125,11 @@ export class StorefrontService {
   async tracking(secret: string) {
     const request = await this.tracked(secret);
     const [shop] = await this.database.select().from(shops).where(eq(shops.id, request.storefrontId));
-    const [order] = request.convertedOrderId ? await this.database.select({ reference: orders.orderReference, status: orders.status, paymentStatus: orders.paymentStatus }).from(orders).where(and(eq(orders.id, request.convertedOrderId), eq(orders.siteId, request.siteId))) : [];
+    const ranks = siteOrderRanks(this.database, [request.siteId]);
+    const [order] = request.convertedOrderId ? await this.database.select({
+      reference: orders.orderReference, legacyOrderNumber: ranks.legacyOrderNumber,
+      status: orders.status, paymentStatus: orders.paymentStatus,
+    }).from(orders).innerJoin(ranks, eq(ranks.id, orders.id)).where(and(eq(orders.id, request.convertedOrderId), eq(orders.siteId, request.siteId))) : [];
     const history = await this.database.select({ action: events.action, note: events.note, createdAt: events.createdAt }).from(events).where(eq(events.requestId, request.id)).orderBy(events.id);
     return { reference: request.reference, status: request.status, version: request.version, estimate: request.estimate, finalQuote: request.finalQuote, shop: { name: shop.name, whatsapp: shop.whatsapp, address: shop.address }, history, order: order ?? null };
   }

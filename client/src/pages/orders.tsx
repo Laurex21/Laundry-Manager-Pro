@@ -1,3 +1,4 @@
+import { classicOrderNumber, orderIdentity } from "@shared/order-identifiers";
 import { Clock3, ClockAlert, SlidersHorizontal, Store, PackageCheck } from "lucide-react";
 import { Initials, MoreActions, useOrderAccess, useOrderLabels } from "@/components/order-workspace";
 import { outstanding, quantities } from "@/lib/order-workspace";
@@ -297,7 +298,8 @@ function buildOrderConfirmationWhatsAppMessage({
   paidAmount?: number;
 }): string {
   const firstName = String(order.customer?.name || "").trim().split(/\s+/)[0] || "customer";
-  const displayId = orderDisplayId(order);
+  const { reference } = orderIdentity(order);
+  const displayId = classicOrderNumber(order) || orderDisplayId(order);
   const total = Number(order.totalAmount) || 0;
   const paid = paidAmount ?? (order.payments || []).reduce((sum: number, payment: any) => sum + Number(payment.amount || 0), 0);
   const balance = Math.max(0, total - paid);
@@ -307,6 +309,7 @@ function buildOrderConfirmationWhatsAppMessage({
       `Bonjour ${firstName},`,
       "",
       `Votre commande ${businessName} #${displayId} a bien été enregistrée.`,
+      ...(reference ? [reference] : []),
       `Total : ${symbol}${total.toFixed(2)}.`,
       `Payé : ${symbol}${paid.toFixed(2)}.`,
       `Solde : ${balance === 0 ? "entièrement payé" : `${symbol}${balance.toFixed(2)}`}.`,
@@ -322,6 +325,7 @@ function buildOrderConfirmationWhatsAppMessage({
       `Olá ${firstName},`,
       "",
       `A sua encomenda ${businessName} #${displayId} foi registada.`,
+      ...(reference ? [reference] : []),
       `Total: ${symbol}${total.toFixed(2)}.`,
       `Pago: ${symbol}${paid.toFixed(2)}.`,
       `Saldo: ${balance === 0 ? "totalmente pago" : `${symbol}${balance.toFixed(2)}`}.`,
@@ -336,6 +340,7 @@ function buildOrderConfirmationWhatsAppMessage({
     `Hello ${firstName},`,
     "",
     `Your ${businessName} order #${displayId} has been registered.`,
+    ...(reference ? [reference] : []),
     `Total: ${symbol}${total.toFixed(2)}.`,
     `Paid: ${symbol}${paid.toFixed(2)}.`,
     `Balance: ${balance === 0 ? "fully paid" : `${symbol}${balance.toFixed(2)}`}.`,
@@ -489,7 +494,7 @@ export default function Orders() {
       result = result.filter((o: any) =>
         o.id.toString().includes(q) ||
         (phone && String(o.customer?.phone??"").replace(/[^0-9]/g,"").includes(phone)) ||
-        String(orderDisplayLabel(o)).toLowerCase().includes(q) ||
+        orderDisplayLabel(o, i18n.language).toLowerCase().includes(q) ||
         (o.customer?.name || "").toLowerCase().includes(q)
       );
     }
@@ -548,7 +553,7 @@ export default function Orders() {
         <Dialog open={open && canWrite("orders")} onOpenChange={(next) => { setOpen(next); if (!next && correctionOrderId) window.history.replaceState({}, "", "/orders"); }}>
           <DialogContent data-testid="new-order-dialog" className="inset-0 top-0 left-0 h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 gap-3 overflow-x-hidden overflow-y-auto overscroll-contain border-0 bg-[#F8FAFC] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:left-1/2 sm:top-1/2 sm:h-auto sm:max-h-[94dvh] sm:w-full sm:max-w-[700px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:p-6 sm:[scrollbar-gutter:stable] content-start lg:h-[calc(100dvh-1.5rem)] lg:max-h-none lg:max-w-[1080px] lg:gap-2 lg:overflow-y-auto lg:px-5 lg:py-3">
             <DialogHeader className="sticky top-0 z-20 -mx-2 rounded-xl border border-primary/10 bg-background/95 px-4 py-3 shadow-sm backdrop-blur-sm lg:mb-1">
-              <DialogTitle className="text-[#082D5B]">{correctionOrder ? `${t("correct_order")} #${orderDisplayLabel(correctionOrder)}` : t("create_new_order")}</DialogTitle>
+              <DialogTitle className="text-[#082D5B]">{correctionOrder ? <>{t("correct_order")} <OrderIdentity order={correctionOrder} /></> : t("create_new_order")}</DialogTitle>
               <DialogClose asChild><Button type="button" variant="ghost" size="icon" className="absolute right-3 top-2.5 h-9 w-9 rounded-full" aria-label={t("close", "Fermer")} title={t("close", "Fermer")}><X className="h-5 w-5" /></Button></DialogClose>
             </DialogHeader>
             {correctionOrderId > 0 && correctionOrderIsLoading ? (
@@ -601,7 +606,7 @@ export default function Orders() {
               <div className="rounded-lg border bg-muted/30 p-3 text-sm">
                 <div className="font-semibold">{createdOrder.customer?.name || t("unknown")}</div>
                 <div className="text-muted-foreground">
-                  #{orderDisplayLabel(createdOrder)} &bull; {symbol}{Number(createdOrder.totalAmount).toFixed(2)}
+                  <OrderIdentity order={createdOrder} /> &bull; {symbol}{Number(createdOrder.totalAmount).toFixed(2)}
                 </div>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -786,7 +791,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
             STATUS_SELECT_COLORS[order.status] || "border-border bg-muted text-foreground",
           )}
           title={readOnly ? accessCopy(i18n.language).historical : undefined}
-          aria-label={t("change_order_status", { order: orderDisplayId(order) })}
+          aria-label={t("change_order_status", { order: orderDisplayLabel(order, i18n.language) })}
           data-testid={`select-inline-status-${order.id}`}
         >
           {isPending ? (

@@ -1,3 +1,5 @@
+import { orderDisplayLabel } from "@/lib/order-display";
+import { OrderIdentity } from "@/components/order-identity";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Banknote, CheckCircle2, ChevronRight, ClockAlert, PackageCheck, Plus, RefreshCw, ShoppingBag, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -52,6 +54,8 @@ function PickupRow({ row, index }: { row: Pickup; index: number }) {
   const settled = show && Number(row.balance) === 0;
   const payment = show && !settled && canWrite("payments");
   const deliver = settled && canWrite("orders");
+  const ticket = { orderNumber: row.reference, legacyOrderNumber: row.legacyOrderNumber };
+  const identity = <OrderIdentity order={ticket} />;
   const detail = "/orders/" + row.id;
   const action = payment ? "/payments?orderId=" + row.id : deliver ? detail + "?handover=1" : detail;
   const actionLabel = t(payment ? "nav_collect" : deliver ? "desk_give" : "desk_view");
@@ -69,15 +73,15 @@ function PickupRow({ row, index }: { row: Pickup; index: number }) {
       <span className="min-w-0 flex-1">
         <strong className="block truncate text-sm" title={row.customer}>{row.customer}</strong>
         <span className="hidden text-xs text-muted-foreground sm:block">{quantities}</span>
-        <span className="block break-words text-xs text-muted-foreground sm:hidden">{row.reference}<br />{pickup}</span>
+        <span className="block text-sm sm:hidden">{identity}<span className="block text-xs text-muted-foreground">{pickup}</span></span>
       </span>
-      <span className="hidden w-[32%] break-words text-sm font-medium sm:block">{row.reference}</span>
+      <span className="hidden w-[32%] break-words text-sm font-medium sm:block">{identity}</span>
       <span className="hidden w-[24%] text-sm sm:block">{pickup}</span>
     </Link>
     {show && <span className={cn("w-[24%] break-words text-center text-xs font-semibold tabular-nums sm:w-[19%] sm:text-left sm:text-sm",settled && "text-emerald-700 dark:text-emerald-400")}>
       {settled ? <><CheckCircle2 className="mr-1 hidden size-4 min-[380px]:inline" />{t("desk_paid")}</> : money(row.balance!)+" "+symbol}
     </span>}
-    <Link href={action} aria-label={actionLabel+" · "+row.reference} className={cn(button,"w-[80px] shrink-0 px-1 text-xs min-[380px]:w-[90px] sm:w-[100px]",
+    <Link href={action} aria-label={actionLabel+" · "+orderDisplayLabel(ticket, i18n.language)} className={cn(button,"w-[80px] shrink-0 px-1 text-xs min-[380px]:w-[90px] sm:w-[100px]",
       payment && "border-violet-200 bg-violet-100 text-violet-700 hover:bg-violet-200")}>{actionLabel}</Link>
   </li>;
 }

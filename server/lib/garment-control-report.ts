@@ -2,13 +2,16 @@ import type { RequestHandler } from "express";
 import { reportingDateRange, validReportingTimeZone } from "./reporting-date";
 
 type Queryable = { query: (text: string, values: any[]) => Promise<{ rows: any[] }> };
-const controlsSql = `WITH controls AS (
- SELECT o.id AS "orderId", o.order_reference AS "orderReference", o.site_id AS "siteId", s.name AS "siteName",
+const controlsSql = `WITH numbered AS (
+ SELECT id, site_id, order_reference, row_number() OVER (PARTITION BY site_id ORDER BY created_at, id) AS classic
+ FROM orders WHERE site_id=ANY($1::int[])
+), controls AS (
+ SELECT o.id AS "orderId", o.classic AS "legacyOrderNumber", o.order_reference AS "orderReference", o.site_id AS "siteId", s.name AS "siteName",
  g.id AS "garmentItemId", g.item_name AS "itemName", g.quantity AS "registeredQuantity",
  c.phase, c.quantity AS "checkedQuantity", c.checked_at, c.actor_id AS "actorId",
  COALESCE((SELECT NULLIF(e.name,'') FROM employees e WHERE e.user_id=c.actor_id AND e.site_id=o.site_id ORDER BY e.id LIMIT 1),
  NULLIF(concat_ws(' ',u.first_name,u.last_name),''), NULLIF(u.business_name,'')) AS "actorName"
- FROM garment_items g JOIN orders o ON o.id=g.order_id JOIN sites s ON s.id=o.site_id
+ FROM garment_items g JOIN numbered o ON o.id=g.order_id JOIN sites s ON s.id=o.site_id
  CROSS JOIN LATERAL (VALUES ('quality',g.quality_checked_quantity,g.quality_checked_at,g.quality_checked_by),
  ('handover',g.handed_over_quantity,g.handed_over_at,g.handed_over_by)) c(phase,quantity,checked_at,actor_id)
  LEFT JOIN users u ON u.id=c.actor_id AND u.organisation_id=s.organisation_id

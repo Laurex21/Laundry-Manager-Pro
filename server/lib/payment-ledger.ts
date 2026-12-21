@@ -50,6 +50,7 @@ export function ledgerQuery(
            CASE WHEN o.status = 'cancelled' THEN 'cancelled'
                 WHEN p.method = 'Client Credit' THEN 'credit'
                 ELSE 'revenue' END AS "revenueCategory",
+           o."orderNumber" AS "legacyOrderNumber",
            COALESCE(o.order_reference, o."orderNumber"::text) AS "orderNumber",
            c.name AS "customerName", c.phone AS "customerPhone",
            e.name AS "employeeName", s.name AS "siteName"

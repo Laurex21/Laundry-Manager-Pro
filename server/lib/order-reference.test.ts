@@ -31,7 +31,10 @@ let captured = {html: "", filename: ""};
 try {
   for (const receiptLanguage of ["fr", "en"] as const) {
     await generateDepositReceipt({id:42, orderReference:reference, orderNumber:2, totalAmount:"1000", customer:{name:"QA"}, items:[], garmentItems:[],payments:[], status:"received"}, "FCFA", {...DEFAULT_SETTINGS,receiptLanguage}, "html");
-    assert.ok(captured.html.includes(`#${reference}`));
+    const header = captured.html.split('<body>')[1].split('class="deposit-badge"')[0];
+    const short = receiptLanguage === "fr" ? "N° 2" : "No. 2";
+    assert.ok(header.includes(short) && header.indexOf(short) < header.indexOf(reference));
+    assert.equal(header.split(reference).length, 2);
     assert.equal(captured.filename, `deposit-receipt-order-${reference}.html`);
   }
 } finally { delete (globalThis as any).__captureReceiptHtml; }

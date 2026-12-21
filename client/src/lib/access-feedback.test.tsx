@@ -17,7 +17,7 @@ for(const language of ['fr','en','pt']){
  assert.equal(formatExactDecimal('0.000001',language),language==='en'?'0.000001':'0,000001');
  assert.equal(formatExactDecimal(addDecimals('0.100000','0.200000'),language),language==='en'?'0.3':'0,3');
  const number=renderToStaticMarkup(<OrderIdentity order={{id:999,orderReference:'QA-26-ABC2345',legacyOrderNumber:42}}/>);
- assert.match(number,/QA-26-ABC2345/);assert.match(number,/42<\/span>/);assert.ok(number.indexOf('QA-26-ABC2345')<number.indexOf('42</span>'));assert.doesNotMatch(number,/999/);
+ assert.match(number,/QA-26-ABC2345/);assert.ok(number.includes((language==='en'?'No.':language==='pt'?'N.º':'N°')+' 42'));assert.ok(number.indexOf('42</span>')<number.indexOf('QA-26-ABC2345'));assert.doesNotMatch(number,/999/);
  const old=renderToStaticMarkup(<OrderIdentity order={{id:999,orderNumber:42}}/>);assert.equal((old.match(/42/g)||[]).length,1);
  const noSequence=renderToStaticMarkup(<OrderIdentity order={{id:999,orderReference:'QA-26-ABC2345'}}/>);assert.doesNotMatch(noSequence,/999/);
  for(const role of ['owner','operator']){

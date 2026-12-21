@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cancelledMembershipMarker, generateSubscriberReceiptHTML, subscriberReceiptPaymentSummary } from "./subscription-receipt";
 
 const base = {
-  order: { id: 211, createdAt: "2026-08-10T16:06:00Z" },
+  order: { id: 211, legacyOrderNumber: 43, orderReference: "QA-26-7654321", createdAt: "2026-08-10T16:06:00Z" },
   customer: { name: "M Omer", phone: "+237675088116" },
   subscription: { membershipNumber: "XP-276", remainingPieces: 175, remainingOrders: 199, expiryDate: "2028-08-09" },
   plan: { name: "Premium", billingCycle: "annual", recurringPrice: 36000, includedPieces: 200, maxOrders: 200 },
@@ -38,6 +38,7 @@ for (const width of [undefined, 58, 80] as const) {
   for (const summary of [noPayment, { ...noPayment, status: "paid" }]) {
     const html = receipt(summary);
     assert.ok(html.includes(cancelledMembershipMarker));
+    assert.match(html, /N° 43<[^]*class="order-reference"[^>]*>QA-26-7654321</);
     assert.match(html, /Abonnement<\/span><strong>Annulé/);
     assert.match(html, /Montant payé<\/span><strong>0,00 FCFA/);
     assert.match(html, /Aucun versement/);

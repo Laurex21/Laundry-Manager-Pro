@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { Initials, useOrderLabels, useOrderAccess } from "@/components/order-workspace";
 import { ArrowLeft, Smartphone } from "lucide-react";
 import { FinancialRefresh } from "@/components/financial-refresh";
@@ -21,7 +22,7 @@ import {
   type PaymentReceiptOrder,
 } from "@/lib/receipt";
 import { receiptSettingsForOrder, type ReceiptSettings } from "@/lib/receipt-settings";
-import { orderDisplayId } from "@/lib/order-display";
+import { orderDisplayId, orderDisplayLabel } from "@/lib/order-display";
 import { paymentDateWithRegistrationTime } from "@/lib/payment-date";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
@@ -81,6 +82,7 @@ type LedgerPayment = {
   id: number;
   orderId: number;
   orderNumber: number | string;
+  legacyOrderNumber?: number;
   customerName: string;
   siteId: number;
   siteName: string;
@@ -321,13 +323,13 @@ function PaymentLedger() {
                 {dateFormat.format(new Date(p.date))}
               </td>
               <td className="p-3">
-                <div>#{p.orderNumber}</div>
+                <OrderIdentity order={p} />
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   className="mt-1 gap-1.5 whitespace-nowrap"
-                  aria-label={`${t("payment_receipt_pdf_fr")} — ${p.orderNumber}`}
+                  aria-label={`${t("payment_receipt_pdf_fr")} — ${orderDisplayLabel(p, i18n.language)}`}
                   aria-busy={downloadingPayment === p.id}
                   disabled={downloadingPayment !== null}
                   onClick={() => void downloadFrenchReceipt(p)}
@@ -388,6 +390,7 @@ export default function Payments() {
   const [successPayment, setSuccessPayment] = useState<{
     orderId: number;
     orderNumber: number | string;
+    legacyOrderNumber?: number;
     paymentId?: number;
     amount: string;
     method: string;
@@ -420,12 +423,12 @@ export default function Payments() {
     if (target && target.paymentStatus !== "paid" && !NON_PAYABLE_ORDER_STATUSES.has(target.status)) {
       setUnavailable(false);
       setSelectedOrderId(target.id);
-      setOrderSearch(String(orderDisplayId(target)));
+      setOrderSearch(orderDisplayLabel(target, i18n.language));
     } else {
       setUnavailable(true);
       setSelectedOrderId(null);
     }
-  }, [allOrders, requestedOrderId, currentSite?.id, canRecord, refreshingOrders, ordersFailed]);
+  }, [allOrders, requestedOrderId, currentSite?.id, canRecord, refreshingOrders, ordersFailed, i18n.language]);
 
   useEffect(() => {
     if (requestedOrderId || !Number.isInteger(requestedCustomerId) || requestedCustomerId <= 0 || !allOrders) return;
@@ -448,12 +451,12 @@ export default function Payments() {
         if (!q) return true;
         return (
           o.id.toString().includes(q) ||
-          String(orderDisplayId(o)).toLowerCase().includes(q) ||
+          orderDisplayLabel(o, i18n.language).toLowerCase().includes(q) ||
           (o.customer?.name || "").toLowerCase().includes(q) ||
           (o.customer?.phone || "").toLowerCase().includes(q)
         );
       });
-  }, [allOrders, orderSearch]);
+  }, [allOrders, orderSearch, i18n.language]);
 
   const selectedOrder = useMemo(() => {
     if (!selectedOrderId || !allOrders) return null;
@@ -544,7 +547,8 @@ export default function Payments() {
           paymentSubmissionLock.current = false;
           setSuccessPayment({
             orderId: selectedOrderId,
-            orderNumber: orderDisplayId(selectedOrder as any) || selectedOrderId,
+            orderNumber: orderDisplayId(selectedOrder) || selectedOrderId,
+            legacyOrderNumber: selectedOrder.legacyOrderNumber,
             paymentId: createdPayment?.id,
             amount: createdPayment?.cashApplied ?? paidAmount.toFixed(2),
             method,
@@ -609,7 +613,7 @@ export default function Payments() {
       const customer = orderDetails?.customer || {};
       const pickupDate = orderDetails?.pickupDate || "";
       const entryDate = orderDetails?.entryDate || successPayment.date;
-      const displayOrderId = orderDisplayId(orderDetails) || successPayment.orderId;
+      const displayOrderId = orderDisplayId(orderDetails) || successPayment.orderNumber;
 
       const siteId = orderDetails?.siteId ?? allOrders?.find(order => order.id === successPayment.orderId)?.siteId;
       const mergedSettings = receiptSettingsForOrder(settings, i18n.language, siteId, currentSite, allSites, planSlug);
@@ -625,6 +629,7 @@ export default function Payments() {
         method: successPayment.method,
         date: successPayment.date,
         newStatus: successPayment.newStatus,
+        legacyOrderNumber: orderDetails?.legacyOrderNumber ?? successPayment.legacyOrderNumber,
         orderStatus: orderDetails?.status ?? allOrders?.find(order => order.id === successPayment.orderId)?.status,
         agentName: currentPayment?.collectedByEmployee?.name,
         creditApplied: successPayment.creditApplied,
@@ -688,7 +693,7 @@ export default function Payments() {
 
   return (
     <div className="xp-space xp-payments" data-testid="payments-page-redesign">
-      {selectedOrder&&view==="register"&&<Link className="xp-back" href={orderLink}><ArrowLeft size={16}/>{t("order_number",{id:orderDisplayId(selectedOrder)})}</Link>}
+      {selectedOrder&&view==="register"&&<Link className="xp-back" href={orderLink}><ArrowLeft size={16}/>{t("order")} <OrderIdentity order={selectedOrder} /></Link>}
       <div className="xp-title"><h1>{view==="register"?label("Encaissement","Collect payment","Recebimento"):t("payments")}</h1>
       <div className="grid grid-cols-2 rounded-xl border border-primary/10 bg-card p-1.5 shadow-sm">
         <Button disabled={!canRecord} data-testid="onboarding-register-payment" className="min-w-0 px-2 sm:px-4" variant={view === "register" ? "default" : "ghost"} onClick={() => setView("register")}>
@@ -713,7 +718,7 @@ export default function Payments() {
               {t("payment_recorded_success")}
             </p>
             <p className="text-green-700 dark:text-green-400 text-xs mt-0.5">
-              {formatMoney(Number(successPayment.amount)+Number(successPayment.creditApplied||0))} {t("paid_for_order")} #{successPayment.orderNumber} {Number(successPayment.amount)>0&&<>{t("via")} {t(successPayment.method, { defaultValue: successPayment.method })}</>}{" "}
+              {formatMoney(Number(successPayment.amount)+Number(successPayment.creditApplied||0))} {t("paid_for_order")} <OrderIdentity order={successPayment} /> {Number(successPayment.amount)>0&&<>{t("via")} {t(successPayment.method, { defaultValue: successPayment.method })}</>}{" "}
               <Badge
                 variant="outline"
                 className={
@@ -946,7 +951,7 @@ export default function Payments() {
                 <div className="xp-person">
                   <div className="flex gap-3 items-center">
                     <Initials name={selectedOrder.customer?.name}/>
-                    <div className="flex-1"><h2>{selectedOrder.customer?.name}</h2><p>{selectedOrder.customer?.phone} · #{orderDisplayId(selectedOrder)}</p></div>
+                    <div className="flex-1"><h2>{selectedOrder.customer?.name}</h2><p>{selectedOrder.customer?.phone} · <OrderIdentity order={selectedOrder} /></p></div>
                 <button
                   type="button"
                   className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
@@ -1133,7 +1138,7 @@ export default function Payments() {
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-medium leading-snug">
-                        #{orderDisplayId(order)}
+                        <OrderIdentity order={order} />
                         {order.customer?.name && (
                           <span className="font-normal text-muted-foreground"> - {order.customer.name}</span>
                         )}

@@ -21,7 +21,18 @@ test('rejects the actual pre-fix releases and a reverted header despite correct 
     }
     git('checkout', '--detach', receiptBaseline);
     copyFileSync(path.join(root, 'scripts/receipt-release-lock.json'), path.join(fixture, 'scripts/receipt-release-lock.json'));
+    // The historical download baseline predates short-number reprints. Its
+    // archive module must now fail the current lock, even with valid ancestry.
+    assert.throws(() => verifyReceiptRelease(fixture), /receipt-archive.ts diffère/);
+    for (const file of ['receipt-archive.ts', 'archived-order-identity.ts']) {
+      copyFileSync(path.join(root, 'client/src/lib', file), path.join(fixture, 'client/src/lib', file));
+    }
     assert.equal(verifyReceiptRelease(fixture).commit, receiptBaseline);
+    const presentation = path.join(fixture, 'client/src/lib/archived-order-identity.ts');
+    const original = readFileSync(presentation, 'utf8');
+    writeFileSync(presentation, original.replace('standard.replaceWith(header);', ''));
+    assert.throws(() => verifyReceiptRelease(fixture), /archived-order-identity.ts diffère/);
+    writeFileSync(presentation, original);
     const exportFile = path.join(fixture, 'client/src/lib/receipt-export.ts');
     const reviewed = readFileSync(exportFile, 'utf8');
     writeFileSync(exportFile, reviewed.replace('doc.body.replaceChildren(receipt);', ''));

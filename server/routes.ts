@@ -1228,10 +1228,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!result.rowCount) return res.status(404).json({ message: "Customer not found" });
     const history = await pool.query(
       `SELECT ct.*, s.name AS site_name, o.id AS linked_order_id,
+              o.order_reference AS "orderReference", o.classic AS "legacyOrderNumber",
               NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS created_by_name
        FROM credit_transactions ct
        JOIN sites s ON s.id = ct.site_id
-       LEFT JOIN orders o ON o.id = ct.order_id
+       LEFT JOIN (
+         SELECT id, site_id, order_reference, row_number() OVER (PARTITION BY site_id ORDER BY created_at, id) AS classic
+         FROM orders WHERE site_id IN (SELECT id FROM sites WHERE organisation_id = $2)
+       ) o ON o.id = ct.order_id AND o.site_id = ct.site_id
        LEFT JOIN users u ON u.id = ct.created_by
        WHERE ct.customer_id = $1 AND ct.organisation_id = $2 AND ($3::int IS NULL OR ct.site_id = $3)
        ORDER BY ct.created_at DESC, ct.id DESC
@@ -1452,7 +1456,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const [orderCount, orderList, customerCount, customerList, collections, expenses] = await Promise.all([
         pool.query('SELECT COUNT(*)::int AS count FROM orders WHERE site_id = ANY($1::int[]) AND entry_date BETWEEN $2 AND $3 AND status <> \'cancelled\'', args),
-        pool.query('SELECT o.id, COALESCE(o.order_reference, o.order_number::text) AS "orderNumber", o.status, o.total_amount, c.name AS customer_name FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at, id)::int AS order_number FROM orders WHERE site_id=ANY($1::int[])) o JOIN customers c ON c.id = o.customer_id WHERE o.site_id = ANY($1::int[]) AND o.entry_date BETWEEN $2 AND $3 AND o.status <> \'cancelled\' ORDER BY o.entry_date DESC, o.id DESC LIMIT 5', args),
+        pool.query('SELECT o.id, COALESCE(o.order_reference, o.order_number::text) AS "orderNumber", o.order_number AS "legacyOrderNumber", o.status, o.total_amount, c.name AS customer_name FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at, id)::int AS order_number FROM orders WHERE site_id=ANY($1::int[])) o JOIN customers c ON c.id = o.customer_id WHERE o.site_id = ANY($1::int[]) AND o.entry_date BETWEEN $2 AND $3 AND o.status <> \'cancelled\' ORDER BY o.entry_date DESC, o.id DESC LIMIT 5', args),
         pool.query('SELECT COUNT(*)::int AS count FROM customers WHERE site_id = ANY($1::int[]) AND created_at BETWEEN $2 AND $3', args),
         pool.query('SELECT id, name FROM customers WHERE site_id = ANY($1::int[]) AND created_at BETWEEN $2 AND $3 ORDER BY created_at DESC, id DESC LIMIT 5', args),
         pool.query('SELECT COALESCE(SUM(p.amount), 0)::text AS amount FROM payments p JOIN orders o ON o.id = p.order_id WHERE o.site_id = ANY($1::int[]) AND p.method IS DISTINCT FROM \'Client Credit\' AND p.date BETWEEN $2 AND $3 AND o.status <> \'cancelled\'', args),
@@ -1563,12 +1567,17 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
          m.name AS "machineName",
          COALESCE(json_agg(json_build_object(
            'id', pco.id, 'orderId', o.id, 'customerName', c.name,
+           'legacyOrderNumber', o.classic, 'orderReference', o.order_reference,
            'weightKg', pco.weight_kg, 'status', o.status
          ) ORDER BY pco.added_at) FILTER (WHERE pco.id IS NOT NULL), '[]') AS orders
        FROM production_cycles pc
        JOIN machines m ON m.id = pc.machine_id
        LEFT JOIN production_cycle_orders pco ON pco.cycle_id = pc.id
-       LEFT JOIN orders o ON o.id = pco.order_id
+       LEFT JOIN (
+         SELECT id, customer_id, site_id, status, order_reference,
+                row_number() OVER (PARTITION BY site_id ORDER BY created_at, id) AS classic
+         FROM orders WHERE site_id = ANY($1::int[])
+       ) o ON o.id = pco.order_id AND o.site_id = pc.site_id
        LEFT JOIN customers c ON c.id = o.customer_id
        WHERE pc.site_id = ANY($1::int[]) AND pc.status IN ('preparing', 'running')
        GROUP BY pc.id, m.name
