@@ -1582,6 +1582,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                 const selectedService = services?.find(s => s.id === watchedItems[index]?.serviceId);
                 const priced=price?.lines.find(l=>l.serviceId===selectedService?.id);
                 const itemPrice=priced?.total??"0";
+                const coveredByPlan = priced ? Number(priced.covered) > 0 : activeSub?.serviceIds?.includes(selectedService?.id ?? 0);
                 const isWeightService = String(selectedService?.unit || "").toLowerCase() === "kg";
 
                 return (
@@ -1601,7 +1602,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                             }}
                             symbol={symbol}
                           />
-                          {activeSub && Number(field.value) > 0 && <p className={cn("mt-1 text-xs font-medium", activeSub.serviceIds?.includes(Number(field.value)) ? "text-emerald-700" : "text-amber-700")}>{activeSub.serviceIds?.includes(Number(field.value)) ? "Couvert par le forfait" : "Non couvert par le forfait"}</p>}
+                          {activeSub && Number(field.value) > 0 && <p className={cn("mt-1 text-xs font-medium", coveredByPlan ? "text-emerald-700" : "text-amber-700")}>{coveredByPlan ? t("member_item_covered", "Couvert par le forfait") : t("member_item_extra", "Non couvert par le forfait")}</p>}
                           <FormMessage />
                         </FormItem>
                       )}
@@ -1658,7 +1659,10 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                         onClick={()=>appendGarment({itemName:"",quantity:1,color:"",textileReserve:"",lot:selectedService.id})}>
                         <Plus size={14}/>{t("lot_inventory")} · {watchedGarmentItems?.filter(g=>g.lot===selectedService.id).reduce((n,g)=>n+Number(g.quantity),0)||0}
                       </Button>}
-                      {activeSub&&priced&&<span className="w-full rounded-md bg-emerald-50 p-2 text-emerald-800">{priced.covered} {isWeightService?"kg":t("pieces")} · {t("covered_by_subscription")} · {money(priced.due)} {t("extra_charges")}</span>}
+                      {activeSub && priced && <span className={cn("flex w-full flex-wrap justify-between gap-1 rounded-md p-2", coveredByPlan ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")}>
+                        {coveredByPlan && <span>{t("covered_by_subscription")} · {priced.covered} {isWeightService ? "kg" : t("pieces")}</span>}
+                        {(!coveredByPlan || Number(priced.due) > 0) && <span>{t("extra_charges")} · {money(priced.due)}</span>}
+                      </span>}
                       </>}
                     </div>
                     <Button
