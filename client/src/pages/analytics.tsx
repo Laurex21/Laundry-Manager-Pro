@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { reportingPeriodStart, type ReportingPeriod } from "@shared/reporting-period";
 import { useReportCalendar } from "@/hooks/use-report-calendar";
 import { ComparisonFigures, PeriodComparison } from "@/components/period-comparison";
@@ -21,7 +22,6 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip as UiTooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { orderDisplayId } from "@/lib/order-display";
 import { formatBusinessDateTime } from "@/lib/date-time";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
@@ -1338,7 +1338,7 @@ function ProductionDelaysSection() {
           {delays.map((order: any) => (
             <div key={order.id} className="flex items-center justify-between p-3 rounded-lg bg-red-50 border border-red-200 dark:bg-red-950/20 dark:border-red-900">
               <div>
-                <p className="font-medium text-sm">{t("order_number", { id: orderDisplayId(order) })} — {order.customer?.name || t("unknown")}</p>
+                <p className="font-medium text-sm"><OrderIdentity order={order} /> — {order.customer?.name || t("unknown")}</p>
                 <p className="text-xs text-muted-foreground capitalize">{t("status")}: {t("stage_" + order.status, { defaultValue: order.status.replace(/_/g, " ") })}</p>
               </div>
               <div className="text-right">

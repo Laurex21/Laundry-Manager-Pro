@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { ReceptionDashboard, ReceptionSitePicker } from "@/components/reception-overview";
 import { isReceptionRole } from "@/lib/reception";
 import { OwnerDashboard } from "@/components/owner-overview";
@@ -23,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
-import { orderDisplayId } from "@/lib/order-display";
+import { orderDisplayLabel } from "@/lib/order-display";
 import { formatBusinessDateTime } from "@/lib/date-time";
 import { useWhatsAppLauncher, whatsappRequestFromUrl } from "@/components/whatsapp-launcher";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -397,8 +398,9 @@ function GeneralDashboard() {
               <div className="divide-y divide-border/40">
                 {latestOrders.map((order: any) => (
                   <div key={order.id} className="group flex items-center justify-between py-2.5 hover:bg-muted/30 px-1 rounded transition-colors" data-testid={`row-order-${order.id}`}>
-                    <div className="flex flex-col">
-                      <span className="text-sm font-medium text-foreground leading-tight">{order.customer?.name || `#${orderDisplayId(order)}`}</span>
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate text-sm font-medium text-foreground leading-tight">{order.customer?.name}</span>
+                      <OrderIdentity order={order} />
                       <span className="text-xs text-muted-foreground">{format(new Date(order.createdAt), "MMM d", { locale: dateLocaleFor(i18n.language) })}</span>
                     </div>
                     <div className="flex items-center gap-3">
@@ -471,7 +473,8 @@ function GeneralDashboard() {
                     return (
                       <div key={order.id} className="flex items-center justify-between gap-3 py-2" data-testid={`row-ready-${order.id}`}>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium leading-tight truncate">{order.customer?.name || `#${orderDisplayId(order)}`}</p>
+                          <p className="text-sm font-medium leading-tight truncate">{order.customer?.name}</p>
+                          <OrderIdentity order={order} />
                           <p className="text-xs text-muted-foreground">
                             {money(order.totalAmount)}
                             {overdueOrder && <> · <span className="text-orange-700 dark:text-orange-400">{t('days_value', { count: overdueOrder.daysWaiting })} · {t('delays_overdue')}</span></>}
@@ -485,13 +488,13 @@ function GeneralDashboard() {
                               size="icon"
                               className="h-8 w-8 text-[#128C7E] hover:bg-emerald-50 hover:text-[#128C7E]"
                               onClick={() => openWhatsApp(whatsappRequestFromUrl(overdueOrder.whatsappUrl))}
-                              aria-label={`WhatsApp ${order.customer?.name || orderDisplayId(order)}`}
+                              aria-label={`WhatsApp ${order.customer?.name ?? ""} ${orderDisplayLabel(order, i18n.language)}`}
                             >
                               <MessageCircle className="h-4 w-4" aria-hidden="true" />
                             </Button>
                           )}
                           <Button asChild variant="ghost" size="icon" className="h-7 w-7">
-                            <Link href={`/orders/${order.id}`} aria-label={`${t('view_order')} ${order.customer?.name || orderDisplayId(order)}`}>
+                            <Link href={`/orders/${order.id}`} aria-label={`${t('view_order')} ${order.customer?.name ?? ''} ${orderDisplayLabel(order, i18n.language)}`}>
                               <ChevronRight aria-hidden="true" className="w-3.5 h-3.5 text-muted-foreground" />
                             </Link>
                           </Button>

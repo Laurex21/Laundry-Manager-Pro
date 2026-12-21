@@ -61,7 +61,7 @@ try {
   await ledgerDb.exec("UPDATE orders SET order_reference='LP-26-7K4M9AA' WHERE id=50");
   const coded = await query(ledgerQuery([1], null, october, { search: "lp-26-7k4m9aa" }));
   assert.equal(coded.totals.count, 2);
-  assert.ok(coded.payments.every((row: any) => row.orderNumber === "LP-26-7K4M9AA" && row.orderId === 50));
+  assert.ok(coded.payments.every((row: any) => row.orderNumber === "LP-26-7K4M9AA" && Number(row.legacyOrderNumber) === 2 && row.orderId === 50));
   const otherSite = await query(ledgerQuery([2], null, october, {}));
   assert.deepEqual(otherSite.payments.map((row: any) => row.orderId), [99]);
 

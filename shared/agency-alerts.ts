@@ -4,6 +4,7 @@ export interface AgencyAlert {
   kind: AlertKind;
   key: string;
   reference: string;
+  legacyOrderNumber?: number;
   href: string;
 }
 export interface AgencyFeed {

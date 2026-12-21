@@ -1,10 +1,11 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { isAuthenticated } from "../replit_integrations/auth";
-import { dailySiteReportComments, dailySiteReports, orderCorrections, organisations, siteMembers, sites } from "@shared/schema";
+import { dailySiteReportComments, dailySiteReports, orderCorrections, orders, organisations, siteMembers, sites } from "@shared/schema";
 import { users } from "@shared/models/auth";
 import { snapshotDailySiteMetrics } from "./daily-site-report-metrics";
 
@@ -66,7 +67,16 @@ export function registerDailySiteReportRoutes(app: Express) {
     const reports = await db.select({ report: dailySiteReports, site: sites }).from(dailySiteReports).innerJoin(sites, eq(dailySiteReports.siteId, sites.id)).where(and(...clauses)).orderBy(desc(dailySiteReports.reportDate), desc(dailySiteReports.version));
     const comments = reports.length ? await db.select().from(dailySiteReportComments).where(and(eq(dailySiteReportComments.organisationId, organisationId), inArray(dailySiteReportComments.reportId, reports.map(({ report }) => report.id)))) : [];
     const correctionSites = siteIds.filter((siteId: number) => req.managedSiteIds?.includes(siteId));
-    const correctionRows = correctionSites.length ? await db.select().from(orderCorrections).where(inArray(orderCorrections.siteId, correctionSites)).orderBy(desc(orderCorrections.createdAt)) : [];
+    const ranks = siteOrderRanks(db, correctionSites);
+    const correctionRows = correctionSites.length ? (await db.select({
+      correction: orderCorrections, legacyOrderNumber: ranks.legacyOrderNumber,
+      orderReference: orders.orderReference,
+    }).from(orderCorrections)
+      .leftJoin(orders, and(eq(orders.id, orderCorrections.orderId), eq(orders.siteId, orderCorrections.siteId)))
+      .leftJoin(ranks, eq(ranks.id, orders.id))
+      .where(inArray(orderCorrections.siteId, correctionSites))
+      .orderBy(desc(orderCorrections.createdAt)))
+      .map(({ correction, ...identity }) => ({ ...correction, ...identity })) : [];
     res.json(reports.map((row) => ({
       ...row, report: visibleReport(req, row.report),
       comments: comments.filter((item) => item.reportId === row.report.id),

@@ -74,6 +74,7 @@ try {
   const created = await storage.createOrder(input, items, [{ itemName: "Shirt", quantity: 1, color: "burgundy", textileReserve: "Delicate" }], records);
   assert.match(created.orderReference!, /^A1-\d{2}-[2-9A-HJ-NP-Z]{7}$/);
   assert.equal(created.orderNumber, created.orderReference);
+  assert.equal(created.legacyOrderNumber, (await storage.getOrder(created.id))?.legacyOrderNumber);
   assert.equal((await storage.getOrder(created.id))?.orderReference, created.orderReference);
   await assert.rejects(testDb.insert(schema.orders).values({ ...input, orderReference: created.orderReference }));
   assert.equal(created.paymentStatus, "partial");
@@ -174,6 +175,8 @@ try {
   const copy = await createCorrectedOrderCopy(unpaid.id, 1, "owner-a", null, "QA reference replacement");
   const copiedOrder = await storage.getOrder(copy.orderId);
   assert.ok(copiedOrder?.orderReference);
+  assert.equal(copiedOrder.correctedFrom?.orderReference, unpaid.orderReference);
+  assert.equal(copiedOrder.correctedFrom?.legacyOrderNumber, unpaid.legacyOrderNumber);
   assert.notEqual(copiedOrder?.orderReference, unpaid.orderReference);
   assert.equal((await storage.getOrder(unpaid.id))?.orderReference, unpaid.orderReference);
   console.log("PASS: corrected copy gets its own permanent reference; original reference unchanged");

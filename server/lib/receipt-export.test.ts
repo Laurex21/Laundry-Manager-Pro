@@ -69,7 +69,7 @@ try {
   const order = {
     id: 42,
     status: 'received',
-    orderReference: 'LP-26-3429JM2',
+    orderReference: 'LP-26-3429JM2', legacyOrderNumber: 17,
     siteId: 14,
     customer: { name: 'Client fictif' },
     items: [],
@@ -89,6 +89,7 @@ try {
   assert.equal(receiptFilename, 'recu-paiement-LP-26-3429JM2-100-fr.html');
   assert.match(receiptHtml, /<h1[^>]*>Laurepressing<\/h1>/);
   assert.match(receiptHtml, /Copie du reçu de paiement · Paiement n° 100/);
+  assert.match(receiptHtml, /N° 17<[^]*class="order-reference"[^>]*>LP-26-3429JM2</);
   assert.match(receiptHtml, /Méthode: Espèces/);
   assert.match(receiptHtml, /PARTIEL/);
   assert.match(receiptHtml, /Solde dû<\/span><span[^>]*>FCFA 10\.00/);
@@ -109,13 +110,13 @@ try {
     items: [{quantity: 7, priceAtOrder: '1500', service: { name: 'Lavage', unit: 'kg' }}],
     payments: [{ ...order.payments[0], amount: '500' }],
   };
-  const payment = { ...cancelled.payments[0], newStatus: 'partial', orderStatus: cancelled.status };
+  const payment = { ...cancelled.payments[0], legacyOrderNumber: order.legacyOrderNumber, newStatus: 'partial', orderStatus: cancelled.status };
   const settings = { ...englishSettings, receiptLanguage: 'fr', showPickupDate: true, showPaymentHistory: true };
   function checkCancellation() {
     assert.equal(receiptHtml.match(/COMMANDE ANNULÉE/g)?.length, 1);
     assert.match(receiptHtml, /Aucun montant à régler pour cette commande\./);
     assert.doesNotMatch(receiptHtml, /Solde dû|Solde restant|PARTIEL|IMPAYÉ|ENTIÈREMENT PAYÉ|Retrait prévu|BALANCE DUE|PAID IN FULL|REMBOURSÉ/);
-    assert.match(receiptHtml, /LP-26-3429JM2/);
+    assert.match(receiptHtml, /N° 17<[^]*class="order-reference"[^>]*>LP-26-3429JM2</);
     receiptHtml = '';
   }
   downloadRecordedPaymentReceipt(cancelled, 100, 'FCFA ', settings, 'html');
@@ -140,3 +141,37 @@ try {
   assert.throws(() => downloadRecordedPaymentReceipt(order, 102, 'FCFA ', englishSettings, 'html'), /Recorded payment unavailable/);
 } finally {delete (globalThis as any).__captureReceiptHtml;}
 console.log('Receipt quantities: integer and fractional precision preserved in FR/EN deposit and payment HTML.');
+
+// A reprint may add the local sequence to the header but never reuse live
+// customer, amount, date or branding data in place of the archived values.
+const { JSDOM } = await import("jsdom");
+const { presentArchivedOrder } = await import("../../client/src/lib/archived-order-identity");
+const { receiptOrderIdentity } = await import("../../shared/receipt-order-identity");
+const dom = new JSDOM();
+const previous = globalThis.DOMParser;
+try {
+  globalThis.DOMParser = dom.window.DOMParser;
+  const code = "QA-26-7654321";
+  const current = receiptOrderIdentity({ orderReference: code, legacyOrderNumber: 41 }, "fr") + "<p>Today 999</p>";
+  for (const header of [
+    `<div class="receipt"><div class="header"><div class="order-id-inline"><div class="id">#${code}</div></div></div></div>`,
+    `<main class="ticket"><div class="line"><span>Order No.</span><span>#${code}</span></div></main>`,
+    `<main><header><div>Reçu #${code} · 2026-11-01</div></header></main>`,
+  ]) {
+    const saved = header + "<p>Archive 500</p>";
+    const result = presentArchivedOrder(saved, current);
+    assert.match(result, /N° 41<[^]*QA-26-7654321<[^]*Archive 500/);
+    assert.doesNotMatch(result, /Today 999/);
+    if (saved.includes("2026-11-01")) assert.ok(result.includes("2026-11-01"));
+    assert.equal(presentArchivedOrder(saved, current.replace(code, "OTHER")), saved);
+    assert.equal(presentArchivedOrder(result, current), result);
+  }
+  const old = receiptOrderIdentity({ id: 98765, orderNumber: 94 }, "fr");
+  assert.match(old, />N° 94</);
+  assert.doesNotMatch(old, /order-reference|98765/);
+  assert.doesNotMatch(receiptOrderIdentity({ id: 98765, orderReference: code }, "fr"), /98765/);
+} finally {
+  dom.window.close();
+  if (previous) globalThis.DOMParser = previous;
+  else Reflect.deleteProperty(globalThis, "DOMParser");
+}

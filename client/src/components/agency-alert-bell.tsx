@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { AgencyPushSettings } from "./agency-push-settings";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -127,7 +128,7 @@ export function AgencyAlertBell({ userId, siteId, roleKey }: { userId: string; s
       <h2 className="font-semibold">{t.title} · {items.length}</h2>
       {items.length > 0 ? <ul className="max-h-48 overflow-auto divide-y">
         {items.map(item => <li key={item.key}><Link className="block rounded-sm py-2 text-sm hover:underline focus:underline" href={item.href} onClick={() => setOpen(false)}>
-          {t[item.kind]} · <strong>{item.reference}</strong>
+          {t[item.kind]} · {item.kind === "pickup" ? <OrderIdentity order={{orderNumber: item.reference, legacyOrderNumber: item.legacyOrderNumber}} /> : <strong>{item.reference}</strong>}
         </Link></li>)}
       </ul> : <p role="status" className="text-sm text-muted-foreground">{query.isPending ? t.loading : query.isError ? t.error : t.empty}</p>}
       <Button variant="outline" size="sm" aria-pressed={prefs.muted} onClick={() => save({ ...prefs, muted: !prefs.muted })}>

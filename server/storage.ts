@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./lib/site-order-numbers";
 import { financialRange } from "./lib/financial-range";
 import { decisionRange } from "./lib/decision-support";
 import { canDeliverGarments } from "@shared/garment-delivery";
@@ -87,7 +88,7 @@ export interface IStorage {
 
   getOrders(): Promise<any[]>;
   getOrder(id: number): Promise<OrderWithDetails | undefined>;
-  createOrder(order: InsertOrder, items: { serviceId: number; quantity: string | number }[], garments?: { itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }[], records?: OrderCreationRecords): Promise<Order>;
+  createOrder(order: InsertOrder, items: { serviceId: number; quantity: string | number }[], garments?: { itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }[], records?: OrderCreationRecords): Promise<Order & {orderNumber: string; legacyOrderNumber?: number}>;
   updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null): Promise<Order | undefined>;
   getOrderStatusHistory(orderId: number): Promise<OrderStatusHistoryEntry[]>;
   
@@ -222,15 +223,10 @@ export class DatabaseStorage implements IStorage {
 
   private async withSiteOrderNumbers<T extends { id: number; siteId: number | null; orderNumber?: number | string | null; orderReference?: string | null }>(rows: T[]): Promise<(T & { orderNumber: number | string; legacyOrderNumber: number })[]> {
     const scopes = Array.from(new Set(rows.map((row) => row.siteId).filter((siteId): siteId is number => typeof siteId === "number")));
-    const fallbackNumbers = new Map<number, number>();
-
-    for (const siteId of scopes) {
-      const siteRows = await db.select({ id: orders.id })
-        .from(orders)
-        .where(eq(orders.siteId, siteId))
-        .orderBy(asc(orders.createdAt), asc(orders.id));
-      siteRows.forEach((row, index) => fallbackNumbers.set(row.id, index + 1));
-    }
+    const ranks = siteOrderRanks(db, scopes);
+    const ranked = scopes.length ? await db.select().from(ranks)
+      .where(rows.length < 1000 ? inArray(ranks.id, rows.map(row => row.id)) : undefined) : [];
+    const fallbackNumbers = new Map(ranked.map(row => [row.id, row.legacyOrderNumber]));
 
     return rows.map((row) => ({
       ...row,
@@ -338,7 +334,11 @@ export class DatabaseStorage implements IStorage {
   async getOrder(id: number): Promise<OrderWithDetails | undefined> {
     const [order] = await db.select().from(orders).where(eq(orders.id, id));
     if (!order) return undefined;
-    const [orderWithNumber] = await this.withSiteOrderNumbers([order]);
+    const [original] = order.correctedFromOrderId && order.siteId
+      ? await db.select({ id: orders.id, siteId: orders.siteId, orderReference: orders.orderReference })
+        .from(orders).where(and(eq(orders.id, order.correctedFromOrderId), eq(orders.siteId, order.siteId)))
+      : [];
+    const [orderWithNumber, correctedFrom] = await this.withSiteOrderNumbers([order, ...(original ? [original] : [])]);
 
     const [customer] = await db.select().from(customers).where(eq(customers.id, order.customerId));
     const items = await db.select({
@@ -377,7 +377,10 @@ export class DatabaseStorage implements IStorage {
     const corrections = await db.select().from(orderCorrections).where(eq(orderCorrections.orderId, id)).orderBy(desc(orderCorrections.createdAt));
 
     return {
-      ...orderWithNumber,
+      ...order,
+      orderNumber: orderWithNumber.orderNumber,
+      legacyOrderNumber: orderWithNumber.legacyOrderNumber,
+      correctedFrom,
       customer,
       items:pricedItems,
       payments: paymentsWithEmployees,
@@ -388,7 +391,7 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async createOrder(insertOrder: InsertOrder, items: { serviceId: number; quantity: string | number }[], garments?: { itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }[], records: OrderCreationRecords = {}): Promise<Order> {
+  async createOrder(insertOrder: InsertOrder, items: { serviceId: number; quantity: string | number }[], garments?: { itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }[], records: OrderCreationRecords = {}) {
     await ensureOrderItemQuantitySupportsDecimals();
     return db.transaction(async (tx) => {
       const created = await insertOrderRecords(tx, insertOrder, items, garments, records);
@@ -478,7 +481,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(orders.updatedAt));
     const allCustomers = siteWhere ? await db.select().from(customers).where(this.siteWhere(customers.siteId, siteId)!) : await db.select().from(customers);
     const customerMap = new Map(allCustomers.map(c => [c.id, c]));
-    return pendingOrders.map(o => ({ ...o, customer: customerMap.get(o.customerId) || null }));
+    return (await this.withSiteOrderNumbers(pendingOrders)).map(o => ({ ...o, customer: customerMap.get(o.customerId) || null }));
   }
 
   async markDelivered(id: number, deliveredAt: Date): Promise<Order | undefined> {
@@ -550,7 +553,7 @@ export class DatabaseStorage implements IStorage {
         });
       }
     }
-    return delays.sort((a, b) => b.daysOverdue - a.daysOverdue);
+    return (await this.withSiteOrderNumbers(delays)).sort((a, b) => b.daysOverdue - a.daysOverdue);
   }
 
   private hourlyBuckets(hours: number[]): { hour: number; count: number; intensity: string }[] {
@@ -599,7 +602,7 @@ export class DatabaseStorage implements IStorage {
     if (!readyRows.length) return [];
     const scopedCustomers = await this.customersForScopedOrders(readyRows);
     const customerMap = new Map(scopedCustomers.map((customer) => [customer.id, customer]));
-    return readyRows.map((order) => {
+    return (await this.withSiteOrderNumbers(readyRows)).map((order) => {
       const customer = customerMap.get(order.customerId) || null;
       const readyDate = order.readyAt || order.updatedAt || order.createdAt || new Date();
       const daysWaiting = Math.max(0, Math.floor((now.getTime() - new Date(readyDate).getTime()) / 86400000));
@@ -1394,7 +1397,7 @@ export class DatabaseStorage implements IStorage {
       ? await db.select().from(customers).where(customerSiteWhere)
       : await db.select().from(customers);
     const readyCustMap = new Map(readyCustomers.map(c => [c.id, c]));
-    const readyForPickup = readyOrders.map(o => ({ ...o, customer: readyCustMap.get(o.customerId) || null }));
+    const readyForPickup = (await this.withSiteOrderNumbers(readyOrders)).map(o => ({ ...o, customer: readyCustMap.get(o.customerId) || null }));
 
     return {
       todayKg: 0, todayOrders, todayRevenue,

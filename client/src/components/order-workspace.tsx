@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearch } from "wouter";
@@ -5,7 +6,7 @@ import { ClipboardList, History, Route, RefreshCcw, ShieldCheck, PackageCheck, F
 import { useAuth } from "@/hooks/use-auth";
 import { historicalSite } from "@/lib/access-feedback";
 import { labelForStatus } from "@/lib/display-labels";
-import { orderDisplayId } from "@/lib/order-display";
+import { orderDisplayLabel } from "@/lib/order-display";
 import { orderRights, outstanding } from "@/lib/order-workspace";
 import { OrderCorrectionActions } from "./order-correction-actions";
 import { Button } from "./ui/button";
@@ -47,10 +48,10 @@ export function MoreActions({order,detail=false,onAction}:{order:any;detail?:boo
   }
   return <Dialog open={open} onOpenChange={setOpen}>
     <Button type="button" variant={detail?"outline":"ghost"} size="sm" className="min-h-10 shrink-0 px-2" data-testid={"order-more-"+order.id}
-      aria-label={more+" · "+orderDisplayId(order)} title={more} onClick={()=>setOpen(true)}><Ellipsis size={19}/>{detail&&<span className="hidden sm:inline">{more}</span>}</Button>
+      aria-label={more+" · "+orderDisplayLabel(order,i18n.language)} title={more} onClick={()=>setOpen(true)}><Ellipsis size={19}/>{detail&&<span className="hidden sm:inline">{more}</span>}</Button>
     <DialogContent className="max-h-[90dvh] w-[94vw] max-w-md overflow-y-auto rounded-2xl p-5">
       <DialogHeader><DialogTitle>{more}</DialogTitle></DialogHeader>
-      <div className="flex items-center gap-3 rounded-xl bg-muted p-3"><Initials name={order.customer?.name}/><div className="min-w-0 break-words"><b>{order.customer?.name}</b><p className="text-xs text-muted-foreground">#{orderDisplayId(order)} · {labelForStatus(order.status,t)}</p></div></div>
+      <div className="flex items-center gap-3 rounded-xl bg-muted p-3"><Initials name={order.customer?.name}/><div className="min-w-0 break-words"><b>{order.customer?.name}</b><p className="text-sm"><OrderIdentity order={order} /> · {labelForStatus(order.status,t)}</p></div></div>
       <div className="xp-actions">
         {!detail&&row(ClipboardList,label("Fiche détaillée","Order details","Detalhes do pedido"),path)}
         {row(History,label("Historique","History","Histórico"),"history")}

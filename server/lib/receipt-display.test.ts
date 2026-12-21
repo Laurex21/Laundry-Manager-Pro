@@ -15,7 +15,7 @@ const schema = readFileSync(join(root, "shared/schema.ts"), "utf8");
 const routes = readFileSync(join(root, "server/routes.ts"), "utf8");
 
 assert.match(receipt, /const displayOrderId = orderDisplayId\(order\);/);
-assert.match(receipt, /getReceiptContactLines\(settings, displayOrderId, lang\)/);
+assert.match(receipt, /receiptOrderIdentity\(order, lang\)/);
 assert.match(receipt, /Registered by/);
 assert.match(receipt, /Payment received by/);
 assert.match(receipt, /agentFirstName\(payment\.agentName\)/);
@@ -58,7 +58,7 @@ assert.match(paymentsPage, /currentPayment\?\.collectedByEmployee\?\.name/);
 assert.match(storage, /createdByEmployee: order\.createdByEmployeeId/);
 assert.match(storage, /collectedByEmployee: payment\.collectedByEmployeeId/);
 assert.match(schema, /PaymentWithEmployee/);
-assert.doesNotMatch(receipt, /getReceiptContactLines\(settings, order\.id, lang\)/);
+assert.doesNotMatch(receipt, /receiptOrderIdentity\(order\.id,/);
 assert.doesNotMatch(receipt, /deposit-receipt-order-\$\{order\.id\}\.html/);
 assert.doesNotMatch(receipt, /downloadReceiptPdfFromHtml/);
 assert.doesNotMatch(receipt, /fetch\("\/api\/receipts\/pdf"/);

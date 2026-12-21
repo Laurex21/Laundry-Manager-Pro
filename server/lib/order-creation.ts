@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { and, eq, sql } from "drizzle-orm";
 import type { db } from "../db";
 import {
@@ -39,7 +40,9 @@ export async function insertOrderRecords(
   const reference = createOrderReference(order.id, site?.name ?? "XP", order.createdAt ?? new Date());
   await tx.update(orders).set({ orderReference: reference }).where(eq(orders.id, order.id));
   order.orderReference = reference;
-  let orderWithNumber = { ...order, orderNumber: reference };
+  const ranks = siteOrderRanks(tx, order.siteId == null ? [] : [order.siteId]);
+  const [rank] = await tx.select().from(ranks).where(eq(ranks.id, order.id));
+  const orderWithNumber = { ...order, orderNumber: reference, legacyOrderNumber: rank?.legacyOrderNumber };
   await tx.insert(orderStatusHistory).values({ orderId: order.id, status: order.status, notes: "Order created" });
   for (const item of items) {
     const [service] = await tx.select().from(services).where(eq(services.id, item.serviceId));

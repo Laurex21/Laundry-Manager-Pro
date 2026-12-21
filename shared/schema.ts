@@ -1126,7 +1126,12 @@ export type GarmentReturnAttachment = typeof garmentReturnAttachments.$inferSele
 export type DailySiteReport = typeof dailySiteReports.$inferSelect;
 export type DailySiteReportComment = typeof dailySiteReportComments.$inferSelect;
 
-export type OrderWithCustomer = Order & { customer: Customer };
+export type OrderWithCustomer = Order & {
+  customer: Customer;
+  orderNumber?: number | string;
+  legacyOrderNumber?: number;
+  correctedFrom?: { orderReference: string | null; legacyOrderNumber: number };
+};
 export type PaymentWithEmployee = Payment & { collectedByEmployee?: Employee | null };
 export type OrderWithDetails = OrderWithCustomer & { items: (OrderItem & { service: Service })[], payments: PaymentWithEmployee[], garmentItems: GarmentItem[], statusHistory?: OrderStatusHistoryEntry[], corrections?: (typeof orderCorrections.$inferSelect)[], createdByEmployee?: Employee | null };
 export type SubscriptionWithPlan = Subscription & { plan: Plan };

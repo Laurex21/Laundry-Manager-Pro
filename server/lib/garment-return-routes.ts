@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -81,15 +82,18 @@ async function caseInScope(caseId: number, organisationId: number, siteIds: numb
   return row ?? null;
 }
 
-async function detailedCases(where: any, includeAttachments = false) {
+async function detailedCases(where: any, siteIds: number[], includeAttachments = false) {
+  const ranks = siteOrderRanks(db, siteIds);
   const rows = await db.select({
     returnCase: garmentReturnCases,
     garment: garmentItems,
     order: orders,
+    legacyOrderNumber: ranks.legacyOrderNumber,
     customer: customers,
   }).from(garmentReturnCases)
     .innerJoin(garmentItems, eq(garmentReturnCases.garmentItemId, garmentItems.id))
     .innerJoin(orders, eq(garmentReturnCases.orderId, orders.id))
+    .innerJoin(ranks, eq(ranks.id, orders.id))
     .innerJoin(customers, eq(orders.customerId, customers.id))
     .where(where)
     .orderBy(desc(garmentReturnCases.createdAt));
@@ -98,8 +102,9 @@ async function detailedCases(where: any, includeAttachments = false) {
     inArray(garmentReturnAttachments.returnCaseId, rows.map((row) => row.returnCase.id)),
     eq(garmentReturnAttachments.organisationId, rows[0].returnCase.organisationId),
   )) : [];
-  return rows.map((row) => ({
+  return rows.map(({ legacyOrderNumber, ...row }) => ({
     ...row,
+    order: { ...row.order, legacyOrderNumber },
     attachments: attachments.filter((attachment) => attachment.returnCaseId === row.returnCase.id),
   }));
 }
@@ -179,7 +184,7 @@ export function registerGarmentReturnRoutes(app: Express) {
       eq(garmentReturnCases.organisationId, organisationId),
       eq(garmentReturnCases.orderId, orderId),
       inArray(garmentReturnCases.siteId, allowedSiteIds),
-    ), true);
+    ), allowedSiteIds, true);
     res.json(rows);
   });
 
@@ -192,7 +197,7 @@ export function registerGarmentReturnRoutes(app: Express) {
     if (!siteIds.length) return res.status(403).json({ message: "Site not authorised" });
     const clauses: any[] = [eq(garmentReturnCases.organisationId, organisationId), inArray(garmentReturnCases.siteId, siteIds)];
     if (req.query.status && RETURN_STATUSES.includes(req.query.status)) clauses.push(eq(garmentReturnCases.status, req.query.status));
-    res.json(await detailedCases(and(...clauses)));
+    res.json(await detailedCases(and(...clauses), siteIds));
   });
 
   app.get("/api/garment-returns/summary", isAuthenticated, async (req: any, res) => {

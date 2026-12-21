@@ -20,7 +20,7 @@ assert.throws(() => validateEvidenceImages([{ mimeType: "image/svg+xml", dataUrl
 
 const routes = readFileSync("server/lib/garment-return-routes.ts", "utf8");
 assert.match(routes, /includeAttachments = false/);
-assert.match(routes, /\), true\);/);
+assert.match(routes, /\), allowedSiteIds, true\);/);
 const mainRoutes = readFileSync("server/routes.ts", "utf8");
 
 for (const endpoint of [

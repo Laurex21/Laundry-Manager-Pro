@@ -1,3 +1,4 @@
+import { siteOrderRanks } from "./site-order-numbers";
 import { and, asc, desc, eq, inArray, gte, lte, notInArray } from "drizzle-orm";
 import type { db } from "../db";
 import { orders, sites, storefrontRequests as requests } from "../../shared/schema";
@@ -12,7 +13,9 @@ export async function readAgencyAlerts(database: typeof db, siteId: number, orga
     id: requests.id, reference: requests.reference, status: requests.status, version: requests.version,
   }).from(requests).where(and(eq(requests.siteId, siteId), eq(requests.organisationId, organisationId),
     inArray(requests.status, ["submitted", "ready_to_convert"]))).orderBy(desc(requests.createdAt), asc(requests.id)) : [];
-  const due = database.select({ id: orders.id, reference: orders.orderReference }).from(orders)
+  const ranks = siteOrderRanks(database, [siteId]);
+  const due = database.select({ id: orders.id, reference: orders.orderReference, legacyOrderNumber: ranks.legacyOrderNumber }).from(orders)
+    .innerJoin(ranks, eq(ranks.id, orders.id))
     .innerJoin(sites, eq(sites.id, orders.siteId)).where(and(eq(sites.organisationId, organisationId),
       eq(sites.id, siteId), eq(sites.isActive, true), notInArray(orders.status, ["ready", "delivered", "cancelled"]),
       gte(orders.pickupDate, start), lte(orders.pickupDate, end))).orderBy(asc(orders.id));
@@ -23,6 +26,6 @@ export async function readAgencyAlerts(database: typeof db, siteId: number, orga
     href: `/boutique?site=${siteId}&demande=${row.id}`,
   }));
   for (const row of orderRows) items.push({ kind: "pickup", key: `pickup/${row.id}/${today}`,
-    reference: row.reference ?? `#${row.id}`, href: `/orders/${row.id}` });
+    reference: row.reference ?? String(row.legacyOrderNumber), legacyOrderNumber: row.legacyOrderNumber, href: `/orders/${row.id}` });
   return { siteId, storefront, items };
 }

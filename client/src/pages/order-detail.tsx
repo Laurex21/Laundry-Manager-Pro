@@ -1,3 +1,4 @@
+import { classicOrderNumber, orderIdentity } from "@shared/order-identifiers";
 import { Initials, MoreActions, useOrderAccess, useOrderLabels } from "@/components/order-workspace";
 import { outstanding } from "@/lib/order-workspace";
 import { PackageCheck, HandCoins, ReceiptText, Check, Shirt, NotebookPen } from "lucide-react";
@@ -371,7 +372,8 @@ export default function OrderDetail() {
 
   function buildCustomerWhatsAppMessage(): string {
     const firstName = String(order.customer?.name || "").trim().split(/\s+/)[0] || t("customer").toLowerCase();
-    const displayId = orderDisplayId(order);
+    const { reference } = orderIdentity(order);
+    const displayId = classicOrderNumber(order) || orderDisplayId(order);
     const businessName = settings?.businessName || "Xpress Pro";
     const total = Number(order.totalAmount) || 0;
     const normalizedStatus = normalizeProductionStatus(order.status);
@@ -390,6 +392,7 @@ export default function OrderDetail() {
         `Bonjour ${firstName},`,
         "",
         statusLine,
+        ...(reference ? [reference] : []),
         `État facture : total ${totalText}, payé ${paidText}, solde ${balanceText}.`,
         "Votre reçu/facture est joint à ce message.",
         "",
@@ -407,6 +410,7 @@ export default function OrderDetail() {
         `Olá ${firstName},`,
         "",
         statusLine,
+        ...(reference ? [reference] : []),
         `Estado da fatura: total ${totalText}, pago ${paidText}, saldo ${balanceText}.`,
         "O recibo/fatura está anexado a esta mensagem.",
         "",
@@ -423,6 +427,7 @@ export default function OrderDetail() {
       `Hello ${firstName},`,
       "",
       statusLine,
+      ...(reference ? [reference] : []),
       `Invoice status: total ${totalText}, paid ${paidText}, balance ${balanceText}.`,
       "Your receipt/invoice is attached to this message.",
       "",
@@ -565,7 +570,7 @@ export default function OrderDetail() {
   const receiptActions=(
     <Dialog open={invoiceOpen&&rights.finance} onOpenChange={setInvoiceOpen}>
       <DialogContent className="max-h-[90dvh] w-[95vw] overflow-y-auto rounded-2xl sm:max-w-lg">
-        <DialogHeader><DialogTitle>{label("Facture et impression","Invoice and printing","Fatura e impressão")} · {orderDisplayId(order)}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{label("Facture et impression","Invoice and printing","Fatura e impressão")} <OrderIdentity order={order} /></DialogTitle></DialogHeader>
         <div className="flex w-full flex-wrap items-center gap-2" data-testid="order-mobile-actions-grid">
           {order.intake ? <OrderReceiptTools order={order} symbol={symbol} settings={receiptSettings}/> : <>
           <ReceiptDownloadMenu className="w-full min-w-0 md:w-auto" variant="outline" size="sm" onDownload={handleDownloadReceipt} disabled={isDownloadingReceipt} data-testid="button-download-deposit-receipt">
@@ -856,7 +861,7 @@ export default function OrderDetail() {
   return (<div className={inHandover?"xp-space xp-detail xp-handover":"xp-space xp-detail"}>
     <Link className="xp-back" href={inHandover?"/orders/"+orderId:"/orders"} data-testid="button-back-orders"><ArrowLeft size={16}/>{inHandover?label("Fiche de commande","Order details","Detalhes do pedido"):t("orders")}</Link>
     <div className="xp-title">
-      <div className="flex flex-wrap items-center gap-2"><h1>{inHandover?label("Remise des vêtements","Garment handover","Entrega das roupas"):<OrderIdentity order={order}/>}</h1>{inHandover&&<b>#{orderDisplayId(order)}</b>}<StatusBadge status={order.status}/></div>
+      <div className="flex flex-wrap items-center gap-2"><h1>{inHandover?label("Remise des vêtements","Garment handover","Entrega das roupas"):<OrderIdentity order={order}/>}</h1>{inHandover&&<OrderIdentity order={order} />}<StatusBadge status={order.status}/></div>
       <div className="flex gap-2">{rights.finance&&<Button variant="outline" className="hidden md:flex" onClick={()=>action("invoice")}><ReceiptText size={16}/>{label("Facture","Invoice","Fatura")}</Button>}<MoreActions order={order} detail onAction={action}/></div>
     </div>
     {receiptActions}
@@ -875,8 +880,8 @@ export default function OrderDetail() {
       {order.correctedFromOrderId && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/20 dark:text-blue-200" role="status">
           {t("corrected_from_order")}{" "}
-          <Link href={`/orders/${order.correctedFromOrderId}`} className="font-semibold underline underline-offset-2">
-            #{order.correctedFromOrderId}
+          <Link href={`/orders/${order.correctedFromOrderId}`} className="font-semibold hover:underline underline-offset-2">
+            {order.correctedFrom ? <OrderIdentity order={order.correctedFrom} /> : t("view_order")}
           </Link>
         </div>
       )}
@@ -1049,7 +1054,7 @@ export default function OrderDetail() {
       <Dialog open={rights.review && approveDialogOpen} onOpenChange={setApproveDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t("approve_cancellation")} · {orderDisplayId(order)}</DialogTitle>
+            <DialogTitle>{t("approve_cancellation")} <OrderIdentity order={order} /></DialogTitle>
           </DialogHeader>
           <p className="text-sm">{label(
             "La commande sera annulée définitivement. Les versements resteront au journal, sans remboursement automatique.",
@@ -1095,7 +1100,7 @@ export default function OrderDetail() {
         <DialogContent>
           <DialogHeader><DialogTitle>{t("mark_as_delivered")}</DialogTitle></DialogHeader>
           <div className="space-y-4 pt-2">
-            <p className="break-words font-semibold">{order.customer?.name} · {orderDisplayId(order)}</p>
+            <p className="break-words font-semibold">{order.customer?.name} · <OrderIdentity order={order} /></p>
             <p className="text-sm text-muted-foreground">{t("desk_confirm")}</p>
 
             {order.pickupDate && (

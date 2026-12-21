@@ -1,3 +1,4 @@
+import { OrderIdentity } from "@/components/order-identity";
 import { useState } from "react";
 import { Link, useParams, useLocation, useSearch } from "wouter";
 import { useCustomer, useUpdateCustomer } from "@/hooks/use-customers";
@@ -36,7 +37,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { orderDisplayId } from "@/lib/order-display";
 import { formatBusinessDateTime } from "@/lib/date-time";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -489,7 +489,7 @@ export default function CustomerDetail() {
                     <tbody>
                       {orders.map((order: any) => (
                         <tr key={order.id} className="border-b last:border-0 hover-elevate" data-testid={`row-order-${order.id}`}>
-                          <td className="p-3 font-medium" data-testid={`text-order-id-${order.id}`}>#{orderDisplayId(order)}</td>
+                          <td className="p-3 font-medium" data-testid={`text-order-id-${order.id}`}><OrderIdentity order={order} /></td>
                           <td className="p-3 text-muted-foreground">
                             {order.createdAt ? format(new Date(order.createdAt), "MMM dd, yyyy", { locale: dateLocaleFor(i18n.language) }) : "-"}
                           </td>
