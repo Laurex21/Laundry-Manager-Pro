@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
-import { AlarmClock, CheckCircle2, ChevronRight, Droplets, Inbox, Layers, Package, Plus, RefreshCw, Search, Shirt, TriangleAlert, UserPlus, UserRound, WashingMachine, Wind, Zap } from "lucide-react";
+import { ClipboardCheck, Users, LayoutGrid, AlarmClock, CheckCircle2, ChevronRight, Droplets, Inbox, Layers, Package, Plus, RefreshCw, Search, Shirt, TriangleAlert, UserPlus, UserRound, WashingMachine, Wind, Zap } from "lucide-react";
 import { normalizeProductionStatus } from "@shared/production-workflow";
 import { orderIdentity } from "@shared/order-identifiers";
 import { formatPickup, local, pickupDay } from "@shared/order-dates";
@@ -15,14 +15,15 @@ import { useOrderAccess, useOrderLabels } from "@/components/order-workspace";
 import { ProductionCycleBoard, type ProductionCycle } from "@/components/production-cycle-board";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { GarmentDialog } from "@/components/workshop-garments";
+import { normalizeSearch as normalize, WorkshopChecks, Workload, type Phase } from "@/components/workshop-follow-up";
 import "./workshop.css";
+import "./workshop-follow-up.css";
 
 const stages = [
   ["received",Inbox],["sorting",Layers],["washing",Droplets],["drying",Wind],
   ["ironing",Shirt],["packaging",Package],["ready",CheckCircle2],
 ] as const;
-
-const normalize = (s:string)=>s.normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().trim();
 
 export default function Workshop(){
   const {currentSite,allSites,user,userRole}=useAuth();
@@ -53,6 +54,8 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   });
   const cycles=useQuery<ProductionCycle[]>({queryKey:["/api/production-cycles"],enabled:machines,refetchInterval:30000,refetchOnMount:"always"});
   const [cycle,setCycle]=useState<number|null>(null);
+  const [section,setSection]=useState<"production"|"controls"|"team">("production");
+  const [detail,setDetail]=useState<{id:number;phase:Phase}|null>(null);
   const [stage,setStage]=useState("");
   const [filter,setFilter]=useState("all");
   const [query,setQuery]=useState("");
@@ -63,6 +66,11 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   const [failure,setFailure]=useState("");
   const {orders=[],employees=[],canAssign=false}=board.data??{};
   const editable=canAssign && !readOnly;
+  const showTeam=userRole!=="custom" && (canAssign || employees.length>0);
+  const showChecks=userRole!=="custom";
+  const current=(section==="team"&&!showTeam) || (section==="controls"&&!showChecks)?"production":section;
+  const selectedJob=detail&&orders.find(o=>o.id===detail.id);
+  const openItems=(o:WorkshopOrder,phase:Phase="quality")=>setDetail({id:o.id,phase});
   const assignLabel=label("Attribuer","Assign","Atribuir");
   const unassigned=label("À attribuer","Unassigned","Sem responsável");
   const refresh=()=>{
@@ -107,7 +115,7 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
     {key:"all",text:label("Toutes","All","Todas")},
     {key:"late",text:label("En retard","Overdue","Em atraso")+" · "+rows.filter(r=>r.late).length,Icon:AlarmClock},
     {key:"express",text:"Express",Icon:Zap},
-    ...(editable?[{key:"free",text:unassigned,Icon:UserPlus}]:[]),
+    ...(showTeam?[{key:"free",text:unassigned,Icon:UserPlus}]:[]),
     ...(mine?[{key:String(mine.id),text:label("Mes commandes","My orders","Meus pedidos"),Icon:UserRound}]:[])
   ];
   const search=normalize(query);
@@ -129,10 +137,18 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   if(!board.data)return <div className="m-6 h-32 animate-pulse rounded-xl bg-muted" role="status" aria-label={t("loading")}/>;
   return <div className="workshop">
     <div className="ws-heading">
-      <div><h1>{t("workshop")}</h1><p>{label("Production","Production","Produção")} · {branch}</p></div>
+      <div><h1>{t("workshop")}</h1><p>{current==="team"?label("Équipe","Team","Equipe"):current==="controls"?label("Contrôles","Checks","Controlos"):label("Production","Production","Produção")} · {branch}</p></div>
       <button aria-label={reload} title={reload} onClick={refresh}><RefreshCw size={18} className={board.isFetching?"animate-spin":""}/></button>
-      {machines && <Button onClick={()=>setCycle(0)}><Plus size={16}/>{cycleLabel}</Button>}
+      {machines && current==="production" && <Button onClick={()=>setCycle(0)}><Plus size={16}/>{cycleLabel}</Button>}
     </div>
+    {showChecks&&<nav className="ws-nav" aria-label={t("workshop")}>
+      <button aria-pressed={current==="production"} onClick={()=>setSection("production")}><LayoutGrid/>{label("Production","Production","Produção")}</button>
+      <button aria-pressed={current==="controls"} onClick={()=>{resetPage();setSection("controls")}}><ClipboardCheck/>{label("Contrôles","Checks","Controlos")}{rework.length>0&&<small>{rework.length}</small>}</button>
+      {showTeam&&<button aria-pressed={current==="team"} onClick={()=>{resetPage();setSection("team")}}><Users/>{label("Équipe","Team","Equipe")}</button>}
+    </nav>}
+    {current==="controls"?<WorkshopChecks rows={rows} open={openItems} claims={canAccess("qualityOperations")}/>:
+     current==="team"?<Workload rows={rows} employees={employees} editable={!!editable} assign={choose}
+       view={key=>{clear();changeFilter(key);setSection("production");window.scrollTo({top:0})}}/>:<>
     <div className="ws-stages ws-card">
       {stages.map(([key,Icon])=><button key={key} className={"ws-"+key} aria-pressed={stage===key} onClick={()=>{setStage(key===stage?"":key);resetPage()}}>
         <span><Icon/>{rows.filter(r=>r.stage===key).length}</span>
@@ -172,10 +188,12 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
             </div>
             <div className="ws-state">
               <strong>{o.waitingForDryer && !o.cycleId ? label("À sécher","Awaiting dryer","A secar"):t("stage_"+(o.status==="stain_treatment"?o.status:s))}</strong>
+              {showChecks && o.garmentCount>0 && <button className="ws-line-check" onClick={()=>openItems(o)}><Shirt size={13}/>{o.requiresGarmentVerification?o.qualityCount+" / ":""}{o.garmentCount}</button>}
               {editable&&!ready?<button disabled={selected.length>0} onClick={()=>choose([o])}><UserRound size={14}/>{member?.name||unassigned}</button>:member && <span>{member.name}</span>}
             </div>
             <div className={late?"ws-due ws-late":"ws-due"}>{o.pickupDate?formatPickup(o):"—"}{late&&<span>{label("En retard","Overdue","Em atraso")}</span>}</div>
             {o.cycleId && machines ? <button className="ws-action" onClick={()=>setCycle(o.cycleId)}>{label("Cycle","Cycle","Ciclo")} <ChevronRight size={14}/></button>:
+              control && showChecks?<button className="ws-action" onClick={()=>openItems(o)}>{action}<ChevronRight size={14}/></button>:
               <Link className="ws-action" href={row+(control?"?panel=garments":rights.deliver?"?panel=handover":"")}>{action}<ChevronRight size={14}/></Link>}
           </article>;
         })}
@@ -204,6 +222,8 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
         </section>}
       </aside>
     </div>
+    </>}
+    {selectedJob && detail && showChecks && <GarmentDialog job={selectedJob} initial={detail.phase} close={()=>setDetail(null)}/>}
     {editable && <Dialog open={!!batch.length} onOpenChange={open=>{if(!open&&!save.isPending)resetSelection()}}>
       <DialogContent className="w-[94vw] rounded-xl">
         <DialogHeader><DialogTitle>{assignLabel} · {batch.length}</DialogTitle></DialogHeader>

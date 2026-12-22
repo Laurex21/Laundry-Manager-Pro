@@ -9,6 +9,7 @@ import { requestReceipt } from "@/lib/receipt-request";
 import { OrderIdentity } from "@/components/order-identity";
 import { formatExactDecimal, addDecimals, formatExactMoney, multiplyDecimal } from "@shared/exact-decimal";
 import { accessCopy, failureKind, historicalSite } from "@/lib/access-feedback";
+import { checkGarments } from "@/lib/check-garments";
 import { canDeliverGarments } from "@shared/garment-delivery";
 import { OrderReceiptTools, exportOrderReceipt } from "@/components/order-receipt-tools";
 import { ReceiptDownloadMenu } from "@/components/receipt-download-menu";
@@ -268,25 +269,29 @@ export default function OrderDetail() {
     else updateStatus({ id:orderId,status });
   }
 
+  function refreshWorkshop(){
+    void queryClient.invalidateQueries({queryKey:["/api/workshop"]});
+    void queryClient.invalidateQueries({queryKey:["/api/production-cycles/candidates"]});
+  }
   async function verifyAll(){
     if(!mayCheck||checking||hasReturnedItems||actionLock.current)return;
     actionLock.current=true;
     setBulk(true);
     try {
-      for(const g of order.garmentItems??[]){
-        const done=Number(activePhase==="quality"?g.qualityCheckedQuantity:g.handedOverQuantity);
-        if(done!==Number(g.quantity))await saveVerification(g.id,activePhase,Number(g.quantity));
-      }
+      await checkGarments(orderId,order.siteId,activePhase,order.garmentItems??[]);
     }catch(err){
       toast({title:t("error"),description:err instanceof Error?err.message:t("verification_failed"),variant:"destructive"});
     }finally{
       await queryClient.invalidateQueries({ queryKey:["/api/orders/:id",orderId] });
+      refreshWorkshop();
       setBulk(false);actionLock.current=false;
     }
   }
   async function saveVerification(garmentId:number,phase:"quality"|"handover",quantity:number){
+    const item=order.garmentItems.find((g:{id:number})=>g.id===garmentId);
+    const expectedQuantity=phase==="quality"?item.qualityCheckedQuantity:item.handedOverQuantity;
     const res=await fetch("/api/garment-items/"+garmentId+"/verification",{
-      method:"PATCH",headers:{"Content-Type":"application/json"},credentials:"include",body:JSON.stringify({phase,quantity}),
+      method:"PATCH",headers:{"Content-Type":"application/json"},credentials:"include",body:JSON.stringify({phase,quantity,expectedQuantity}),
     });
     if(!res.ok)throw new Error((await res.json().catch(()=>null))?.message||t("verification_failed"));
   }
@@ -296,10 +301,12 @@ export default function OrderDetail() {
     setCheckingGarment(garmentId+"-"+phase);
     try{
       await saveVerification(garmentId,phase,quantity);
-      await queryClient.invalidateQueries({queryKey:["/api/orders/:id",orderId]});
     }catch(err){
       toast({title:t("error"),description:err instanceof Error?err.message:t("verification_failed"),variant:"destructive"});
-    }finally{actionLock.current=false;setCheckingGarment(null)}
+    }finally{
+      await queryClient.invalidateQueries({queryKey:["/api/orders/:id",orderId]});
+      refreshWorkshop();actionLock.current=false;setCheckingGarment(null);
+    }
   }
   async function handleMarkReturned() {
     if (!returnGarmentId || checking || !rights.check) return;
@@ -319,7 +326,7 @@ export default function OrderDetail() {
       setReturnNotes("");
     } catch {
       toast({ title: t("error"), description: t("failed_flag_garment"), variant: "destructive" });
-    } finally {setReturning(false)}
+    } finally {refreshWorkshop();setReturning(false)}
   }
 
   async function handleResolveReturn(garmentId: number) {
@@ -336,7 +343,7 @@ export default function OrderDetail() {
       queryClient.invalidateQueries({ queryKey: ["/api/orders/:id", orderId] });
     } catch {
       toast({ title: t("error"), description: t("failed_resolve"), variant: "destructive" });
-    } finally {setReturning(false)}
+    } finally {refreshWorkshop();setReturning(false)}
   }
 
   async function handleDownloadReceipt(format: ReceiptFormat = "html") {

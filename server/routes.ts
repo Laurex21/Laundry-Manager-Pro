@@ -1,5 +1,5 @@
 import { MachineUnavailable } from "./lib/machine-availability";
-import { assignmentSchema } from "@shared/workshop";
+import { assignmentSchema, checkAllSchema } from "@shared/workshop";
 import { assignOrders, AssignmentConflict, cycleCandidates, validLoad, workshopRows } from "./lib/workshop";
 import { pageFilters, readOrderPage } from "./lib/order-page";
 import { readAgencyAlerts } from "./lib/agency-alerts";
@@ -1024,14 +1024,32 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(history);
   });
 
+  app.post("/api/workshop/:id/check-all", isAuthenticated, async (req:any,res) => {
+    const orderId=Number(req.params.id);
+    const parsed=checkAllSchema.safeParse(req.body);
+    if (!parsed.success || !Number.isSafeInteger(orderId) || orderId<1) return res.sendStatus(400);
+    const site=parsed.data.siteId;
+    if (req.customTeamSite || !scopedSites(req).includes(site) ||
+        (req.saas && !req.saas.activeSiteIds.includes(site)) ||
+        !["owner","manager","operator"].includes(await effectiveSiteRole(req,site) || "")) return res.sendStatus(403);
+    try {
+      const employee=await actorEmployee(req,site);
+      const changed=await storage.checkAllGarments(orderId,parsed.data,req.session.userId,employee?.id??null);
+      return res.json({changed});
+    } catch(error) {
+      if(error instanceof GarmentVerificationError) return res.status(error.statusCode).json({message:error.message});
+      throw error;
+    }
+  });
+
   app.patch("/api/garment-items/:id/verification", isAuthenticated, async (req, res) => {
-    const parsed = z.object({ phase: z.enum(["quality", "handover"]), quantity: z.number().int().min(0) }).safeParse(req.body);
+    const parsed = z.object({ phase: z.enum(["quality", "handover"]), quantity: z.number().int().min(0), expectedQuantity:z.number().int().min(0).optional() }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid garment verification" });
     const item = await storage.getGarmentItem(Number(req.params.id));
     if (!item) return res.status(404).json({ message: "Garment not found" });
     if (!(await canAccessOrder(req, item.orderId))) return res.status(403).json({ message: "Forbidden" });
     try {
-      const updated = await storage.updateGarmentVerification(item.id, parsed.data.phase, parsed.data.quantity, String((req.session as any)?.userId || "unknown"));
+      const updated = await storage.updateGarmentVerification(item.id, parsed.data.phase, parsed.data.quantity, String((req.session as any)?.userId || "unknown"), parsed.data.expectedQuantity);
       const order = await storage.getOrder(item.orderId);
       if (order?.siteId != null) await trackEmployeeActivity(req, {
         siteId: order.siteId,
@@ -1046,25 +1064,37 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
   });
 
+  async function updateRework(req: any, res: any, issue?: z.infer<typeof garmentReturnUpdateSchema>) {
+    const item = await storage.getGarmentItem(Number(req.params.id));
+    if (!item) return res.status(404).json({message:"Garment item not found"});
+    const order = await storage.getOrder(item.orderId);
+    if (!order?.siteId || !await canAccessSite(req,order.siteId)) return res.sendStatus(403);
+    try {
+      const updated = issue
+        ? await storage.markGarmentReturned(item.id,issue.returnStage,issue.returnNotes)
+        : await storage.resolveGarmentReturn(item.id);
+      if (!updated) return res.status(404).json({message:"Garment item not found"});
+      await trackEmployeeActivity(req,{
+        siteId:order.siteId, orderId:item.orderId,
+        actionType:issue ? "garment_rework_requested" : "garment_rework_resolved",
+        metadata:{garmentItemId:item.id, stage:updated.returnStage, notes:updated.returnNotes,
+          previousQuality:item.qualityCheckedQuantity, previousHandover:item.handedOverQuantity}
+      });
+      res.json(updated);
+    } catch(error) {
+      if (error instanceof GarmentVerificationError) return res.status(error.statusCode).json({message:error.message});
+      throw error;
+    }
+  }
+
   app.patch("/api/garment-items/:id/return", isAuthenticated, async (req, res) => {
     const parsed = garmentReturnUpdateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid garment return details" });
-    const { returnStage, returnNotes } = parsed.data;
-    const item = await storage.getGarmentItem(Number(req.params.id));
-    if (!item) return res.status(404).json({ message: "Garment item not found" });
-    if (!(await canAccessOrder(req, item.orderId))) return res.status(403).json({ message: "Forbidden" });
-    const updated = await storage.markGarmentReturned(Number(req.params.id), returnStage, returnNotes);
-    if (!updated) return res.status(404).json({ message: "Garment item not found" });
-    res.json(updated);
+    return updateRework(req,res,parsed.data);
   });
 
   app.patch("/api/garment-items/:id/resolve", isAuthenticated, async (req, res) => {
-    const item = await storage.getGarmentItem(Number(req.params.id));
-    if (!item) return res.status(404).json({ message: "Garment item not found" });
-    if (!(await canAccessOrder(req, item.orderId))) return res.status(403).json({ message: "Forbidden" });
-    const updated = await storage.resolveGarmentReturn(Number(req.params.id));
-    if (!updated) return res.status(404).json({ message: "Garment item not found" });
-    res.json(updated);
+    return updateRework(req,res);
   });
 
   // Verify the live site assignment and destination before preparing a WhatsApp handoff.
