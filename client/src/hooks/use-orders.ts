@@ -59,6 +59,8 @@ export function useCreateOrder() {
     },
     onSuccess: () => {
       recordOnboardingAction("order");
+      queryClient.invalidateQueries({ queryKey: ["/api/workshop"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-cycles/candidates"] });
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
       void invalidateFinancialQueries(queryClient);
       toast({ title: i18n.t("intake_saved") });
@@ -104,6 +106,8 @@ export function useUpdateOrderStatus() {
     },
     onSuccess: (data) => {
       recordOnboardingAction("status");
+      queryClient.invalidateQueries({ queryKey: ["/api/workshop"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/production-cycles/candidates"] });
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.orders.get.path, data.id] });
       void invalidateFinancialQueries(queryClient);

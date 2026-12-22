@@ -6,6 +6,7 @@ import {
   employeeActivities, employees, machines, machineUsage, sites,
   type InsertOrder, type InsertPayment, type InsertEmployeeActivity,
 } from "@shared/schema";
+import { checkMachineUsage } from "./machine-availability";
 import { createOrderReference } from "./order-reference";
 import { compareDecimals } from "@shared/exact-decimal";
 
@@ -59,9 +60,10 @@ export async function insertOrderRecords(
   }
   for (const usage of records.machineUsages ?? []) {
     const [machine] = await tx.select().from(machines)
-      .where(and(eq(machines.id, usage.machineId), eq(machines.siteId, order.siteId!)));
+      .where(and(eq(machines.id, usage.machineId), eq(machines.siteId, order.siteId!))).for("update");
     // Preserve the existing behavior for unavailable or other-site machines.
     if (!machine) continue;
+    await checkMachineUsage(tx,machine,usage.weightProcessed || "0",usage.cycleDurationMinutes ?? 0);
     await tx.insert(machineUsage).values({
       ...usage, orderId: order.id, siteId: order.siteId!,
       weightProcessed: usage.weightProcessed || "0", cycleDurationMinutes: usage.cycleDurationMinutes || 0,

@@ -46,6 +46,7 @@ import { clientTimeZoneHeaders, queryClient } from "@/lib/queryClient";
 import { downloadRecordedPaymentReceipt, generateDepositReceipt, generateThermalDepositReceipt, renderReceiptInPrintWindow, reserveReceiptPrintWindow } from "@/lib/receipt";
 import { receiptSettingsForOrder } from "@/lib/receipt-settings";
 import { orderDisplayId, orderDisplayLabel } from "@/lib/order-display";
+import { compatibleMachine } from "@shared/workshop";
 import { formatPickup, formatDeposit, formatPayment, formatOrderInstant } from "@shared/order-dates";
 
 import { PRODUCTION_STAGES, isMachineStage, normalizeProductionStatus } from "@shared/production-workflow";
@@ -116,7 +117,7 @@ export default function OrderDetail() {
   const { toast } = useToast();
   const { isOwner, userRole, user, hasFeature, canAccess, canWrite, currentSite, allSites, planSlug } = useAuth();
   const { data: settings } = useQuery<any>({ queryKey: ["/api/settings", planSlug] });
-  const { data: machines } = useQuery<any[]>({ queryKey: ["/api/machines"], enabled: !!user && canAccess("machines") && hasFeature("machines") && !historicalSite(user, order?.siteId) });
+  const { data: machines } = useQuery<any[]>({ queryKey: ["/api/machines"], refetchOnMount: "always", enabled: !!user && canAccess("machines") && hasFeature("machines") && !historicalSite(user, order?.siteId) });
   const isManager = userRole === "manager" || isOwner;
 
   const [returnGarmentId, setReturnGarmentId] = useState<number | null>(null);
@@ -191,7 +192,7 @@ export default function OrderDetail() {
   const receiptSettings = receiptSettingsForOrder(settings, i18n.language, order.siteId, currentSite, allSites, planSlug);
   const currentStageIndex = getStageIndex(order.status);
   const nextPipelineStage = PIPELINE_STAGES[currentStageIndex + 1];
-  const activeMachines = machines?.filter((machine: any) => machine.status !== "inactive" && (machine.siteId==null||machine.siteId===order.siteId)) ?? [];
+  const activeMachines = machines?.filter((machine: any) => machine.status === "active" && !machine.cycleReserved && machine.siteId === order.siteId && compatibleMachine(machineStage || nextPipelineStage?.key, machine.type)) ?? [];
   const canAssignMachine = rights.process && canAccess("machines") && canWrite("machines") && hasFeature("machines");
   const shouldShowMachineAssignment = canAssignMachine && isMachineStage(machineStage||nextPipelineStage?.key) && activeMachines.length>0;
   const machineInvalid = shouldShowMachineAssignment && (

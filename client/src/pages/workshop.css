@@ -1,0 +1,101 @@
+.workshop {
+  --line:hsl(var(--border));
+  --sub:hsl(var(--muted-foreground));
+  --tint:color-mix(in srgb,#6255ee 10%,hsl(var(--card)));
+  --accent:#5746dc;
+  container-type:inline-size;
+  max-width:1550px;
+  margin:auto;
+  padding:clamp(12px,2vw,30px);
+  font-size:14px;
+  overflow-wrap:anywhere;
+}
+.dark .workshop {--accent:#c2bcff}
+.workshop :is(button,a):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.workshop :is(h1,h2) {font-family:Outfit,sans-serif;font-weight:700;letter-spacing:-.025em}
+.workshop h1 {font-size:32px;line-height:1.2}
+.workshop h2,.ws-heading,.ws-heading button,.ws-person,.ws-tools,.ws-tools label,.ws-filters,.ws-filters button,.ws-state button,.ws-action,.workshop aside section>:is(a,button),.ws-selection {display:flex;align-items:center;gap:8px}
+.workshop h2 {font-size:18px}
+.workshop small {background:var(--tint);color:var(--accent);padding:2px 7px;border-radius:6px;font-weight:700;line-height:1.6;font-size:12px}
+.ws-heading {margin-bottom:18px}
+.ws-heading>div {margin-right:auto}
+.ws-heading p,.workshop aside p {color:var(--sub)}
+.ws-heading button {min-height:42px;padding:0 12px}
+.ws-heading button:last-child:not(:first-of-type),.ws-selection button:last-child {background:#5d51ec;color:white}
+.ws-card {border:1px solid var(--line);border-radius:16px;background:hsl(var(--card));min-width:0;box-shadow:0 2px 4px #21375904}
+.ws-stages {display:grid;grid-template-columns:repeat(7,1fr);padding:14px 8px;margin-bottom:20px}
+.ws-stages button {padding:8px 2px;border-radius:10px;font-weight:600;font-size:13px}
+.ws-stages span {display:flex;align-items:center;justify-content:center;gap:9px;font:bold 26px Outfit,sans-serif;margin-bottom:6px}
+.ws-stages svg,.ws-state strong {background:color-mix(in srgb,var(--tone) 11%,hsl(var(--card)));color:var(--tone);border-radius:8px}
+.dark .ws-stages svg,.dark .ws-state strong {color:color-mix(in srgb,var(--tone) 40%,white)}
+.ws-stages svg {padding:8px;width:36px;height:36px}
+.ws-received {--tone:#435f87}
+.ws-sorting {--tone:#a95100}
+.ws-washing {--tone:#1668d3}
+.ws-drying {--tone:#04718b}
+.ws-ironing {--tone:#7045da}
+.ws-packaging {--tone:#5140cd}
+.ws-ready {--tone:#007659}
+.ws-layout {display:grid;grid-template-columns:minmax(0,1fr) 25%;gap:18px;align-items:start}
+.ws-layout.ws-wide {grid-template-columns:1fr}
+.ws-queue {scroll-margin-top:90px}
+.ws-tools {padding:18px;flex-wrap:wrap;gap:14px}
+.ws-tools label {margin-left:auto;background:hsl(var(--muted)/.45);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--sub)}
+.ws-tools input {background:none;min-width:0;width:205px}
+.ws-filters {width:100%;flex-wrap:wrap}
+.ws-filters button {border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-weight:600;font-size:13px}
+.ws-selection {justify-content:flex-end;position:sticky;top:0;background:var(--tint);padding:6px 12px;z-index:2}
+.ws-row {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr) minmax(0,1fr) 100px;gap:10px;align-items:center;padding:13px 16px;border-top:1px solid var(--line);font-size:13px}
+.ws-labels {font-size:12px;font-weight:600;color:var(--sub);background:hsl(var(--muted)/.55);padding-block:9px}
+.ws-labels span:last-child {text-align:center}
+.ws-person {font-weight:700;font-size:14px;gap:0}
+.ws-person label {display:grid;place-items:center;width:36px;flex:none;height:44px;margin-left:-8px}
+.ws-person input {accent-color:var(--accent);width:17px;height:17px}
+.ws-person b,.workshop h2 a {color:var(--accent)}
+.ws-person svg {display:inline}
+.ws-person span,.ws-state button,.ws-state span,.ws-due span,.ws-machine span {display:block;font-size:12px;font-weight:400;color:var(--sub);margin-top:4px}
+.ws-state strong {display:inline-block;font-size:12px;padding:4px 7px}
+.ws-state button {display:flex;gap:4px;text-align:left;min-height:26px;margin-top:0}
+.ws-state button svg {flex:none}
+.ws-due {font-weight:700}
+.ws-late,.ws-late span {color:#cf2846}
+.dark .ws-late,.dark .ws-late span {color:#ffa9b9}
+.ws-action {border-radius:9px;justify-content:center;gap:2px;color:var(--accent);background:var(--tint);font-weight:600;padding:10px 4px}
+.workshop aside {display:grid;gap:16px;min-width:0}
+.workshop aside :is(h2,p) {padding:15px}
+.workshop aside h2 a {margin-left:auto;letter-spacing:0;font:600 12px sans-serif}
+.workshop aside section>:is(a,button) {width:100%;padding:13px 15px;border-top:1px solid var(--line);text-align:left;font-weight:600}
+.workshop aside small {margin-left:auto}
+.ws-machine svg {color:var(--sub)}
+.ws-machine span {flex:1}
+.ws-machine b {display:block;color:hsl(var(--foreground));font-size:14px}
+.ws-machine progress {display:block;accent-color:#4285ed;width:100%;height:8px;margin-block:6px}
+.workshop button[aria-pressed=true],.workshop button[aria-pressed]:hover,.ws-machine:hover,.ws-person a:hover,.ws-state button:hover,.ws-action:hover {color:var(--accent);background:var(--tint);border-color:#b6affb}
+@container (max-width:970px) {
+  .ws-layout {grid-template-columns:minmax(0,1fr)}
+  .workshop aside {grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));align-items:start}
+}
+@container (max-width:720px) {
+  .ws-heading {gap:3px;margin-bottom:12px}
+  .ws-heading button {padding:0 8px;font-size:13px;gap:4px}
+  .workshop h1 {font-size:26px}
+  .ws-heading p {font-size:12px}
+  .ws-stages {grid-template-columns:repeat(4,1fr);margin-bottom:12px;padding:6px}
+  .ws-stages button {font-size:11px;padding:6px 0}
+  .ws-stages button:last-child {grid-column:span 2}
+  .ws-stages span {font-size:19px;gap:4px;margin-bottom:2px}
+  .ws-stages svg {width:27px;height:27px;padding:5px}
+  .ws-tools {padding:12px;gap:10px}
+  .ws-tools label {width:100%;margin:0}
+  .ws-tools input {width:100%;font-size:16px}
+  .ws-filters {gap:5px}
+  .ws-filters button {font-size:12px;min-height:36px;gap:4px;padding:6px 8px}
+  .ws-row {grid-template-columns:1fr auto;padding:12px;gap:6px}
+  .ws-labels {display:none}
+  .ws-person {grid-column:span 2}
+  .ws-state {grid-column:span 2;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+  .ws-state button {min-height:36px}
+  .ws-action {min-width:95px;min-height:42px}
+  .ws-due span {margin-top:0}
+  .ws-selection {justify-content:space-between}
+}

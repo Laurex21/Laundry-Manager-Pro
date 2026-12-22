@@ -297,6 +297,7 @@ export const productionCycles = pgTable("production_cycles", {
   completedAt: timestamp("completed_at"),
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [
+  uniqueIndex("idx_one_active_cycle_per_machine").on(table.machineId).where(sql`${table.status} IN ('preparing','running')`),
   index("idx_production_cycles_site_status").on(table.siteId, table.status),
   index("idx_production_cycles_machine_status").on(table.machineId, table.status),
 ]);
@@ -827,6 +828,18 @@ export const membershipCards = pgTable("membership_cards", {
   physicalPrinted: boolean("physical_printed").default(false),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+// Append-only. The latest event is the current assignment, independent of intake.
+export const workshopAssignments = pgTable("workshop_assignments", {
+  id: serial("id").primaryKey(),
+  siteId: integer("site_id").notNull().references(() => sites.id),
+  orderId: integer("order_id").notNull().references(() => orders.id),
+  employeeId: integer("employee_id").references(() => employees.id, { onDelete: "set null" }),
+  actorUserId: varchar("actor_user_id").notNull(),
+  assignedAt: timestamp("assigned_at").notNull().defaultNow(),
+}, (table) => [
+  index("idx_workshop_latest").on(table.siteId, table.orderId, table.id),
+]);
 
 export const siteMembers = pgTable("site_members", {
   id: serial("id").primaryKey(),

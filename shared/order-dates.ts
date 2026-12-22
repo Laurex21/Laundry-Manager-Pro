@@ -17,7 +17,7 @@ function legacyDay(value: Value) {
   return stamp.endsWith("T00:00:00.000Z") ? stamp.slice(0,10) : "";
 }
 const formats = new Map<string,Intl.DateTimeFormat>();
-function local(value: Value, timeZone?: string) {
+export function local(value: Value, timeZone?: string) {
   const stamp = iso(value);
   if (!stamp) return {day:"", time:""};
   let formatter = formats.get(timeZone || "");
