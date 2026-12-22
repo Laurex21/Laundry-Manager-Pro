@@ -93,6 +93,44 @@ try{
  assert.equal((await request('GET /api/customer-follow-ups/:id',{...req,params:{id:'2'}})).code,404);
  plan='business';assert.equal((await request('POST /api/customer-follow-ups/:id/events',{...req,siteId:null})).code,400);
  assert.equal((await request('GET /api/customer-follow-ups',req)).code,200);
+ // The enhanced workspace must also read legacy rows before the time migration.
+ const rich={...req,query:{relations:'1'}};
+ const snapshot=await request('GET /api/customer-follow-ups',rich);
+ assert.equal(snapshot.code,200);
+ assert.equal(snapshot.value.length,3);
+ assert.equal(snapshot.value.find((c:any)=>c.id===1).relations.orders.balance,6000);
+ const timeSql=readFileSync('migrations/20261222_customer_reminder_time.sql','utf8');
+ await pg.exec(timeSql);await pg.exec(timeSql);
+ const timed={...input,id:crypto.randomUUID(),nextReminderDate:nextDay,nextReminderAt:nextDay+'T10:30:00+01:00'};
+ const reminder=await store.record([10],10,1,'owner',timed);
+ assert.equal(reminder.nextReminderAt,nextDay+'T09:30:00.000Z');
+ assert.equal(reminder.id,(await store.record([10],10,1,'owner',timed)).id);
+ await assert.rejects(store.record([10],10,1,'owner',{...timed,nextReminderAt:null}),/FOLLOW_UP_CONFLICT/);
+ assert.throws(()=>followUpInput.parse({...timed,nextReminderDate:null}));
+ await assert.rejects(store.record([10],10,1,'owner',timed,new Date(nextDay+'T12:15:00Z')),/REMINDER_IN_PAST/);
+ await db.insert(schema.orders).values([
+   {id:202,orderReference:'XP-26-TEST',customerId:3,siteId:10,status:'ready',readyAt:ago(2),totalAmount:'8000',paymentStatus:'partial',createdAt:ago(3)},
+   {id:203,customerId:3,siteId:10,status:'ready',totalAmount:'5000',createdAt:ago(1)},
+   {id:204,customerId:3,siteId:10,status:'cancellation_requested',totalAmount:'100000',createdAt:ago(4)},
+   {id:205,customerId:3,siteId:20,status:'ready',totalAmount:'40000',createdAt:ago(4)},
+ ]);
+ await db.insert(schema.garmentItems).values({orderId:203,itemName:'Test',returnedForTreatment:true});
+ await db.insert(schema.payments).values({orderId:202,amount:'3500',method:'Cash'});
+ await db.insert(schema.subscriptionPlans).values({id:10,organisationId:1,name:'Test Plan',billingCycle:'monthly',durationDays:30,recurringPrice:'10000'});
+ await db.insert(schema.customerSubscriptions).values({customerId:3,organisationId:1,subscriptionPlanId:10,membershipNumber:'MEM-QA',startDate:ago(25).toISOString().slice(0,10),expiryDate:nextDay});
+ const profile=async(custom?:Record<string,string>)=>(await request('GET /api/customer-follow-ups/:id',{
+   ...rich,params:{id:'3'},...(custom?{customTeamSite:10,teamProfile:{permissions:custom}}:{})
+ })).value.customer.relations;
+ const full=await profile();
+ assert.equal(full.orders.count,2);assert.equal(full.orders.balance,4500);
+ assert.equal(full.orders.paid,3500);assert.equal(full.orders.ready,1);
+ assert.equal(full.orders.firstReady.orderReference,'XP-26-TEST');assert.equal(full.membership.expiry,nextDay);
+ const restricted=await profile({customers:'read',orders:'read'});
+ assert.equal(restricted.orders.balance,undefined);assert.equal(restricted.orders.firstReady.balance,null);
+ assert.equal(restricted.membership,undefined);assert.equal((await profile({})).orders,undefined);
+ const client=(await request('GET /api/customer-follow-ups/:id',rich)).value;
+ assert.equal(client.customer.nextReminderAt,reminder.nextReminderAt);
+ assert.equal(client.events.find((e:any)=>e.id===employeeEvent.id).nextReminderAt,null);
  const {pool}=await import('../db');await pool.end();
  console.log('PASS follow-up workspace: repeatable additive migration, scoped SQL, audit identity and timestamp, strict input, duplicate retry, immutable customer data, actual-order return, cancelled/future/foreign refusal, Starter/API/auth boundaries and all-sites read-only; no production/network/email');
 }finally{await pg.close()}

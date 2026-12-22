@@ -4,7 +4,7 @@ import { financialRefresh, invalidateFinancialQueries } from "./financial-querie
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 const paths = [
-  "/api/stats", "/api/reception", "/api/analytics/dashboard", "/api/analytics/storage-occupancy",
+  "/api/customer-follow-ups", "/api/stats", "/api/reception", "/api/analytics/dashboard", "/api/analytics/storage-occupancy",
   "/api/analytics/credit-summary", "/api/payments/ledger", "/api/pilotage/today",
   "/api/reports?start=2026-12-01", "/api/reports/performance?site=1",
   "/api/reports/investment/1", "/api/reports/treasury/1", "/api/employees/performance",
