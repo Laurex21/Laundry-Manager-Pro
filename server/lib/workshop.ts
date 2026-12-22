@@ -32,6 +32,11 @@ export async function workshopRows(pool: Pick<Pool,"query">, site: number, actor
         sum(i.quantity) FILTER (WHERE s.unit IS DISTINCT FROM 'kg') pieces
       FROM order_items i JOIN open_orders o ON o.id=i.order_id LEFT JOIN services s ON s.id=i.service_id
       GROUP BY i.order_id
+    ), garments AS (
+      SELECT g.order_id, sum(g.quantity)::int AS total,
+        sum(g.quality_checked_quantity)::int AS checked, sum(g.handed_over_quantity)::int AS handed,
+        (sum(g.quantity) FILTER(WHERE g.returned_for_treatment AND g.resolved_at IS NULL))::int AS flagged
+      FROM garment_items g JOIN open_orders o ON o.id=g.order_id GROUP BY g.order_id
     ), active AS (
       SELECT p.order_id, pc.id FROM production_cycle_orders p JOIN production_cycles pc ON pc.id=p.cycle_id
       WHERE pc.site_id=$1 AND pc.status IN ('preparing','running')
@@ -42,10 +47,15 @@ export async function workshopRows(pool: Pick<Pool,"query">, site: number, actor
         'pickupTime',o.intake->'pickupTime','timeZone',o.intake->'timeZone')) AS intake,
       coalesce(o.intake->'lines' @> '[{"express":true}]',false) AS express,
       coalesce(lines.kg,t.kg,0)::text kg, coalesce(lines.pieces,t.pieces,0)::text pieces,
-      ${waitingForDryerSql} AS "waitingForDryer",a.id AS "cycleId", ${inRework} AS rework,
+      ${waitingForDryerSql} AS "waitingForDryer",a.id AS "cycleId",
+      o.requires_garment_verification AS "requiresGarmentVerification",
+      coalesce(g.total,0) AS "garmentCount", coalesce(g.checked,0) AS "qualityCount",
+      coalesce(g.handed,0) AS "handoverCount", coalesce(g.flagged,0) AS "reworkCount",
+      coalesce(g.flagged,0)>0 AS rework,
       ${team ? 'e.id AS "employeeId", w.id AS version' : 'null AS "employeeId", null AS version'}
     FROM open_orders o JOIN ranked r ON r.id=o.id
     LEFT JOIN customers c ON c.id=o.customer_id
+    LEFT JOIN garments g ON g.order_id=o.id
     LEFT JOIN totals t ON t.order_id=o.id LEFT JOIN active a ON a.order_id=o.id
     LEFT JOIN LATERAL (
       SELECT sum(CASE WHEN x.unit='kg' THEN x.quantity ELSE 0 END) kg,

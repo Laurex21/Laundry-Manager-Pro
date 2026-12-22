@@ -87,7 +87,7 @@ try {
 
   // Exercise the registered route and its auth middleware using only the in-memory database.
   async function call(userId: string, path: string, expected: number, body?: object, site: number | null = 10, query:object={}) {
-    const method = body === undefined ? "get" : /^\/api\/machines\/\d+$/.test(path) || path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
+    const method = body === undefined ? "get" : path.startsWith("/api/garment-items/") || /^\/api\/machines\/\d+$/.test(path) || path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
     const routePath = path.replace(/[/]([0-9]+)(?=[/]|$)/, "/:id");
     const route = app.router.stack.find((layer: any) =>
       layer.route?.path === routePath && layer.route.methods[method]

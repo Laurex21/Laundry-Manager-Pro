@@ -18,8 +18,19 @@ export const assignmentSchema = z.object({
     .refine(a => new Set(a.map(o => o.id)).size === a.length),
 }).strict();
 
+export const checkAllSchema = z.object({
+  siteId:id,
+  phase:z.enum(["quality","handover"]),
+  lines:z.array(z.object({
+    id, quantity:id, expectedQuantity:z.number().int().nonnegative()
+  }).strict()).min(1).refine(lines=>new Set(lines.map(line=>line.id)).size===lines.length)
+}).strict();
+export type CheckAllInput = z.infer<typeof checkAllSchema>;
+
 export type WorkshopOrder = {
   id: number; siteId: number; status: string; legacyOrderNumber: number; orderReference: string | null;
+  garmentCount: number; qualityCount: number; handoverCount: number;
+  reworkCount: number; requiresGarmentVerification: boolean;
   name: string; waitingForDryer: boolean; cycleId: number | null; rework: boolean;
   pickupDate: string | null; intake: { pickupTime?: string; timeZone?: string } | null;
   kg: string; pieces: string; express: boolean; employeeId: number | null; version: number | null;

@@ -1,5 +1,5 @@
 import { checkMachineUsage, MachineUnavailable } from "./lib/machine-availability";
-import { compatibleMachine } from "@shared/workshop";
+import { compatibleMachine, type CheckAllInput } from "@shared/workshop";
 type StageUsage = { machineId: number; weightProcessed: string; cycleDurationMinutes: number };
 import { siteOrderRanks } from "./lib/site-order-numbers";
 import { financialRange } from "./lib/financial-range";
@@ -101,7 +101,8 @@ export interface IStorage {
   getCustomerOrders(customerId: number): Promise<any[]>;
 
   getGarmentItem(id: number): Promise<GarmentItem | undefined>;
-  updateGarmentVerification(id: number, phase: "quality" | "handover", quantity: number, actor: string): Promise<GarmentItem>;
+  checkAllGarments(orderId:number, input:CheckAllInput, actor:string, employeeId:number|null): Promise<number>;
+  updateGarmentVerification(id: number, phase: "quality" | "handover", quantity: number, actor: string, expectedQuantity?: number): Promise<GarmentItem>;
   markGarmentReturned(id: number, returnStage: string, returnNotes?: string): Promise<GarmentItem | undefined>;
   resolveGarmentReturn(id: number): Promise<GarmentItem | undefined>;
 
@@ -426,10 +427,8 @@ export class DatabaseStorage implements IStorage {
       }
       if (status === "delivered") {
         if (order.status === "delivered") return order;
-        if (order.requiresGarmentVerification) {
-          const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
-          if (!canDeliverGarments(garments)) throw new GarmentVerificationError("Resolve the garment return before delivery");
-        }
+        const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
+        if (!canDeliverGarments(garments)) throw new GarmentVerificationError("Resolve the garment return before delivery");
       }
       const now = new Date();
       const [updated] = await tx.update(orders).set({
@@ -509,10 +508,8 @@ export class DatabaseStorage implements IStorage {
     const [order] = await tx.select().from(orders).where(eq(orders.id, id));
     if (!order || isCancellationStatus(order.status)) return undefined;
     if (order.status === "delivered") return order;
-    if (order.requiresGarmentVerification) {
-      const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
-      if (!canDeliverGarments(garments)) throw new GarmentVerificationError("Resolve the garment return before delivery");
-    }
+    const garments = await tx.select().from(garmentItems).where(eq(garmentItems.orderId, id));
+    if (!canDeliverGarments(garments)) throw new GarmentVerificationError("Resolve the garment return before delivery");
     const serverDeliveredAt = new Date();
 
     const [updated] = await tx.update(orders).set({
@@ -747,7 +744,43 @@ export class DatabaseStorage implements IStorage {
     return item;
   }
 
-  async updateGarmentVerification(id: number, phase: "quality" | "handover", quantity: number, actor: string): Promise<GarmentItem> {
+  async checkAllGarments(orderId:number, input:CheckAllInput, actor:string, employeeId:number|null) {
+    const {siteId,phase,lines} = input;
+    const quality = phase === "quality";
+    return db.transaction(async tx => {
+      const [order] = await tx.select().from(orders)
+        .where(and(eq(orders.id,orderId),eq(orders.siteId,siteId))).for("update");
+      if (!order) throw new GarmentVerificationError("Order not found",404);
+      if (!order.requiresGarmentVerification || !(quality ? canCheckQuality(order.status) : canCheckHandover(order.status))) {
+        throw new GarmentVerificationError("Checks are not open for this order");
+      }
+      const items = await tx.select().from(garmentItems).where(eq(garmentItems.orderId,orderId))
+        .orderBy(garmentItems.id).for("update");
+      const expected = new Map(lines.map(line=>[line.id,line]));
+      const previous = (g:GarmentItem)=>quality ? g.qualityCheckedQuantity : g.handedOverQuantity;
+      if (items.length!==expected.size || !canDeliverGarments(items) || items.some(g=>{
+        const line=expected.get(g.id);
+        return !line || line.quantity!==g.quantity || line.expectedQuantity!==previous(g);
+      })) throw new GarmentVerificationError("Garments changed. Refresh before checking again.");
+      // Preserve the timestamp and employee on lines already checked in full.
+      const changed = items.filter(g=>previous(g)!==g.quantity);
+      if (!changed.length) return 0;
+      const now = new Date();
+      await tx.update(garmentItems).set(quality ? {
+        qualityCheckedQuantity:sql`${garmentItems.quantity}`,qualityCheckedAt:now,qualityCheckedBy:actor
+      } : {
+        handedOverQuantity:sql`${garmentItems.quantity}`,handedOverAt:now,handedOverBy:actor
+      }).where(inArray(garmentItems.id,changed.map(g=>g.id)));
+      if (employeeId) await tx.insert(employeeActivities).values(changed.map(g=>({
+        employeeId,actorUserId:actor,siteId,orderId,
+        actionType:quality ? "garment_quality_checked" : "garment_handover_checked",
+        metadata:{garmentItemId:g.id,previousQuantity:previous(g),verifiedQuantity:g.quantity}
+      })));
+      return changed.length;
+    });
+  }
+
+  async updateGarmentVerification(id: number, phase: "quality" | "handover", quantity: number, actor: string, expectedQuantity?: number): Promise<GarmentItem> {
     return db.transaction(async (tx) => {
       const [lookup] = await tx.select({ orderId: garmentItems.orderId }).from(garmentItems).where(eq(garmentItems.id, id));
       if (!lookup) throw new GarmentVerificationError("Garment not found", 404);
@@ -758,6 +791,10 @@ export class DatabaseStorage implements IStorage {
       if (!order.requiresGarmentVerification) throw new GarmentVerificationError("This order predates garment verification");
       if (!Number.isInteger(quantity) || quantity < 0 || quantity > item.quantity) throw new GarmentVerificationError("Invalid verified quantity", 400);
       if (item.returnedForTreatment && !item.resolvedAt) throw new GarmentVerificationError("Resolve the garment return before verification");
+      const previous = phase === "quality" ? item.qualityCheckedQuantity : item.handedOverQuantity;
+      if (expectedQuantity !== undefined && expectedQuantity !== previous) {
+        throw new GarmentVerificationError("Garment count changed. Refresh before checking again.");
+      }
       if (phase === "quality") {
         if (!canCheckQuality(order.status)) throw new GarmentVerificationError("Quality checks open at the ironing stage");
         const [updated] = await tx.update(garmentItems).set({
@@ -773,25 +810,41 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async markGarmentReturned(id: number, returnStage: string, returnNotes?: string): Promise<GarmentItem | undefined> {
-    const [updated] = await db.update(garmentItems).set({
-      returnedForTreatment: true,
-      qualityCheckedQuantity: 0, handedOverQuantity: 0,
-      qualityCheckedAt: null, qualityCheckedBy: null, handedOverAt: null, handedOverBy: null,
-      returnStage,
-      returnNotes: returnNotes || null,
-      returnedAt: new Date(),
-      resolvedAt: null,
-    }).where(eq(garmentItems.id, id)).returning();
-    return updated;
+  // All three operations (check, rework and delivery) serialize on the order.
+  // Re-read the line after locking so a second employee cannot erase an open issue.
+  private async changeRework(id: number, issue?: { stage: string; notes?: string }) {
+    return db.transaction(async tx => {
+      const [lookup] = await tx.select({orderId:garmentItems.orderId}).from(garmentItems).where(eq(garmentItems.id,id));
+      if (!lookup) return undefined;
+      const [order] = await tx.select().from(orders).where(eq(orders.id,lookup.orderId)).for("update");
+      const [item] = await tx.select().from(garmentItems)
+        .where(and(eq(garmentItems.id,id),eq(garmentItems.orderId,lookup.orderId))).for("update");
+      if (!order || !item) return undefined;
+      if (isCancellationStatus(order.status) || order.status === "delivered") {
+        throw new GarmentVerificationError("Order is no longer in production");
+      }
+      const active = !!item.returnedForTreatment && !item.resolvedAt;
+      if (active === Boolean(issue)) throw new GarmentVerificationError("Garment return already changed");
+      if (issue) {
+        const busy = await tx.execute(sql`SELECT 1 FROM production_cycles c JOIN production_cycle_orders p ON p.cycle_id=c.id
+          WHERE p.order_id=${order.id} AND c.status IN ('preparing','running') LIMIT 1`);
+        if (busy.rows.length) throw new GarmentVerificationError("Order in a machine cycle");
+      }
+      const [updated] = await tx.update(garmentItems).set(issue ? {
+        returnedForTreatment:true, qualityCheckedQuantity:0, handedOverQuantity:0,
+        qualityCheckedAt:null, qualityCheckedBy:null, handedOverAt:null, handedOverBy:null,
+        returnStage:issue.stage, returnNotes:issue.notes || null, returnedAt:new Date(), resolvedAt:null,
+      } : {returnedForTreatment:false, resolvedAt:new Date()}).where(eq(garmentItems.id,id)).returning();
+      return updated;
+    });
   }
 
-  async resolveGarmentReturn(id: number): Promise<GarmentItem | undefined> {
-    const [updated] = await db.update(garmentItems).set({
-      returnedForTreatment: false,
-      resolvedAt: new Date(),
-    }).where(eq(garmentItems.id, id)).returning();
-    return updated;
+  async markGarmentReturned(id: number, returnStage: string, returnNotes?: string) {
+    return this.changeRework(id,{stage:returnStage,notes:returnNotes});
+  }
+
+  async resolveGarmentReturn(id: number) {
+    return this.changeRework(id);
   }
 
   async createPayment(insertPayment: InsertPayment): Promise<Payment> {
