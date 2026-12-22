@@ -9,7 +9,6 @@ import { AccessNotice } from "@/components/access-notice";
 import { historicalSite, requireOk } from "@/lib/access-feedback";
 import { useStats } from "@/hooks/use-stats";
 import { PendingCancellations } from "@/components/pending-cancellations";
-import { useOrders } from "@/hooks/use-orders";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -75,7 +74,16 @@ function GeneralDashboard() {
   const scope = [user?.id, currentSite?.id ?? "all"] as const;
   const statsQuery = useStats(scope);
   const stats = statsQuery.data;
-  const { data: recentOrders, isLoading: ordersLoading } = useOrders(userRole !== "custom" || canAccess("orders"));
+  const { data: recentOrders, isLoading: ordersLoading, isError: recentFailed, refetch: retryRecent } = useQuery<any[]>({
+    queryKey: ["/api/orders", "recent", ...scope, user?.accessProfile],
+    enabled: userRole !== "custom" || canAccess("orders"),
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/orders?view=recent", { credentials: "include", signal });
+      await requireOk(res);
+      return res.json();
+    },
+  });
   const dashboard = useQuery<any>({
     ...financialRefresh,
     queryKey: ["/api/analytics/dashboard", ...scope],
@@ -390,6 +398,8 @@ function GeneralDashboard() {
           <CardContent className="px-4 pb-4">
             {ordersLoading ? (
               <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full rounded" />)}</div>
+            ) : recentFailed ? (
+              <div role="alert">{t("financial_refresh_failed")} <Button variant="outline" onClick={() => void retryRecent()}>{t("retry")}</Button></div>
             ) : latestOrders.length === 0 ? (
               <div className="flex items-center justify-center py-8 text-sm text-muted-foreground border border-dashed border-border/50 rounded-lg">
                 {t('no_orders_yet')}

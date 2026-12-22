@@ -10,6 +10,7 @@ import { validationTranslations } from './validation-translations';
 const resources = {
   en: {
     translation: {
+      "connection_lost": "You’re offline. Some information may be out of date. Check the history before retrying a payment.",
       "desk_area": "Reception",
       "desk_choose": "Choose a branch to open reception",
       "desk_no_site": "No active branch assigned. Contact your manager.",
@@ -1663,6 +1664,7 @@ const resources = {
       "register_subtitle": "Créez un compte pour commencer",
       "error": "Erreur",
       "auth_failed": "Échec de l'authentification",
+      "connection_lost": "Connexion interrompue. Les données peuvent être anciennes. Vérifiez l’historique avant de réessayer un encaissement.",
       "network_error_retry": "Erreur réseau. Veuillez réessayer.",
       "create_account": "Créer un compte",
       "auth_dashboard_subtitle": "Connectez-vous pour accéder à votre tableau de bord",
@@ -2863,6 +2865,7 @@ const resources = {
       "register_subtitle": "Crie uma conta para começar",
       "error": "Erro",
       "auth_failed": "Falha na autenticação",
+      "connection_lost": "Sem ligação. Os dados podem estar desatualizados. Verifique o histórico antes de repetir um pagamento.",
       "network_error_retry": "Erro de rede. Tente novamente.",
       "create_account": "Criar uma conta",
       "auth_dashboard_subtitle": "Entre para acessar seu painel",

@@ -1,3 +1,4 @@
+import { useOrderPages } from "@/hooks/use-order-pages";
 import { classicOrderNumber, orderIdentity } from "@shared/order-identifiers";
 import { Clock3, ClockAlert, SlidersHorizontal, Store, PackageCheck } from "lucide-react";
 import { Initials, MoreActions, useOrderAccess, useOrderLabels } from "@/components/order-workspace";
@@ -19,7 +20,7 @@ import { historicalSite, accessCopy } from "@/lib/access-feedback";
 import { orderReceiptMessages } from "@/lib/order-receipt-messages";
 import { downloadReceiptDocument } from "@/lib/receipt-export";
 import { useState, useMemo, useEffect } from "react";
-import { useOrders, useCreateOrder, useUpdateOrderStatus } from "@/hooks/use-orders";
+import { useCreateOrder, useUpdateOrderStatus } from "@/hooks/use-orders";
 import { useCustomers, useCreateCustomer } from "@/hooks/use-customers";
 import { useServices } from "@/hooks/use-services";
 import { PendingCancellations } from "@/components/pending-cancellations";
@@ -352,7 +353,6 @@ function buildOrderConfirmationWhatsAppMessage({
 }
 
 export default function Orders() {
-  const { data: orders, isLoading, isError: listFailed, refetch } = useOrders();
   const { currentSite, allSites, switchSite, isOwner, userRole, planSlug, canWrite, canAccess } = useAuth() as any;
   const label = useOrderLabels();
   const access = useOrderAccess();
@@ -456,7 +456,17 @@ export default function Orders() {
     }
   }
 
+  const pageQuery = useOrderPages({
+    search, status: statusFilter, period: periodFilter, discounted: discountedOnly,
+    kind, member, deadline, dueDay, dayStart,
+  });
+  const { refetch } = pageQuery;
+  const first = pageQuery.data?.pages[0];
+  const orders = first?.legacy;
+  const isLoading = pageQuery.waiting || pageQuery.isPending;
+  const listFailed = pageQuery.isError && !pageQuery.isFetchNextPageError;
   const summary = useMemo(() => {
+    if (first?.summary) return first.summary;
     if (!orders) return { total: 0, active: 0, ready: 0, unpaid: 0 };
     return {
       total: orders.length,
@@ -464,10 +474,10 @@ export default function Orders() {
       ready: orders.filter((o: any) => o.status === "ready").length,
       unpaid: orders.filter(isUnpaid).length,
     };
-  }, [orders]);
+  }, [orders, first]);
 
   const filteredOrders = useMemo(() => {
-    if (!orders) return [];
+    if (!orders) return pageQuery.data?.pages.flatMap(page => page.items) ?? [];
     let result = orders;
     if(kind) result=result.filter(o=>quantities(o).kind===kind);
     if(member) result=result.filter(o=>Boolean(o.hasMembership||o.intake?.member)===(member==="yes"));
@@ -527,18 +537,20 @@ export default function Orders() {
       });
     }
     return result;
-  }, [orders, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart,kind,member,deadline,userRole,allSites]);
+  }, [orders, pageQuery.data, search, statusFilter, periodFilter, discountedOnly, dueDay, dayStart,kind,member,deadline,userRole,allSites]);
 
   const [visibleCount,setVisibleCount]=useState(40);
   useEffect(()=>{
     setVisibleCount(40);
   },[currentSite?.id,search,statusFilter,periodFilter,discountedOnly,kind,member,deadline]);
 
+  const matched = orders ? filteredOrders.length : first?.total ?? 0;
+  const shown = orders ? filteredOrders.slice(0, visibleCount) : filteredOrders;
   const extraCount=[periodFilter!=="all",discountedOnly,kind,member,deadline].filter(Boolean).length;
   const metrics = [
     {key:"active",name:label("En cours","In progress","Em curso"),count:summary.active,icon:Clock3},
     {key:"ready",name:label("Prêtes","Ready","Prontos"),count:summary.ready,icon:PackageCheck},
-    {key:"late",name:label("En retard","Overdue","Atrasados"),count:orders?.filter(o=>isOverdue(o,dueDay,dayStart)).length??0,icon:ClockAlert},
+    {key:"late",name:label("En retard","Overdue","Atrasados"),count:first?.summary?.late ?? orders?.filter(o=>isOverdue(o,dueDay,dayStart)).length??0,icon:ClockAlert},
     {key:"unpaid",name:label("Impayées","Unpaid","Em aberto"),count:summary.unpaid,icon:Wallet},
   ].filter(m=>m.key!=="unpaid"||canAccess("payments")) as {key:OrderStatusFilter;name:string;count:number;icon:typeof Clock3}[];
   const emptySiteMessage = currentSite?.name
@@ -643,7 +655,7 @@ export default function Orders() {
       <div className="xp-metrics">
         {metrics.map(({key, name, count, icon: Icon}) => (
           <button key={key} className={"xp-metric xp-" + key} aria-pressed={statusFilter===key} onClick={()=>setStatusFilter(statusFilter===key?"all":key)}>
-            <span><Icon aria-hidden="true"/></span><div>{name}<strong>{count}</strong></div><ChevronRight/>
+            <span><Icon aria-hidden="true"/></span><div>{name}<strong>{first ? count : "—"}</strong></div><ChevronRight/>
           </button>
         ))}
       </div>
@@ -679,7 +691,7 @@ export default function Orders() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={discountedOnly} onChange={e=>setDiscountedOnly(e.target.checked)}/>{t("discounts")}</label>
         </div>}
         {(search||extraCount>0||statusFilter!=="all")&&<div className="flex flex-wrap items-center justify-between px-4 pb-2 text-sm">
-          <span>{filteredOrders.length} / {summary.total} </span>
+          <span>{isLoading || listFailed ? "…" : matched + " / " + summary.total}</span>
           {periodFilter!=="all"&&<Button variant="ghost" data-testid="button-clear-dashboard-period" onClick={()=>setPeriodFilter("all")}>{t(periodFilter==="today"?"today":periodFilter==="week"?"this_week":"this_month")} ×</Button>}
           {discountedOnly&&<Button variant="ghost" data-testid="button-clear-discount-filter" onClick={()=>setDiscountedOnly(false)}>{t("discounts")} ×</Button>}
           <Button variant="ghost" onClick={()=>{setSearch("");setStatusFilter("all");setDiscountedOnly(false);setPeriodFilter("all");setKind("");setMember("");setDeadline("")}}>{label("Tout effacer","Clear filters","Limpar filtros")}</Button>
@@ -689,11 +701,11 @@ export default function Orders() {
           <span>{label("Échéance / Dépôt","Due / Intake","Prazo / Entrada")}</span><span>{t("status")}</span>
           <span>{canAccess("payments")?label("Solde / Total","Balance / Total","Saldo / Total"):""}</span><span>{t("actions")}</span>
         </div>
-        {isLoading?<p className="p-6 text-center">{t("loading_orders")}</p>:listFailed?<div className="p-6 text-center" role="alert">{t("financial_refresh_failed")} <Button variant="outline" onClick={()=>refetch()}>{label("Réessayer","Retry","Tentar novamente")}</Button></div>:!filteredOrders.length?<div className="grid justify-items-center gap-3 p-8 text-center text-muted-foreground">
+        {isLoading?<p role="status" className="p-6 text-center">{pageQuery.isPaused ? t("network_error_retry") : t("loading_orders")}</p>:listFailed?<div className="p-6 text-center" role="alert">{t("financial_refresh_failed")} <Button variant="outline" onClick={()=>refetch()}>{label("Réessayer","Retry","Tentar novamente")}</Button></div>:!filteredOrders.length?<div className="grid justify-items-center gap-3 p-8 text-center text-muted-foreground">
           <PackageOpen size={32}/>{emptySiteMessage}
           {canViewAllSites&&<Button variant="outline" onClick={()=>switchSite(null)}>{t("view_all_sites")}</Button>}
           {canWrite("orders")&&<Button onClick={()=>setOpen(true)}>{t("new_order")}</Button>}
-        </div>:filteredOrders.slice(0,visibleCount).map((order:any)=>{
+        </div>:shown.map((order:any)=>{
           const rights=access(order);
           const due=rights.finance?outstanding(order):null;
           const link="/orders/"+order.id;
@@ -729,11 +741,15 @@ export default function Orders() {
             </div>
           </Card>
         })}
-        {filteredOrders.length>visibleCount&&<div className="flex justify-center p-3">
-          <Button variant="outline" onClick={()=>setVisibleCount(n=>n+40)}>
-            {label("Afficher plus","Show more","Ver mais")} · {visibleCount} / {filteredOrders.length}
-          </Button>
-        </div>}
+        {!listFailed && !isLoading && (orders ? matched > visibleCount : pageQuery.hasNextPage) &&
+          <div className="flex flex-wrap justify-center gap-2 p-3">
+            {pageQuery.isFetchNextPageError && <p role="alert">{t("network_error_retry")}</p>}
+            <Button variant="outline" disabled={pageQuery.isFetching || pageQuery.isPaused}
+              onClick={() => orders ? setVisibleCount(n=>n+40) : void pageQuery.fetchNextPage()}>
+              {pageQuery.isFetching ? t("loading_orders") : pageQuery.isFetchNextPageError ? t("retry") :
+                label("Afficher plus","Show more","Ver mais")} · {shown.length} / {matched}
+            </Button>
+          </div>}
       </section>
 
     </div>

@@ -159,6 +159,7 @@ export interface IStorage {
   markDelivered(id: number, deliveredAt: Date): Promise<Order | undefined>;
   getProductionDelays(siteId: number | number[] | null): Promise<any[]>;
 
+  getRecentOrders(siteIds: number[]): Promise<any[]>;
   getOrdersBySite(siteId: number | number[] | null): Promise<any[]>;
   getCustomersBySite(siteId: number | number[] | null): Promise<Customer[]>;
   getExpendituresBySite(siteId: number | number[] | null): Promise<Expenditure[]>;
@@ -793,16 +794,20 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getCustomerOrders(customerId: number): Promise<any[]> {
-    const customerOrders = await this.withSiteOrderNumbers(await db.select().from(orders)
+    // Aggregate once, independently of order items, so partial payments are not duplicated.
+    const rows = await db.select({
+      order: orders,
+      paid: sql<string>`coalesce(sum(${payments.amount}), 0)::text`,
+    }).from(orders)
+      .leftJoin(payments, eq(payments.orderId, orders.id))
       .where(and(eq(orders.customerId, customerId), ne(orders.status, "cancelled")))
-      .orderBy(desc(orders.createdAt)));
-    const result = [];
-    for (const order of customerOrders) {
-      const orderPayments = await db.select().from(payments).where(eq(payments.orderId, order.id));
-      const totalPaid = orderPayments.reduce((sum, p) => sum + Number(p.amount), 0);
-      result.push({ ...order, totalPaid, balance: Math.max(0, Number(order.totalAmount) - totalPaid) });
-    }
-    return result;
+      .groupBy(orders.id)
+      .orderBy(desc(orders.createdAt), desc(orders.id));
+    const numbered = await this.withSiteOrderNumbers(rows.map(row => row.order));
+    return numbered.map((order, i) => {
+      const totalPaid = Number(rows[i].paid);
+      return { ...order, totalPaid, balance: Math.max(0, Number(order.totalAmount) - totalPaid) };
+    });
   }
 
   async getExpenditures(): Promise<Expenditure[]> {
@@ -841,6 +846,17 @@ export class DatabaseStorage implements IStorage {
       pendingOrders: Number(pendingCount?.count || 0),
       activeCustomers: Number(customersCount?.count || 0),
     };
+  }
+
+  async getRecentOrders(siteIds: number[]) {
+    if (!siteIds.length) return [];
+    const recent = await db.select({
+      id: orders.id, siteId: orders.siteId, orderReference: orders.orderReference,
+      createdAt: orders.createdAt, status: orders.status, totalAmount: orders.totalAmount,
+      customer: { id: customers.id, name: customers.name },
+    }).from(orders).leftJoin(customers, eq(customers.id, orders.customerId))
+      .where(inArray(orders.siteId, siteIds)).orderBy(desc(orders.id)).limit(6);
+    return this.withSiteOrderNumbers(recent);
   }
 
   async getOrdersBySite(siteId: number | number[] | null): Promise<any[]> {
@@ -885,6 +901,16 @@ export class DatabaseStorage implements IStorage {
         paidToDate: paid.get(order.id) ?? "0",
       };
     });
+  }
+
+  async getCustomerDirectory(sites: number[]) {
+    if (!sites.length) return [];
+    return db.select({
+      id: customers.id, name: customers.name, phone: customers.phone, email: customers.email,
+      address: customers.address, segment: customers.segment, loyaltyPoints: customers.loyaltyPoints,
+      creditBalance: customers.creditBalance,
+    }).from(customers).where(inArray(customers.siteId, sites))
+      .orderBy(desc(customers.createdAt), desc(customers.id));
   }
 
   async getCustomersBySite(siteId: number | number[] | null): Promise<Customer[]> {

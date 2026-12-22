@@ -1,7 +1,8 @@
+import { pageFilters, readOrderPage } from "./lib/order-page";
 import { readAgencyAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
-import { getReception } from "./lib/reception";
+import { getReception, searchReception } from "./lib/reception";
 import { permits, teamAssignment } from "@shared/team-access";
 import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
 import { registerConsultingPromosAdmin } from "./lib/consulting-promos";
@@ -486,6 +487,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get(api.customers.list.path, isAuthenticated, async (req: any, res) => {
+    if (req.query.view === "directory") {
+      const directory = await storage.getCustomerDirectory(orgScopedSites(req));
+      return res.set("Cache-Control", "private, no-store").json(directory);
+    }
     const customers = await storage.getCustomersBySite(orgScopedSites(req));
     res.json(customers);
   });
@@ -674,7 +679,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get(api.orders.list.path, isAuthenticated, async (req: any, res) => {
-    const orders = await storage.getOrdersBySite(scopedSites(req));
+    if (req.query.view === "page") {
+      const parsed = pageFilters.safeParse(req.query);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid order filters" });
+      const siteIds = scopedSites(req);
+      const managed = managementSites(req).filter(id => !req.saas || req.saas.activeSiteIds.includes(id));
+      const page = await readOrderPage(pool, siteIds, managed, parsed.data,
+        req.customTeamSite ? req.teamProfile : undefined);
+      return res.set("Cache-Control", "private, no-store").json(page);
+    }
+    const orders = req.query.view === "recent"
+      ? await storage.getRecentOrders(scopedSites(req))
+      : await storage.getOrdersBySite(scopedSites(req));
     res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile)) : orders);
   });
 
@@ -2059,6 +2075,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/reception", isAuthenticated, async (req: any, res) => {
     const sites = scopedSites(req);
     if (sites.length !== 1 || sites[0] !== req.siteId || !req.session.userId) return res.sendStatus(403);
+    if (req.query.search !== undefined) {
+      const text = z.string().trim().min(1).max(80).safeParse(req.query.search);
+      if (!text.success) return res.status(400).json({ message: "Invalid search" });
+      const results = await searchReception(pool, sites[0], text.data,
+        !req.customTeamSite || permits(req.teamProfile, "customers"));
+      return res.set("Cache-Control", "private, no-store").json(results);
+    }
     const data = await getReception(pool, sites[0], req.session.userId, await financialZone(req, sites),
       !req.customTeamSite || permits(req.teamProfile, "payments"));
     res.set("Cache-Control", "private, no-store").json(data);

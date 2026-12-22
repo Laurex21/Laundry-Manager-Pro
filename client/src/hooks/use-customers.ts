@@ -7,8 +7,8 @@ import { useToast } from "@/hooks/use-toast";
 export function useCustomers() {
   return useQuery({
     queryKey: [api.customers.list.path],
-    queryFn: async () => {
-      const res = await fetch(api.customers.list.path, { credentials: "include" });
+    queryFn: async ({ signal }) => {
+      const res = await fetch(api.customers.list.path, { credentials: "include", signal });
       if (!res.ok) throw new Error("Failed to fetch customers");
       return api.customers.list.responses[200].parse(await res.json());
     },
@@ -18,9 +18,9 @@ export function useCustomers() {
 export function useCustomer(id: number) {
   return useQuery({
     queryKey: [api.customers.get.path, id],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const url = buildUrl(api.customers.get.path, { id });
-      const res = await fetch(url, { credentials: "include" });
+      const res = await fetch(url, { credentials: "include", signal });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("Failed to fetch customer");
       return api.customers.get.responses[200].parse(await res.json());

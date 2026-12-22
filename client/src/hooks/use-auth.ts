@@ -55,7 +55,7 @@ async function logoutFn(): Promise<void> {
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const { data: user, isLoading } = useQuery<AuthUser | null>({
+  const { data: user, isLoading, isPaused, isError, refetch } = useQuery<AuthUser | null>({
     queryKey: ["/api/auth/user"],
     queryFn: fetchUser,
     refetchInterval: query => query.state.data?.saas || query.state.data?.userType === "staff" ? 30_000 : false,
@@ -147,6 +147,8 @@ export function useAuth() {
   return {
     user,
     isLoading,
+    sessionUnavailable: user === undefined && (isPaused || isError),
+    retrySession: refetch,
     isAuthenticated: !!user,
     logout: logoutMutation.mutate,
     isLoggingOut: logoutMutation.isPending,

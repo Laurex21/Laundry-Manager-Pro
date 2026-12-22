@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { receptionMatches, type DirectoryEntry, type OrderEntry } from "@/lib/reception";
+import type { DirectoryEntry, OrderEntry } from "@/lib/reception";
 import { StatusBadge } from "./status-badge";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
@@ -59,19 +59,32 @@ export function ReceptionSearch() {
   const open = !!query.trim();
   const contacts = canAccess("customers");
   const scope = [user?.id, currentSite.id, user?.accessProfile];
-  // Load the existing branch directory only when a search is started.
-  const orders = useQuery<OrderEntry[]>({ queryKey: ["/api/orders", "reception", ...scope], enabled: open, staleTime: 15000 });
-  const customers = useQuery<(DirectoryEntry & {siteId: number})[]>({
-    queryKey: ["/api/customers", "reception", ...scope], enabled: open && contacts, staleTime: 15000,
+  const term = query.trim();
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    if (!term) { setSettled(""); return; }
+    const timeout = setTimeout(() => setSettled(term), 250);
+    return () => clearTimeout(timeout);
+  }, [term]);
+  const lookup = useQuery<{
+    orders: OrderEntry[]; customers: DirectoryEntry[]; orderCount: number; customerCount: number;
+  }>({
+    queryKey: ["/api/reception", "search", ...scope, contacts, settled],
+    enabled: open && term === settled, staleTime: 15_000, gcTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/reception?" + new URLSearchParams({ search: settled }),
+        {credentials:"include", signal});
+      if (!response.ok) throw new Error("Reception search failed");
+      const data = await response.json();
+      if (!Array.isArray(data.orders) || !Array.isArray(data.customers)) throw new Error("Invalid search");
+      return data;
+    },
   });
-  const results = open ? receptionMatches(query,
-    orders.data?.filter(o => o.siteId === currentSite.id) ?? [],
-    contacts ? customers.data?.filter(c => c.siteId === currentSite.id) ?? [] : [], contacts,
-  ) : { orders: [], customers: [] };
-  const count = results.orders.length + results.customers.length;
+  const busy = settled !== term || lookup.isPending;
+  const failed = lookup.isError;
+  const results = (!busy && !failed && lookup.data) || { orders: [], customers: [], orderCount:0, customerCount:0 };
+  const count = results.orderCount + results.customerCount;
   const limit = expanded ? 50 : 5;
-  const busy = orders.isLoading || (contacts && customers.isLoading);
-  const failed = orders.isError || (contacts && customers.isError);
   const label = t(contacts ? "desk_search" : "desk_search_private");
   function clear() { setQuery(""); setExpanded(false); input.current?.focus(); }
   return <div onKeyDown={e => { if (e.key === "Escape") clear(); }}>
@@ -92,8 +105,8 @@ export function ReceptionSearch() {
     </div>
     {open && <div className="mt-2 max-h-72 divide-y overflow-auto rounded-2xl border bg-card text-sm shadow-sm" data-testid="reception-results">
       <div role="status" className="px-4 py-2 text-muted-foreground">
-        {busy ? t("loading") : failed ? t("financial_refresh_failed") : t("desk_results", { count })}
-        {failed && <button className="ml-2 font-bold text-primary" onClick={() => { void orders.refetch(); if (contacts) void customers.refetch(); }}>{t("retry")}</button>}
+        {lookup.isPaused ? t("network_error_retry") : busy ? t("loading") : failed ? t("financial_refresh_failed") : t("desk_results", { count })}
+        {failed && <button className="ml-2 font-bold text-primary" onClick={() => void lookup.refetch()}>{t("retry")}</button>}
       </div>
       {results.orders.slice(0,limit).map(o => <Link key={o.id} href={"/orders/"+o.id} className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-muted">
         <span className="min-w-0 break-words"><b>{o.customer?.name}</b><br /><OrderIdentity order={o} /></span><StatusBadge status={o.status} />
@@ -101,7 +114,7 @@ export function ReceptionSearch() {
       {results.customers.slice(0,limit).map(c => <Link key={c.id} href={"/customers/"+c.id} className="block break-words px-4 py-3 hover:bg-muted">
         <b>{c.name}</b> · {c.phone}
       </Link>)}
-      {Math.max(results.orders.length,results.customers.length)>limit &&
+      {Math.max(results.orderCount,results.customerCount)>limit &&
         (expanded ? <p className="p-3">{t("desk_refine")}</p> : <button className="p-3 font-semibold text-primary" onClick={() => setExpanded(true)}>{t("desk_more")}</button>)}
     </div>}
     <Dialog open={scan} onOpenChange={setScan}>

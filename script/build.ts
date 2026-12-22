@@ -1,3 +1,4 @@
+import { compressAssets } from "./compress-assets";
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
 import { execFileSync } from "child_process";
@@ -68,6 +69,7 @@ async function buildAll() {
 
   console.log("building client...");
   await viteBuild();
+  await compressAssets("dist/public/assets");
 
   console.log("building server...");
   const pkg = JSON.parse(await readFile("package.json", "utf-8"));

@@ -8,6 +8,10 @@ import { trackAppVisit } from "./lib/analytics";
 // Must run before React renders so fetch is patched before any queries fire.
 initDemoMode();
 
+// Start with the system fallback even when the font host is unreachable.
+const fonts = document.querySelector<HTMLLinkElement>("#app-fonts");
+if (fonts) fonts.media = "all";
+
 function syncDocumentLanguage(language: string) {
   document.documentElement.lang = language.split("-")[0] || "en";
 }

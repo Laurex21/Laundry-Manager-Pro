@@ -2,7 +2,8 @@ import type { TeamAssignment } from "@shared/team-access";
 import { newTeamInvitation } from "@shared/team-invitation";
 import { DEMO_SITES } from "./demo-data";
 
-const keyPrefix = "xpresspro-demo-invitation:";
+import { keyPrefix } from "./demo-storage";
+export { clearDemoInvitations } from "./demo-storage";
 const demoToken = /^demo-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const isDemoInvitation = (token: string) => demoToken.test(token);
 
@@ -37,12 +38,6 @@ export function acceptDemoInvitation(token: string) {
   if (!inv || inv.status !== "pending") return false;
   localStorage.setItem(keyPrefix + token, JSON.stringify({ ...inv, status: "accepted" }));
   return true;
-}
-
-export function clearDemoInvitations() {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(keyPrefix)) localStorage.removeItem(key);
-  }
 }
 
 export function demoInvitationResponse(path: string, method: string, body?: BodyInit | null) {

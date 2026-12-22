@@ -59,3 +59,40 @@ export async function getReception(
   `, [siteId, actor, timeZone, start.toISOString(), new Date(+end + 1).toISOString(), paymentsAllowed]);
   return { ...row, siteId, timeZone, today, dayStart: start.getTime() };
 }
+
+// Never ship the branch's full customer and order directories to the search box.
+// The two result sets have independent caps, just like the expanded UI.
+export async function searchReception(pool: Pick<Pool, "query">, site: number, query: string, contacts: boolean) {
+  const text = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/^#/, "");
+  const reference = text.replace(/[\s-]/g, "");
+  const phone = contacts && /^[+()\d .-]+$/.test(text) ? text.replace(/\D/g, "") : "";
+  const person = `strpos(lower(regexp_replace(normalize(c.name, NFD), '[\u0300-\u036f]', '', 'g')), $2) > 0
+    OR ($3::text <> '' AND strpos(regexp_replace(c.phone,'[^0-9]','','g'),$3)>0)`;
+  const args = [site, text, phone.length >= 3 ? phone : ""];
+  const [orders, customers] = await Promise.all([
+    pool.query(`
+      WITH ranked AS (
+        SELECT id,customer_id,status,created_at,order_reference,
+          lower(regexp_replace(order_reference,'[[:space:]-]','','g')) ref,
+          row_number() OVER (ORDER BY created_at,id)::int classic
+        FROM orders WHERE site_id=$1
+      )
+      SELECT o.id, o.status, o.order_reference AS "orderReference", o.classic AS "legacyOrderNumber",
+        c.name, count(*) OVER()::int AS total
+      FROM ranked o LEFT JOIN customers c ON c.id=o.customer_id
+      WHERE ($4::text<>'' AND (strpos(o.ref,$4)>0 OR strpos(o.classic::text,$4)>0)) OR ${person}
+      ORDER BY CASE WHEN o.ref=$4 OR o.classic::text=$4 THEN 0 WHEN o.status='ready' THEN 1 ELSE 2 END,
+        o.created_at DESC,o.id DESC LIMIT 50
+    `, [...args, reference]),
+    contacts ? pool.query(`
+      SELECT c.id, c.name, c.phone, count(*) OVER()::int AS total FROM customers c
+      WHERE c.site_id=$1 AND (${person}) ORDER BY c.created_at DESC,c.id DESC LIMIT 50
+    `, args) : { rows: [] },
+  ]);
+  return {
+    orderCount: orders.rows[0]?.total ?? 0,
+    customerCount: customers.rows[0]?.total ?? 0,
+    orders: orders.rows.map(({ total, name, ...item }) => ({ ...item, siteId:site, customer:{name} })),
+    customers: customers.rows.map(({ total, ...item }) => item),
+  };
+}

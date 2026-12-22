@@ -1,15 +1,15 @@
 import { financialRefresh } from "@/lib/financial-queries";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@shared/routes";
+import { statsRoute } from "@shared/stats-route";
 
 export function useStats(scope: readonly unknown[]) {
   return useQuery({
     ...financialRefresh,
-    queryKey: [api.stats.get.path, ...scope],
-    queryFn: async () => {
-      const res = await fetch(api.stats.get.path, { credentials: "include" });
+    queryKey: [statsRoute.get.path, ...scope],
+    queryFn: async ({ signal }) => {
+      const res = await fetch(statsRoute.get.path, { credentials: "include", signal });
       if (!res.ok) throw new Error("Failed to fetch stats");
-      return api.stats.get.responses[200].parse(await res.json());
+      return statsRoute.get.responses[200].parse(await res.json());
     },
   });
 }

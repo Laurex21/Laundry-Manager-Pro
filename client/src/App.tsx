@@ -2,9 +2,6 @@ import { accessCopy } from "@/lib/access-feedback";
 import { teamModulePaths, teamModules } from "@shared/team-access";
 import { usePublicSeo } from "@/lib/use-public-seo";
 import { TRAINING_VISIBLE } from "@/lib/training-availability";
-import FormationHub from "@/pages/formation-hub";
-import MyCourses, { CoachingPage, ConsultationPage, LaunchPage } from "@/pages/mes-formations";
-import TrainingPage from "@/pages/training";
 import { Switch, Route, Redirect, useSearch, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -21,6 +18,13 @@ import Dashboard from "@/pages/dashboard";
 import MarketingMeasurement from "@/components/marketing-measurement";
 
 // ─── Lazy-loaded routes (code-split into separate chunks) ─────────────────────
+const FormationHub = lazy(() => import("@/pages/formation-hub"));
+const TrainingPage = lazy(() => import("@/pages/training"));
+const loadCourses = () => import("@/pages/mes-formations");
+const MyCourses = lazy(loadCourses);
+const ConsultationPage = lazy(() => loadCourses().then(m => ({ default: m.ConsultationPage })));
+const LaunchPage = lazy(() => loadCourses().then(m => ({ default: m.LaunchPage })));
+const CoachingPage = lazy(() => loadCourses().then(m => ({ default: m.CoachingPage })));
 const NotFound          = lazy(() => import("@/pages/not-found"));
 const LandingPage       = lazy(() => import("@/pages/landing"));
 const XpressBranchPage  = lazy(() => import("@/pages/xpress-branch"));
@@ -169,12 +173,21 @@ function RootRoute() {
 }
 
 function ProtectedRoute({ component: Component, page }: { component: React.ComponentType; page?: string }) {
-  const { user, isLoading, canAccess } = useAuth();
+  const { user, isLoading, canAccess, sessionUnavailable, retrySession } = useAuth();
+  const { t } = useTranslation();
   const [, setLocation] = useLocation();
 
   useEffect(() => {
-    if (!isLoading && !user) setLocation("/auth");
-  }, [isLoading, user, setLocation]);
+    if (!isLoading && !user && !sessionUnavailable) setLocation("/auth");
+  }, [isLoading, user, sessionUnavailable, setLocation]);
+
+  // A failed session read is not a logout. Keep the requested URL for retry.
+  if (sessionUnavailable) return (
+    <div role="alert" className="min-h-screen flex flex-col items-center justify-center gap-4 px-5 text-center">
+      <p>{t("network_error_retry")}</p>
+      <Button onClick={() => void retrySession()}>{t("retry")}</Button>
+    </div>
+  );
 
   if (isLoading || !user) {
     return (

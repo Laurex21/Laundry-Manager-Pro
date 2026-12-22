@@ -1,3 +1,4 @@
+import { statsRoute } from "./stats-route";
 import { z } from 'zod';
 import { 
   insertCustomerSchema, 
@@ -241,20 +242,7 @@ export const api = {
       },
     },
   },
-  stats: {
-    get: {
-      method: 'GET' as const,
-      path: '/api/stats',
-      responses: {
-        200: z.object({
-          totalOrders: z.number(),
-          totalRevenue: z.number(),
-          pendingOrders: z.number(),
-          activeCustomers: z.number(),
-        }),
-      },
-    },
-  },
+  stats: statsRoute,
 };
 
 export function buildUrl(path: string, params?: Record<string, string | number>): string {
