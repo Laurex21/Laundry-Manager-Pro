@@ -2,7 +2,8 @@ import { MachineUnavailable } from "./lib/machine-availability";
 import { assignmentSchema, checkAllSchema } from "@shared/workshop";
 import { assignOrders, AssignmentConflict, cycleCandidates, validLoad, workshopRows } from "./lib/workshop";
 import { pageFilters, readOrderPage } from "./lib/order-page";
-import { readAgencyAlerts } from "./lib/agency-alerts";
+import {allowedKinds, applyAction, clientAlerts, operationalAlerts, notificationRights, withActions} from "./lib/notification-centre";
+import { readAgencyAlerts, shopAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
 import { getReception, searchReception } from "./lib/reception";
@@ -699,6 +700,35 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       throw error;
     }
   });
+
+  const notifications = async (req: any, res: any) => {
+    res.set("Cache-Control", "private, no-store");
+    const site = resolveWriteSiteId(req);
+    if (!site || !scopedSites(req).includes(site) || site !== Number(req.query.site)) return res.sendStatus(409);
+    const role = await effectiveSiteRole(req, site);
+    if (!role || !["owner","manager","operator","custom"].includes(role)
+        || (role === "custom" && req.customTeamSite !== site)) return res.sendStatus(403);
+    const active = !req.saas || req.saas.activeSiteIds.includes(site);
+    const rights = notificationRights(role,req.teamProfile,await effectivePlanSlug(req),
+      managementSites(req).includes(site),active);
+    if (!rights.orders && !rights.follow) return res.sendStatus(403);
+    const scope = {site,org:Number(req.organisationId),zone:reportingTimeZone(req),rights,now:new Date()};
+    const storefront = process.env.XPRESSPRO_STOREFRONT_ENABLED === "true" && rights.manage;
+    const [shop,work,contacts] = await Promise.all([
+      shopAlerts(db,site,scope.org,storefront), operationalAlerts(pool,scope,cancellationActors),
+      clientAlerts(pool,scope),
+    ]);
+    const items = [...work,...contacts,...shop.map(item=>({...item,canManage:rights.manage}))];
+    const feed = await withActions(pool,{siteId:site,storefront,items,allowedKinds:allowedKinds(rights,storefront)});
+    if (req.method === "POST") {
+      if (feed.unavailable) return res.sendStatus(503);
+      const code = await applyAction(pool,site,req.userId,feed.items,req.body,scope.now);
+      return res.sendStatus(code);
+    }
+    return res.json(feed);
+  };
+  app.get("/api/notifications",isAuthenticated,notifications);
+  app.post("/api/notifications",isAuthenticated,notifications);
 
   app.get("/api/orders/agency-alerts", isAuthenticated, async (req: any, res) => {
     res.setHeader("Cache-Control", "private, no-store");

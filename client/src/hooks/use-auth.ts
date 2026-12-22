@@ -124,6 +124,7 @@ export function useAuth() {
   const canAccess = (page: string): boolean => {
     const state = (user as AuthUser)?.saas;
     if (user?.agencyAccessRevoked || user?.saasSuspended) return false;
+    if (page === "notifications") return canAccess("orders") || (hasFeature("reports") && canAccess("customerFollowUps"));
     if (state && state.plan === "starter" && ["reports","analytics","team","machines","employees"].includes(page)) return false;
     if (userRole === "custom") {
       if (page === "pilotage") return ["pilotage", "reports", "qualityOperations", "dailyReports"].some(

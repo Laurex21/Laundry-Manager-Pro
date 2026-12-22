@@ -193,6 +193,7 @@ export function FollowUpWorkspace({ id }: { id: number | null }) {
         ),
       );
       setRecording(false);
+      void qc.invalidateQueries({queryKey:["/api/notifications"]});
       setCompose(false);
       await qc.invalidateQueries({ queryKey: ["/api/customer-follow-ups"] });
     } catch (e) {

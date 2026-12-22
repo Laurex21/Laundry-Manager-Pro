@@ -38,6 +38,7 @@ const DiagnosticPage    = lazy(() => import("@/pages/diagnostic"));
 const RentabilitePage   = lazy(() => import("@/pages/rentabilite"));
 const PublicReportPage  = lazy(() => import("@/pages/report-public"));
 const Customers         = lazy(() => import("@/pages/customers"));
+const Notifications = lazy(() => import("@/pages/notifications"));
 const CustomerFollowUps = lazy(() => import("@/pages/customer-follow-ups"));
 const CustomerDetail    = lazy(() => import("@/pages/customer-detail"));
 const Workshop = lazy(() => import("@/pages/workshop"));
@@ -257,6 +258,7 @@ function Router() {
         <Route path="/customers">
           <ProtectedRoute component={Customers} page="customers" />
         </Route>
+        <Route path="/notifications"><ProtectedRoute component={Notifications} page="notifications" /></Route>
         <Route path="/customer-follow-ups/:id">
           <ProtectedRoute component={CustomerFollowUps} page="customerFollowUps" />
         </Route>

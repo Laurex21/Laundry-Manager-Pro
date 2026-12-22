@@ -850,7 +850,12 @@ function MetricCard({
 }
 
 function NotificationCenter() {
-  const { t } = useTranslation();
+  const { t,i18n } = useTranslation();
+  const { user, currentSite,canContactCustomers } = useAuth();
+  const [confirm,setConfirm]=useState<number|null>(null);
+  const [saving,setSaving]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const fr=i18n.language.startsWith("fr");
   const { data = [] } = useQuery<
     Array<{
       id: number;
@@ -860,7 +865,7 @@ function NotificationCenter() {
       whatsappUrl: string;
     }>
   >({
-    queryKey: ["subscription-notifications-due"],
+    queryKey: ["subscription-notifications-due",user?.id,currentSite?.id],
     queryFn: async () => {
       const response = await fetch("/api/subscriptions/notifications/due", {
         credentials: "include",
@@ -871,10 +876,14 @@ function NotificationCenter() {
     refetchInterval: 30 * 60 * 1000,
   });
   const markSent = async (id: number) => {
-    await apiRequest("PATCH", `/api/subscriptions/notifications/${id}/sent`);
-    queryClient.invalidateQueries({
-      queryKey: ["subscription-notifications-due"],
-    });
+    if(saving || confirm!==id || !canContactCustomers) return;
+    setSaving(true);
+    try {
+      await apiRequest("PATCH", `/api/subscriptions/notifications/${id}/sent`);
+      setConfirm(null);
+      await queryClient.invalidateQueries({queryKey:["subscription-notifications-due"]});
+    } catch { setFailed(true); } finally {setSaving(false);}
+
   };
   return (
     <Card>
@@ -904,7 +913,16 @@ function NotificationCenter() {
                     {item.planName} · {t(`notification_${item.trigger}`)}
                   </p>
                 </div>
-                <ReminderLink url={item.whatsappUrl} name={item.clientName} onClick={()=>void markSent(item.id)} />
+                <div className="flex max-w-[55%] flex-col gap-2">
+                  <ReminderLink url={item.whatsappUrl} name={item.clientName} onClick={()=>{setFailed(false);setConfirm(item.id)}} />
+                  {canContactCustomers && confirm===item.id && <>
+                    <Button size="sm" disabled={saving} className="h-auto whitespace-normal" onClick={()=>void markSent(item.id)}>
+                      {fr?"Je confirme l’envoi":"Confirm I sent it"}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={()=>setConfirm(null)}>{fr?"Plus tard":"Later"}</Button>
+                    {failed&&<span role="alert">{fr?"Confirmation impossible":"Unable to confirm"}</span>}
+                  </>}
+                </div>
               </li>
             ))}
           </ul>
