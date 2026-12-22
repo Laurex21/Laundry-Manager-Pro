@@ -106,10 +106,13 @@ export async function readOrderPage(pool: Pick<Pool, "query">, sites: number[], 
       SELECT t.order_id,sum(t.amount)::text amount FROM payments t JOIN page p ON p.id=t.order_id GROUP BY t.order_id
     )
     SELECT counts.*,p.id,p.classic AS "legacyOrderNumber",o.order_reference AS "orderReference",
+      CASE WHEN o.status='cancellation_requested' AND o.site_id=ANY(${bind(managed)}::int[])
+        THEN o.cancellation_requested_by END AS "cancellationRequestedBy",
       o.site_id AS "siteId",o.status,o.created_at AS "createdAt",o.entry_date AS "entryDate",
       o.pickup_date AS "pickupDate",o.total_amount::text AS "totalAmount",o.payment_status AS "paymentStatus",
       c.id AS "customerId",c.name,${allowed("customers") ? "c.phone" : "NULL"} AS phone,
-      o.intake->'lines' AS lines, o.intake->'trips' @> '[{"kind":"delivery"}]' AS delivery,
+      o.intake->>'pickupTime' AS "pickupTime", o.intake->>'entryDayOnly' AS "entryDayOnly",
+      o.intake->>'timeZone' AS "timeZone", o.intake->'lines' AS lines, o.intake->'trips' @> '[{"kind":"delivery"}]' AS delivery,
       coalesce(u.kg,0)::text AS kg,coalesce(u.pieces,0)::text AS pieces,
       ${allowed("payments") ? "coalesce(paid.amount,'0')" : "NULL"} AS "paidToDate",
       ${allowed("memberships") ? membership : "false"} AS "hasMembership",
@@ -121,12 +124,13 @@ export async function readOrderPage(pool: Pick<Pool, "query">, sites: number[], 
   `, args);
   const { total, matched, ready, unpaid, late, active } = rows[0];
   const items = rows.slice(0, pageSize).filter(row => row.id).map(row => {
-    const { total, matched, ready, unpaid, late, active, name, phone, kg, pieces, lines, delivery, ...data } = row;
+    const { total, matched, ready, unpaid, late, active, name, phone, kg, pieces, lines, delivery, pickupTime, entryDayOnly, timeZone, ...data } = row;
     const order = {
       ...data, orderNumber: data.orderReference ?? data.legacyOrderNumber,
       customer: data.customerId ? { id: data.customerId, name, phone } : null,
       serviceQuantities: { kg, pieces },
       intake: lines || delivery ? {
+        pickupTime, entryDayOnly, timeZone,
         lines: (lines ?? []).map(({ unit, quantity }: {unit:string; quantity:string}) => ({unit, quantity})),
         trips: delivery ? [{ kind: "delivery" }] : [],
       } : null,

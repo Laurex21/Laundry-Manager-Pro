@@ -60,6 +60,9 @@ import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { hasSaasFeature } from "@shared/saas-plans";
 import { services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
 import { transportSchema, defaultTransport } from "@shared/order-intake";
+import { cancellationActors } from "./lib/cancellation-actors";
+import { clockPattern } from "@shared/order-dates";
+import { depositDate } from "./lib/deposit-date";
 import { IntakeError, saveIntake } from "./lib/order-intake";
 import { ensureOrderItemQuantitySupportsDecimals } from "./lib/order-item-quantity-schema";
 import { requirePlanManager, notifyIntakeUsage, registerMembershipRoutes } from "./lib/membership-routes";
@@ -89,7 +92,7 @@ import { requirePlatformAdmin, registerPlatformAdminRoutes } from "./lib/platfor
 import { registerPawapaySandboxCallback } from "./lib/pawapay-sandbox-callback";
 import { registerPawapaySandboxCheckoutRoutes } from "./lib/pawapay-sandbox-checkout-routes";
 import { rateLimit } from "./lib/rate-limit";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { refreshCustomerAnalyticsFromHistory } from "./lib/temporal-intelligence";
 import { GarmentVerificationError } from "./lib/garment-verification";
 
@@ -663,7 +666,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const siteIds = managementSites(req);
     if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
     const pending = await storage.getPendingCancellations(siteIds);
-    res.json(pending);
+    res.json(await cancellationActors(pending,siteIds));
   });
 
   app.get("/api/orders/agency-alerts", isAuthenticated, async (req: any, res) => {
@@ -686,12 +689,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const managed = managementSites(req).filter(id => !req.saas || req.saas.activeSiteIds.includes(id));
       const page = await readOrderPage(pool, siteIds, managed, parsed.data,
         req.customTeamSite ? req.teamProfile : undefined);
-      return res.set("Cache-Control", "private, no-store").json(page);
+      const items = await cancellationActors(page.items, managed);
+      return res.set("Cache-Control", "private, no-store").json({...page, items});
     }
     const orders = req.query.view === "recent"
       ? await storage.getRecentOrders(scopedSites(req))
       : await storage.getOrdersBySite(scopedSites(req));
-    res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile)) : orders);
+    res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile))
+      : await cancellationActors(orders,managementSites(req)));
   });
 
   app.get(api.orders.get.path, isAuthenticated, async (req, res) => {
@@ -707,7 +712,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const profile = (req as any).teamProfile;
     const role = custom ? "custom" : await effectiveSiteRole(req, order.siteId);
     const withMachines = custom ? permits(profile, "machines") : role === "owner" || role === "manager";
-    const details = custom ? projectTeamOrder(order, profile) : order;
+    const [details] = custom ? [projectTeamOrder(order, profile)]
+      : await cancellationActors([order],managementSites(req,[order.siteId]));
     res.json(withMachines
       ? { ...details, machineHistory: await storage.getOrderMachineHistory(order.id, order.siteId) }
       : details);
@@ -718,7 +724,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const siteId = requireWriteSite(req, res);
       if (siteId === null) return;
       const input = api.orders.create.input.parse(req.body);
-      const { items, garmentItems: garments, machineUsages, ...orderData } = input;
+      const { items, garmentItems: garments, machineUsages, pickupTime, ...orderData } = input;
+      if (pickupTime && !input.intake) return res.status(400).json({message:"Pickup time requires order intake"});
+      const timeZone = await financialZone(req, [siteId]);
       const customer = await storage.getCustomer(orderData.customerId);
       if (!customer) return res.status(400).json({ message: "Customer not found" });
       if (!(await canAccessCustomer(req, customer.id))) {
@@ -729,7 +737,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         const employee = await actorEmployee(req, siteId);
         await ensureOrderItemQuantitySupportsDecimals();
         const result = await db.transaction(async tx => {
-          const saved = await saveIntake(tx,input,{organisationId, siteId, employeeId:employee?.id ?? null, userId:(req.session as any).userId});
+          const saved = await saveIntake(tx,input,{organisationId, siteId, timeZone, employeeId:employee?.id ?? null, userId:(req.session as any).userId});
           await refreshCustomerAnalyticsFromHistory(saved.order.customerId,tx);
           return saved;
         });
@@ -775,7 +783,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         discount: discountAmount,
         pickupCost: pickupCostAmount,
         paymentStatus: initialPaymentStatus,
-        entryDate: orderData.entryDate ? new Date(orderData.entryDate) : new Date(),
+        entryDate: orderData.entryDate && z.iso.date().safeParse(orderData.entryDate).success
+          ? depositDate(orderData.entryDate, timeZone).entryDate : orderData.entryDate ? new Date(orderData.entryDate) : new Date(),
         pickupDate: orderData.pickupDate ? new Date(orderData.pickupDate) : null,
         siteId,
       };
@@ -818,6 +827,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     customerId: z.coerce.number().int().positive(),
     entryDate: z.coerce.date(),
     pickupDate: z.coerce.date().nullable(),
+    pickupTime: z.string().regex(clockPattern).nullable().optional(),
+    entryDay: z.iso.date().optional(),
     discount: z.coerce.number().min(0).max(1_000_000_000).default(0),
     discountPct: z.coerce.number().min(0).max(100),
     reason: z.string().trim().max(500).optional(),
@@ -857,8 +868,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     try {
       const parsedInput = controlledOrderEditSchema.parse(req.body);
+      const zone = order.intake?.timeZone || await financialZone(req, [order.siteId]);
+      const editedDay = parsedInput.entryDay ? depositDate(parsedInput.entryDay, zone) : null;
+      if (parsedInput.pickupTime && (!parsedInput.pickupDate || !order.intake || order.intake.trips.some(t=>t.kind==="delivery")))
+        return res.status(400).json({message:"Invalid pickup time"});
       const input = {
         ...parsedInput,
+        ...(editedDay ? {entryDate:editedDay.entryDate, entryDayOnly:parsedInput.entryDay, timeZone:zone} : {}),
         reason: correctionRole === "owner"
           ? parsedInput.reason?.trim() || "Owner correction"
           : parsedInput.reason?.trim() || "",
@@ -1060,7 +1076,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         updatedAt: new Date(),
       }).where(and(
         eq(orders.id, orderId), eq(orders.status, "cancellation_requested"),
-        parsed.data.requestedAt ? eq(orders.cancellationRequestedAt, new Date(parsed.data.requestedAt)) : undefined,
+        // JSON timestamps have millisecond precision. Legacy PostgreSQL values may have microseconds.
+        parsed.data.requestedAt ? sql`date_trunc('milliseconds', ${orders.cancellationRequestedAt}) = ${parsed.data.requestedAt}::timestamp` : undefined,
       )).returning();
       if (!cancelled) return undefined;
       await tx.insert(orderStatusHistory).values({ orderId, status: "cancelled", changedBy: userId, notes: "Cancellation approved" });

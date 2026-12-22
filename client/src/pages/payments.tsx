@@ -90,6 +90,7 @@ type LedgerPayment = {
   method: string;
   reference: string | null;
   paymentStatus: string;
+  dateOnly?: boolean;
   revenueCategory: "revenue" | "cancelled" | "credit";
   employeeName: string | null;
   amount: string;
@@ -157,6 +158,7 @@ function PaymentLedger() {
     if (data && page > lastPage) setPage(lastPage);
   }, [data, page, lastPage]);
   const { from, to } = period ?? (data?.from ? data : defaults);
+  const dayFormat = new Intl.DateTimeFormat(i18n.language, {timeZone:data?.timeZone, dateStyle:"short"});
   const dateFormat = new Intl.DateTimeFormat(i18n.language, {
     timeZone: data?.timeZone, dateStyle: "short", timeStyle: "medium",
   });
@@ -320,7 +322,7 @@ function PaymentLedger() {
                     <Ban className="size-3.5" aria-hidden="true" />{t("ledger_cancelled_badge")}
                   </Badge>
                 )}
-                {dateFormat.format(new Date(p.date))}
+                {(p.dateOnly ? dayFormat : dateFormat).format(new Date(p.date))}
               </td>
               <td className="p-3">
                 <OrderIdentity order={p} />
@@ -625,6 +627,9 @@ export default function Payments() {
       const pickupCost = Number(orderDetails?.pickupCost || 0);
 
       const paymentReceiptData = {
+        orderDates: orderDetails,
+        delivery: orderDetails?.intake?.trips?.some((trip:any)=>trip.kind==="delivery"),
+        isAdvance: currentPayment?.isAdvance,
         amount: successPayment.amount,
         method: successPayment.method,
         date: successPayment.date,

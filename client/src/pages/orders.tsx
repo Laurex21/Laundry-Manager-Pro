@@ -113,7 +113,8 @@ import { useWhatsAppLauncher } from "@/components/whatsapp-launcher";
 import { useToast } from "@/hooks/use-toast";
 import { GarmentColorPicker } from "@/components/garment-color-picker";
 import { Textarea } from "@/components/ui/textarea";
-import { queryClient } from "@/lib/queryClient";
+import { entryDay, formatDeposit, formatPickup, pickupDay } from "@shared/order-dates";
+import { clientTimeZoneHeaders, queryClient } from "@/lib/queryClient";
 import {
   addDecimals,
   formatExactDecimal,
@@ -361,9 +362,6 @@ export default function Orders() {
   const [member,setMember]=useState("");
   const [deadline,setDeadline]=useState("");
   const kindNames:Record<string,string> = {mixed:label("Mixte","Mixed","Misto"),kg:label("Au kg","By weight","Por kg"),piece:label("À la pièce","Per item","Por peça")};
-  const displayDate=(raw:string,time=false)=>!raw||Number.isNaN(Date.parse(raw))?"—":new Intl.DateTimeFormat(i18n.language, {
-    day:"numeric",month:"short",...(time&&raw.length>10?{hour:"2-digit",minute:"2-digit"}:{})
-  }).format(new Date(raw.length===10?raw+"T12:00:00":raw));
   const [search, setSearch] = useState("");
   const [savedDraft, setSavedDraft] = useState<any | null>(null);
   const query = useSearch();
@@ -488,7 +486,7 @@ export default function Orders() {
       const sunday=format(endOfWeek(base,{weekStartsOn:1}),"yyyy-MM-dd");
       result=result.filter(o=>{
         if(!o.pickupDate)return false;
-        const d=String(o.pickupDate).length===10?String(o.pickupDate):format(new Date(o.pickupDate),"yyyy-MM-dd");
+        const d=pickupDay(o);
         return deadline==="week"?d>=monday&&d<=sunday:deadline==="past"?d<dueDay:d===(deadline==="today"?dueDay:tomorrow);
       });
     }
@@ -722,11 +720,14 @@ export default function Orders() {
             </Link>
             <div className="xp-service">{kindNames[qty.kind]||"—"}<small>{[Number(qty.kg)>0&&formatExactDecimal(qty.kg,i18n.language)+" kg",Number(qty.pieces)>0&&formatExactDecimal(qty.pieces,i18n.language)+" "+label("pce(s)","pcs","un.")].filter(Boolean).join(" + ")}</small></div>
             <div className={"xp-deadline "+(late?"text-destructive":"")}>
-              {order.pickupDate?displayDate(order.pickupDate,true):"—"}
+              {formatPickup(order)}
               <small>{delivery?<Truck size={14}/>:<Store size={14}/>}{delivery?label("Livraison","Delivery","Entrega"):label("Retrait","Collection","Retirada")}{late&&" · "+label("En retard","Overdue","Atrasado")}</small>
-              <small>{label("Dépôt","Intake","Entrada")} · {displayDate(order.entryDate||order.createdAt)} {!currentSite&&agency}</small>
+              <small>{label("Dépôt","Intake","Entrada")} · {formatDeposit(order)} {!currentSite&&agency}</small>
             </div>
             <div className="xp-state"><InlineOrderStatus order={order} mobile />
+              {rights.review && <small className="break-words" data-testid="list-requester">
+                {label("Demandée par","Requested by","Solicitado por")} {order.cancellationRequesterName || label("un compte non identifié","an unidentified account","uma conta não identificada")}
+              </small>}
               {order.hasReturnedItems&&<small className="text-destructive"><AlertTriangle size={14}/>{label("Reprise","Rework","Retrabalho")}</small>}
               {order.hasComplaint&&canAccess("qualityOperations")&&<small>{label("Réclamation","Complaint","Reclamação")}</small>}
             </div>
@@ -736,7 +737,7 @@ export default function Orders() {
               <small>Total {formatListMoney(order.totalAmount)}</small>
             </>}</div>
             <div className="xp-row-actions">
-              <Link className="xp-quick" href={charge?"/payments?orderId="+order.id:rework?link+"?panel=garments":rights.deliver?link+"?panel=handover":link}>{charge?label("Encaisser","Collect","Receber"):rework?label("Reprise","Rework","Retrabalho"):rights.deliver?label("Remettre","Hand over","Entregar"):label("Voir la fiche","Details","Detalhes")}</Link>
+              <Link className="xp-quick" href={rights.review?link+"?panel=review":charge?"/payments?orderId="+order.id:rework?link+"?panel=garments":rights.deliver?link+"?panel=handover":link}>{rights.review?label("Examiner","Review","Rever"):charge?label("Encaisser","Collect","Receber"):rework?label("Reprise","Rework","Retrabalho"):rights.deliver?label("Remettre","Hand over","Entregar"):label("Voir la fiche","Details","Detalhes")}</Link>
               <MoreActions order={order}/>
             </div>
           </Card>
@@ -852,6 +853,7 @@ function InlineOrderStatus({ order, mobile = false }: { order: any; mobile?: boo
 function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: any) => void; correctionOrder?: any }) {
   const { t, i18n } = useTranslation();
   const { currentSite, allSites, planSlug, canWrite, canAccess } = useAuth();
+  const label = useOrderLabels();
   const { mutate: createOrder, isPending: isOrderPending } = useCreateOrder();
   const { mutate: createCustomer, isPending: isCustomerPending } = useCreateCustomer();
   const { toast } = useToast();
@@ -900,6 +902,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       paymentStatus: "unpaid",
       entryDate: format(new Date(), "yyyy-MM-dd"),
       pickupDate: "",
+      pickupTime: "",
       discount: "0",
       discountPct: 0,
       pickupCost: "0",
@@ -935,8 +938,9 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
       status: correctionOrder.status,
       paymentStatus: correctionOrder.paymentStatus,
       customerId: Number(correctionOrder.customerId),
-      entryDate: String(correctionOrder.entryDate || "").slice(0, 10),
-      pickupDate: correctionOrder.pickupDate ? String(correctionOrder.pickupDate).slice(0, 10) : undefined,
+      entryDate: entryDay(correctionOrder),
+      pickupDate: pickupDay(correctionOrder),
+      pickupTime: correctionOrder.intake?.pickupTime || "",
       discount: String(correctionOrder.discountAmount || correctionOrder.discount || 0),
       discountPct: pct,
       pickupCost: String(correctionOrder.pickupCost || 0),
@@ -1060,7 +1064,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     {id:1,label:t("step_customer")},{id:2,label:t("step_services")},{id:3,label:t("step_review")},
   ];
   async function goToNextStep(){
-    const valid = await form.trigger(wizardStep===1?["customerId","entryDate"]:["items","garmentItems","pickupDate"],{shouldFocus:true});
+    const valid = await form.trigger(wizardStep===1?["customerId","entryDate"]:["items","garmentItems","pickupDate","pickupTime"],{shouldFocus:true});
     if(valid && !(wizardStep===2&&problem))setWizardStep(step=>Math.min(3,step+1));
   }
   const canEnroll = useCanEnroll();
@@ -1180,6 +1184,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
     if(problem||invalidPayment||!price||finishing||closing.current)return;
     const formattedData = {
       ...data,
+      pickupTime: data.pickupDate && !logistics.delivery ? data.pickupTime : undefined,
       intake:correctionOrder?undefined:{...logistics,subscriptionId:activeSub?.id,credit:creditAmount,expectedTotal:total,expectedPricing:priceSignature(price)},
       discount: discountAmount,
       discountPct: discountMode === "percentage" ? Number(data.discountPct || 0) : 0,
@@ -1208,11 +1213,14 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
         const response = await fetch(`/api/orders/${correctionOrder.id}/correct`, {
           method: "PATCH",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: { ...clientTimeZoneHeaders(), "Content-Type": "application/json" },
           body: JSON.stringify({
             customerId: formattedData.customerId,
-            entryDate: new Date(`${formattedData.entryDate}T00:00:00`).toISOString(),
-            pickupDate: formattedData.pickupDate ? new Date(`${formattedData.pickupDate}T00:00:00`).toISOString() : null,
+            entryDate: correctionOrder.entryDate || formattedData.entryDate,
+            entryDay: formattedData.entryDate !== entryDay(correctionOrder) ? formattedData.entryDate : undefined,
+            pickupDate: formattedData.pickupDate === pickupDay(correctionOrder)
+              ? correctionOrder.pickupDate : formattedData.pickupDate || null,
+            pickupTime: formattedData.pickupTime || null,
             discount: formattedData.discount,
             discountPct: discountMode === "percentage" ? Number(formattedData.discountPct || 0) : 0,
             reason: correctionReason.trim(),
@@ -1272,7 +1280,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
           orderDetails = { ...(await res.json()), subscriptionCoverage };
           if (autoReceipt) {
             if (activeSub?.id) {
-              const subscriberReceipt = await fetch(`/api/orders/${newOrder.id}/subscriber-receipt?format=a4`, { credentials: "include" });
+              const subscriberReceipt = await fetch(`/api/orders/${newOrder.id}/subscriber-receipt?format=a4`, { credentials: "include", headers:clientTimeZoneHeaders() });
               if (!subscriberReceipt.ok) throw new Error("Subscriber receipt could not be generated");
               const html = await subscriberReceipt.text();
               await downloadReceiptDocument(html, `subscriber-receipt-order-${orderDisplayId(orderDetails)}.html`, "html", { orderId: newOrder.id, kind: "subscriber" });
@@ -1709,9 +1717,9 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
               {wizardStep===2&&<>
                 {!correctionOrder&&<TransportFields value={logistics} rates={rates.data?.config??defaultTransport}
                   benefits={activeSub?.benefits} address={selectedCustomer?.address??""} day={watchedForm.pickupDate??""} entry={watchedForm.entryDate??""}
-                  change={v=>{setLogistics(v);if(v.delivery)form.setValue("pickupDate",v.delivery.day)}}/>}
+                  change={v=>{setLogistics(v);if(v.delivery){form.setValue("pickupDate",v.delivery.day);form.setValue("pickupTime","")}}}/>}
                 {rates.isError&&<p role="alert" className="text-sm text-amber-700">{t("rates_error")}</p>}
-                {!logistics.delivery&&<section data-testid="order-wizard-step-delivery" className="rounded-2xl border bg-card p-4">
+                {!logistics.delivery&&<section data-testid="order-wizard-step-delivery" className="grid gap-3 rounded-2xl border bg-card p-4 sm:grid-cols-2">
                 <FormField control={form.control} name="pickupDate" render={({ field }) => (
                   <FormItem>
                     <FormLabel>{t("pickup_date")}</FormLabel>
@@ -1721,13 +1729,29 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                         {...field}
                         value={field.value ?? ""}
                         // Capture date input immediately, including browsers that defer change until blur.
-                        onInput={(event) => field.onChange(event.currentTarget.value)}
+                        onInput={(event) => {
+                          field.onChange(event.currentTarget.value);
+                          if (!event.currentTarget.value) form.setValue("pickupTime", "");
+                        }}
                         data-testid="input-order-pickup-date"
                       />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
+                {(!correctionOrder || (correctionOrder.intake && !correctionOrder.intake.trips.some((trip:any)=>trip.kind==="delivery"))) &&
+                  <FormField control={form.control} name="pickupTime" render={({field})=>(
+                    <FormItem className="min-w-0">
+                      <FormLabel>{label("Heure de retrait (facultative)","Pickup time (optional)","Hora de retirada (opcional)")}</FormLabel>
+                      <div className="flex gap-2">
+                        <FormControl><Input type="time" step={60} {...field} value={field.value || ""}
+                          disabled={!watchedForm.pickupDate} data-testid="input-order-pickup-time" /></FormControl>
+                        {field.value && <Button type="button" variant="outline" onClick={()=>field.onChange("")}>
+                          {label("Effacer","Clear","Limpar")}</Button>}
+                      </div>
+                      <FormMessage/>
+                    </FormItem>
+                  )}/>}
                 </section>}
               </>}
               {wizardStep===3&&<section className="space-y-3 rounded-2xl border bg-card p-4" data-testid="order-wizard-review">
@@ -1741,7 +1765,7 @@ function OrderForm({ onSuccess, correctionOrder }: { onSuccess: (orderDetails: a
                 </div>)}
                 {(watchedGarmentItems || []).filter((garment: any) => garment.itemName?.trim()).length > 0 && <div className="space-y-1 border-t border-violet-200 pt-2"><p className="text-xs font-semibold">{t("garment_inventory")}</p>{(watchedGarmentItems || []).filter((garment: any) => garment.itemName?.trim()).map((garment: any, index: number) => <p key={index} className="text-xs text-muted-foreground">{garment.quantity} × {garment.itemName}{garment.color ? ` · ${garment.color}` : ""}{garment.textileReserve ? ` · ${garment.textileReserve}` : ""}</p>)}</div>}
                 <p className="text-sm">{logistics.note}</p>
-                <p className="text-sm">{t(logistics.delivery?"trip_delivery":"pickup_date")} · {watchedForm.pickupDate||"—"}</p>
+                <p className="text-sm">{t(logistics.delivery?"trip_delivery":"pickup_date")} · {formatPickup({pickupDate:watchedForm.pickupDate,intake:{pickupTime:logistics.delivery?undefined:watchedForm.pickupTime}})}</p>
               </section>}
               {wizardStep===3&&<div className="space-y-3 rounded-2xl border bg-card p-4">
                <h3 className="font-semibold">{t("payment")}</h3>

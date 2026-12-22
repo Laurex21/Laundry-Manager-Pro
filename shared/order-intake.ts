@@ -107,6 +107,7 @@ export function priceIntake(input: {
 }
 export type IntakePrice = ReturnType<typeof priceIntake>;
 export type IntakeSnapshot = Pick<IntakePrice, "lines"|"trips"|"laundry"|"benefit"> & {
+  pickupTime?: string; timeZone?: string; entryDayOnly?: string;
   note: string; lots: (number | null)[]; member: boolean;
 };
 export function priceSignature(price: IntakePrice) {

@@ -12,14 +12,14 @@ export async function getReception(
   const { start, end } = reportingDateRange(today, today, timeZone);
   const { rows: [row] } = await pool.query(`
     WITH branch AS (
-      SELECT id, customer_id, status, pickup_date, total_amount, created_by_employee_id,
+      SELECT id, customer_id, status, pickup_date, intake->>'pickupTime' AS pickup_time, total_amount, created_by_employee_id,
              created_at, delivered_at, order_reference,
              row_number() OVER (ORDER BY created_at, id) AS classic
       FROM orders WHERE site_id = $1
     ), agents AS (
       SELECT id FROM employees WHERE site_id = $1 AND auth_user_id = $2
     ), queue AS (
-      SELECT * FROM branch WHERE status = 'ready' ORDER BY pickup_date NULLS LAST, id LIMIT 4
+      SELECT * FROM branch WHERE status = 'ready' ORDER BY pickup_date NULLS LAST, pickup_time NULLS LAST, id LIMIT 4
     ), quantities AS (
       SELECT i.order_id, sum(i.quantity) FILTER (WHERE s.unit <> 'kg') AS pieces,
              sum(i.quantity) FILTER (WHERE s.unit = 'kg') AS kg
@@ -49,10 +49,12 @@ export async function getReception(
       ) END AS receipts,
       (SELECT coalesce(json_agg(json_build_object(
         'id', q.id, 'reference', coalesce(q.order_reference, q.classic::text), 'legacyOrderNumber', q.classic,
-        'customer', c.name, 'pickupDay', to_char(q.pickup_date AT TIME ZONE 'UTC' AT TIME ZONE $3::text,'YYYY-MM-DD'),
+        'customer', c.name, 'pickupTime', q.pickup_time, 'pickupDay',
+        CASE WHEN q.pickup_date::time='00:00:00' THEN to_char(q.pickup_date,'YYYY-MM-DD')
+             ELSE to_char(q.pickup_date AT TIME ZONE 'UTC' AT TIME ZONE $3::text,'YYYY-MM-DD') END,
         'pieces', coalesce(i.pieces,0)::text, 'kg', coalesce(i.kg,0)::text,
         'balance', CASE WHEN $6 THEN greatest(0,q.total_amount - coalesce(p.paid,0))::text END
-      ) ORDER BY q.pickup_date NULLS LAST,q.id), '[]'::json)
+      ) ORDER BY q.pickup_date NULLS LAST,q.pickup_time NULLS LAST,q.id), '[]'::json)
       FROM queue q JOIN customers c ON c.id = q.customer_id
       LEFT JOIN quantities i ON i.order_id = q.id LEFT JOIN balances p ON p.order_id = q.id) AS queue
     FROM branch

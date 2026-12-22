@@ -28,6 +28,7 @@ export const errorSchemas = {
 };
 
 // Input schema for creating an order with items
+import { clockPattern } from "./order-dates";
 import { intakeSchema } from "./order-intake";
 export const createOrderWithItemsSchema = z.object({
   intake: intakeSchema.optional(),
@@ -36,6 +37,7 @@ export const createOrderWithItemsSchema = z.object({
   paymentStatus: z.string().default("unpaid"),
   entryDate: z.string().optional(),
   pickupDate: z.string().optional(),
+  pickupTime: z.union([z.literal(""), z.string().regex(clockPattern)]).optional(),
   discount: z.string().optional(),
   discountPct: z.coerce.number<string | number>().min(0).max(100).optional().default(0),
   pickupCost: z.string().optional().default("0"),

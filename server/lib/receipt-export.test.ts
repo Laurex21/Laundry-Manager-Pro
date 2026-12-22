@@ -112,6 +112,14 @@ try {
   };
   const payment = { ...cancelled.payments[0], legacyOrderNumber: order.legacyOrderNumber, newStatus: 'partial', orderStatus: cancelled.status };
   const settings = { ...englishSettings, receiptLanguage: 'fr', showPickupDate: true, showPaymentHistory: true };
+  const timedReceipt = {...order, entryDate:'2026-11-21T00:00:00Z', pickupDate:'2026-11-23T00:00:00Z',
+    intake:{lines:[], trips:[], laundry:"15", benefit:"0", note:"", lots:[], member:false, pickupTime:"16:35", timeZone:"Africa/Douala"},
+    payments:[{...order.payments[0],isAdvance:true,date:'2026-11-21T00:00:00Z'}]};
+  downloadRecordedPaymentReceipt(timedReceipt,100,'FCFA ',settings,'html');
+  assert.match(receiptHtml,/23\/11\/2026 • 16h35/);
+  assert.match(receiptHtml,/21\/11\/2026 • 01h00/); // A genuine instant for a new order is preserved.
+  downloadRecordedPaymentReceipt({...timedReceipt,intake:null},100,'FCFA ',settings,'html');
+  assert.doesNotMatch(receiptHtml,/21\/11\/2026 • 01h00/); // Old date-only advance.
   function checkCancellation() {
     assert.equal(receiptHtml.match(/COMMANDE ANNULÉE/g)?.length, 1);
     assert.match(receiptHtml, /Aucun montant à régler pour cette commande\./);

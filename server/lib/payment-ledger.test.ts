@@ -18,8 +18,8 @@ const { PGlite } = await import("@electric-sql/pglite");
 const ledgerDb = new PGlite();
 try {
   await ledgerDb.exec(`
-    CREATE TABLE orders (id int, site_id int, customer_id int, created_at timestamptz, payment_status text, order_reference varchar(32), status text NOT NULL DEFAULT 'received');
-    CREATE TABLE payments (id int, order_id int, amount numeric, method text, reference text, date timestamp, collected_by_employee_id int);
+    CREATE TABLE orders (id int, site_id int, customer_id int, created_at timestamptz, payment_status text, order_reference varchar(32), status text NOT NULL DEFAULT 'received', entry_date timestamp, intake jsonb);
+    CREATE TABLE payments (id int, order_id int, amount numeric, method text, reference text, date timestamp, collected_by_employee_id int, is_advance boolean DEFAULT false);
     CREATE TABLE customers (id int, name text, phone text);
     CREATE TABLE sites (id int, name text);
     CREATE TABLE employees (id int, name text, user_id text);
@@ -157,6 +157,16 @@ try {
   assert.equal(updated.totals.revenue, 5009);
   assert.equal(updated.totals.cancelledAmount, 1);
   assert.deepEqual(updated.totals, (await query(large, 101)).totals);
+  await ledgerDb.exec(`UPDATE orders SET entry_date='2026-10-10' WHERE id=50;
+    UPDATE payments SET is_advance=true WHERE id=1`);
+  const historical = ledgerQuery([1], null, october, {});
+  const legacyPayments = (await query(historical)).payments;
+  assert.equal(legacyPayments.find((p:any)=>p.id===1).dateOnly,true);
+  assert.equal(legacyPayments.find((p:any)=>p.id===2).dateOnly,false);
+  const historyCsv = (await csv(historical)).join("\n");
+  assert.match(historyCsv,/2026-10-10/);
+  assert.doesNotMatch(historyCsv,/2026-10-10 01:00/);
+  assert.match(historyCsv,/2026-10-20 01:00/);
   console.log("Payment ledger: scope, numbering, Douala, pagination, cancellations, credits and CSV passed");
 } finally {
   await ledgerDb.close();

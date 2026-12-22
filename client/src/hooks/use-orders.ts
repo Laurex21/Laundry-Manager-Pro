@@ -1,3 +1,4 @@
+import { clientTimeZoneHeaders } from "@/lib/queryClient";
 import i18n from "i18next";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { useTranslation } from "react-i18next";
@@ -45,7 +46,7 @@ export function useCreateOrder() {
     mutationFn: async (data: CreateOrderInput) => {
       const res = await fetch(api.orders.create.path, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...clientTimeZoneHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(data),
         credentials: "include",
       });

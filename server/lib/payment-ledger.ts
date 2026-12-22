@@ -46,6 +46,9 @@ export function ledgerQuery(
     FROM orders o WHERE o.site_id = ANY($1::int[])
   ), filtered AS (
     SELECT p.id, p.order_id AS "orderId", p.amount, p.method, p.reference, p.date AT TIME ZONE 'UTC' AS date,
+           ((p.is_advance IS TRUE OR p.method='Client Credit') AND p.date=o.entry_date AND
+             (o.intake->>'entryDayOnly' IS NOT NULL OR
+              (o.intake->>'timeZone' IS NULL AND p.date::time='00:00:00'))) AS "dateOnly",
            o.site_id AS "siteId", o.payment_status AS "paymentStatus",
            CASE WHEN o.status = 'cancelled' THEN 'cancelled'
                 WHEN p.method = 'Client Credit' THEN 'credit'
@@ -127,7 +130,7 @@ export async function* ledgerCsv(
   await client.query("BEGIN READ ONLY");
   try {
     await client.query(`DECLARE ledger_export NO SCROLL CURSOR FOR ${sql}
-      SELECT *, to_char(date AT TIME ZONE $${params.length + 1}, 'YYYY-MM-DD HH24:MI:SS') AS local_date
+      SELECT *, to_char(date AT TIME ZONE $${params.length + 1}, CASE WHEN "dateOnly" THEN 'YYYY-MM-DD' ELSE 'YYYY-MM-DD HH24:MI:SS' END) AS local_date
       FROM filtered ORDER BY date DESC, id DESC`, [...params, timeZone]);
     yield "\uFEFF" + csvLine([`${t.headers[0]} (${timeZone})`, ...t.headers.slice(1)]);
     while (true) {

@@ -1,3 +1,4 @@
+import { formatDeposit, formatPickup } from "@shared/order-dates";
 import { receiptOrderIdentity } from "../../shared/receipt-order-identity";
 import { currentCycleFinancials, isReceivedSubscriptionPayment } from "./subscription-dashboard-metrics";
 import { currentSubscriptionPaymentCycle, type SubscriptionPaymentRow } from "./subscription-payment-cycle";
@@ -145,7 +146,8 @@ export function generateSubscriberReceiptHTML(data: any, thermalWidth?: 58 | 80)
   <main${membershipCancelled && !cancelled ? " " + historicalCoverageMarker : ""}>
   <header>
   ${settings?.logoBase64 && !thermal ? `<img src="${esc(settings.logoBase64)}" alt="" style="max-height:48px">` : ""}
-  <h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="member-badge">★ REÇU MEMBRE ${esc(plan.name).toUpperCase()}</div>${data.orderOnly ? "" : `<div>#${esc(subscription.membershipNumber)}</div>`}${qr}${receiptOrderIdentity(order, "fr", thermal)}<div>${new Date(order.createdAt || order.entryDate).toLocaleString("fr-FR")}</div></header>
+  <h1>${esc(settings?.businessName || "XpressPro")}</h1><div class="member-badge">★ REÇU MEMBRE ${esc(plan.name).toUpperCase()}</div>${data.orderOnly ? "" : `<div>#${esc(subscription.membershipNumber)}</div>`}${qr}${receiptOrderIdentity(order, "fr", thermal)}<div>Dépôt · ${formatDeposit(order,data.timeZone)}</div>
+  ${!cancelled && order.pickupDate && settings?.showPickupDate !== false ? `<div>${intake?.trips?.some(t=>t.kind==="delivery") ? "Livraison prévue" : "Retrait prévu"} · ${formatPickup(order,data.timeZone)}</div>` : ""}</header>
   ${cancelled ? cancellationBanner("fr", thermal) : ""}
   <section class="customer"><strong>${esc(customer.name)}</strong><br>${esc(customer.phone)}</section>
   ${data.orderOnly || cancelled ? "" : `<section class="section"${membershipCancelled ? " " + cancelledMembershipMarker : ""}><h2 class="section-title">Situation de l’abonnement</h2><div class="billing"><div class="billing-row"><span>Montant de l’abonnement</span><strong>${money(subscriptionCost)}</strong></div><div class="billing-row"><span>Montant payé</span><strong>${money(amountPaid)}</strong></div>${balanceRow}<div class="billing-row"><span>Statut du paiement</span><strong class="payment-status ${paymentStatus.className}">${paymentStatus.label}</strong></div></div></section>`}

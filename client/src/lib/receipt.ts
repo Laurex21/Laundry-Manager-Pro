@@ -1,11 +1,10 @@
+import { formatOrderInstant, formatDeposit, formatPayment, formatPickup, type OrderDates } from "@shared/order-dates";
 import { receiptOrderIdentity } from "@shared/receipt-order-identity";
 import type { IntakeSnapshot } from "@shared/order-intake";
 import { cancellationBanner } from "@shared/receipt-cancellation";
 import { safeReceiptDocument } from "./receipt-safety";
 import { receiptQuantity } from "./receipt-quantity";
 import { downloadReceiptDocument, type ReceiptFormat } from "./receipt-export";
-import { format } from "date-fns";
-import { enUS, fr, pt } from "date-fns/locale";
 import { type ReceiptSettings, DEFAULT_SETTINGS, label, getDefaultTerms } from "./receipt-settings";
 import { garmentColorSwatch } from "./garment-colors";
 import { orderDisplayId } from "./order-display";
@@ -25,39 +24,6 @@ const PIPELINE_LABELS: Record<string, { en: string; fr: string }> = {
 };
 
 const PIPELINE_ORDER = ["received", "sorting", "washing", "drying", "ironing", "packaging", "ready", "delivered"];
-
-function dateLocaleFor(lang: string) {
-  if (lang.startsWith("fr") || lang === "both" || lang === "all") return fr;
-  if (lang.startsWith("pt")) return pt;
-  return enUS;
-}
-
-function formatReceiptDate(date: Date | string | null | undefined, pattern: string, lang: string): string {
-  if (!date) return label("N/A", "N/D", lang);
-  const value = new Date(date);
-  if (Number.isNaN(value.getTime())) return label("N/A", "N/D", lang);
-  return format(value, pattern, { locale: dateLocaleFor(lang) });
-}
-
-function dateOnlyParts(date: Date | string | null | undefined): [number, number, number] | null {
-  if (typeof date !== "string") return null;
-  const match = date.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.000)?Z?)?$/);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function formatReceiptDateOnly(date: Date | string | null | undefined, lang: string): string {
-  const parts = dateOnlyParts(date);
-  if (parts) {
-    const [year, month, day] = parts;
-    return format(new Date(year, month - 1, day, 12), "dd/MM/yyyy", { locale: dateLocaleFor(lang) });
-  }
-  return formatReceiptDate(date, "dd/MM/yyyy", lang);
-}
-
-function formatReceiptDateTime(date: Date | string | null | undefined, lang: string): string {
-  return formatReceiptDate(date, "dd/MM/yyyy • HH'h'mm", lang);
-}
 
 function paymentReference(reference: string | null | undefined, lang: string): string {
   return reference ? ` (${label("Ref:", "Réf :", lang)} ${reference})` : "";
@@ -188,20 +154,7 @@ function chronologicalPayments(payments: any[]): any[] {
   });
 }
 
-function buildPaymentHistoryLines(payments: any[], orderTotal: number, symbol: string, lang: string, fallbackDate?: string): string[] {
-  let paidSoFar = 0;
-  return chronologicalPayments(payments).map((payment: any) => {
-    const amount = Number(payment.amount || 0);
-    paidSoFar += amount;
-    const remaining = Math.max(0, orderTotal - paidSoFar);
-    const ref = paymentReference(payment.reference, lang);
-    const paidLabel = label("Paid", "Payé", lang);
-    const remainingLabel = label("Remaining balance", "Solde restant", lang);
-    return `${formatReceiptDateTime(payment.date || fallbackDate, lang)} - ${receiptPaymentMethod(payment.method, lang)}${ref} - ${paidLabel}: ${symbol}${amount.toFixed(2)} - ${remainingLabel}: ${remaining > 0 ? `${symbol}${remaining.toFixed(2)}` : label("FULLY PAID", "ENTIÈREMENT PAYÉ", lang)}`;
-  });
-}
-
-function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: string, lang: string, fallbackDate: string | undefined, cancelled: boolean): string {
+function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: string, lang: string, order: OrderDates, cancelled: boolean): string {
   let paidSoFar = 0;
   return chronologicalPayments(payments).map((payment: any) => {
     const amount = Number(payment.amount || 0);
@@ -210,7 +163,7 @@ function buildPaymentHistoryHtml(payments: any[], orderTotal: number, symbol: st
     const ref = paymentReference(payment.reference, lang);
     return `<div style="padding:8px 0;border-bottom:1px solid rgba(14,165,233,0.18);font-size:12px;color:#475569;">
       <div style="display:flex;justify-content:space-between;gap:12px;">
-        <span>${formatReceiptDateTime(payment.date || fallbackDate, lang)} &bull; ${escapeHtml(receiptPaymentMethod(payment.method, lang))}${escapeHtml(ref)}</span>
+        <span>${formatPayment(payment,order)} &bull; ${escapeHtml(receiptPaymentMethod(payment.method, lang))}${escapeHtml(ref)}</span>
         <span style="color:#16a34a;font-weight:600;white-space:nowrap;">${symbol}${amount.toFixed(2)}</span>
       </div>
       ${cancelled ? "" : `<div style="display:flex;justify-content:space-between;gap:12px;margin-top:3px;font-size:11px;font-weight:700;color:${remaining > 0 ? "#dc2626" : "#16a34a"};">
@@ -359,6 +312,8 @@ function buildThermalReceiptHtml(args: {
   customerName: string;
   customerPhone?: string;
   orderDate: string;
+  pickupDate?: string;
+  delivery?: boolean;
   receiptDate: string;
   items: any[];
   garments: any[];
@@ -468,6 +423,7 @@ function buildThermalReceiptHtml(args: {
     ${thermalLine(label("Customer", "Client", args.lang), args.customerName || label("N/A", "N/D", args.lang))}
     ${args.customerPhone ? thermalLine(label("Phone", "Téléphone", args.lang), args.customerPhone) : ""}
     ${thermalLine(label("Order Date", "Date de commande", args.lang), args.orderDate)}
+    ${args.pickupDate && !args.cancelled ? thermalLine(args.delivery ? label("Delivery", "Livraison prévue", args.lang) : label("Expected Pickup", "Retrait prévu", args.lang), args.pickupDate) : ""}
     ${thermalLine(label("Receipt Date", "Date du reçu", args.lang), args.receiptDate)}
     ${args.agentName ? thermalLine(args.agentLabel || label("Agent", "Agent", args.lang), args.agentName) : ""}
     ${args.methodLine ? thermalLine(label("Method", "Méthode", args.lang), args.methodLine) : ""}
@@ -565,8 +521,8 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
   const customer = order.customer || {};
   const items = receiptItems(order,lang);
   const garments = receiptGarments(order);
-  const entryDate = formatReceiptDateTime(order.createdAt || order.entryDate || new Date(), lang);
-  const pickupDate = formatReceiptDateOnly(order.pickupDate, lang);
+  const entryDate = formatDeposit(order);
+  const pickupDate = formatPickup(order);
   const registeredBy = agentFirstName(order.createdByEmployee);
   const discount = Number(order.discountAmount ?? order.discount ?? 0);
   const subtotal = orderSubtotal(items);
@@ -606,7 +562,7 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
   const balance = Math.max(0, orderTotal - totalPaid);
   const availableCredit = Number(customer.creditBalance || 0);
   const paymentsHtml = (order.payments || []).length
-    ? buildPaymentHistoryHtml(order.payments || [], orderTotal, symbol, lang, order.entryDate, cancelled)
+    ? buildPaymentHistoryHtml(order.payments || [], orderTotal, symbol, lang, order, cancelled)
     : `<div style="font-size:12px;color:#94a3b8;font-style:italic;">${label("No payments recorded", "Aucun paiement enregistré", lang)}</div>`;
 
   const contactLines = getContactLines(settings);
@@ -745,7 +701,7 @@ export function depositDocument(order:any,symbol:string,settings:ReceiptSettings
 
     <div class="footer">
       <p class="thanks">${escapeHtml(footerNote)}</p>
-      <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatReceiptDateTime(new Date(), lang)}</p>
+      <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatOrderInstant(new Date(), order.intake?.timeZone)}</p>
       ${buildReceiptQrHtml(settings)}
     </div>
   </div>
@@ -775,7 +731,7 @@ export function thermalDocument(order:any,symbol:string,settings:ReceiptSettings
   const customer = order.customer || {};
   const items = receiptItems(order,lang);
   const garments = receiptGarments(order);
-  const entryDate = formatReceiptDateTime(order.createdAt || order.entryDate || new Date(), lang);
+  const entryDate = formatDeposit(order);
   const subtotal = orderSubtotal(items);
   const discount = Number(order.discountAmount ?? order.discount ?? 0);
   const pickupCost = Number(order.pickupCost || 0);
@@ -795,7 +751,9 @@ export function thermalDocument(order:any,symbol:string,settings:ReceiptSettings
     customerName: customer.name || "",
     customerPhone: customer.phone || "",
     orderDate: entryDate,
-    receiptDate: formatReceiptDateTime(new Date(), lang),
+    pickupDate: settings.showPickupDate && order.pickupDate ? formatPickup(order) : undefined,
+    delivery: order.intake?.trips?.some((t:any)=>t.kind==="delivery"),
+    receiptDate: formatOrderInstant(new Date(), order.intake?.timeZone),
     items,
     garments,
     subtotal,
@@ -834,6 +792,9 @@ export function printDepositReceipt(order: any, symbol: string, settings: Receip
 }
 
 type ReceiptPayment = {
+  orderDates?: OrderDates;
+  isAdvance?: boolean | null;
+  delivery?: boolean;
   legacyOrderNumber?: number | string | null;
   amount: string;
   method: string;
@@ -879,8 +840,10 @@ export function generateThermalPaymentReceipt(
     contactLines: getContactLines(settings),
     customerName: customer?.name || "",
     customerPhone: customer?.phone || "",
-    orderDate: formatReceiptDateTime(entryDate || new Date(), lang),
-    receiptDate: formatReceiptDateTime(payment.date || new Date(), lang),
+    orderDate: formatDeposit(payment.orderDates || {entryDate}),
+    pickupDate: settings.showPickupDate && payment.orderDates?.pickupDate ? formatPickup(payment.orderDates) : undefined,
+    delivery: payment.delivery,
+    receiptDate: formatPayment(payment,payment.orderDates || {entryDate}),
     items,
     garments,
     subtotal,
@@ -909,6 +872,7 @@ export function generateThermalPaymentReceipt(
 
 type RecordedPayment = Pick<PaymentWithEmployee, "id" | "orderId" | "amount" | "method" | "reference"> & {
   date: string | null;
+  isAdvance?: boolean|null;
   collectedByEmployee?: { name: string } | null;
 };
 
@@ -920,6 +884,8 @@ export type PaymentReceiptOrder = Pick<OrderWithDetails,
   entryDate: string | null;
   pickupDate: string | null;
   payments: RecordedPayment[];
+  createdAt?: string|null;
+  intake?: IntakeSnapshot|null;
 };
 
 export function downloadRecordedPaymentReceipt(
@@ -939,7 +905,8 @@ export function downloadRecordedPaymentReceipt(
 
   return generatePaymentReceipt(
     orderDisplayId(order), order.customer, order.items, order.garmentItems,
-    { legacyOrderNumber: order.legacyOrderNumber ?? order.orderNumber, amount: payment.amount, method: payment.method, date: payment.date, newStatus, orderStatus: order.status, agentName: payment.collectedByEmployee?.name },
+    { orderDates:order, isAdvance:payment.isAdvance, delivery:order.intake?.trips?.some(t=>t.kind==="delivery"),
+      legacyOrderNumber: order.legacyOrderNumber ?? order.orderNumber, amount: payment.amount, method: payment.method, date: payment.date, newStatus, orderStatus: order.status, agentName: payment.collectedByEmployee?.name },
     paymentsThroughSelection, order.entryDate || payment.date, order.pickupDate || "", Number(order.discount || 0),
     symbol, { ...settings, receiptLanguage: "fr" }, Number(order.pickupCost || 0), format, undefined,
     { paymentId, orderTotal: order.totalAmount },
@@ -965,8 +932,9 @@ export function generatePaymentReceipt(
 ) {
   const cancelled = payment.orderStatus === "cancelled";
   const lang = settings.receiptLanguage || "en";
-  const displayEntryDate = dateOnlyParts(entryDate) ? formatReceiptDateOnly(entryDate, lang) : formatReceiptDateTime(entryDate, lang);
-  const displayPickupDate = formatReceiptDateOnly(pickupDate, lang);
+  const dates = payment.orderDates || {entryDate,pickupDate};
+  const displayEntryDate = formatDeposit(dates);
+  const displayPickupDate = formatPickup(dates);
   const receivedBy = agentFirstName(payment.agentName);
 
   const itemsHtml = items.map((item: any) => {
@@ -1004,7 +972,7 @@ export function generatePaymentReceipt(
   const statusBg = payment.newStatus === "paid" ? "#dcfce7" : payment.newStatus === "partial" ? "#fef3c7" : "#fee2e2";
 
   const paymentsHistoryHtml = settings.showPaymentHistory && allPayments.length > 0
-    ? buildPaymentHistoryHtml(allPayments, orderTotal, symbol, lang, payment.date, cancelled)
+    ? buildPaymentHistoryHtml(allPayments, orderTotal, symbol, lang, dates, cancelled)
     : "";
 
   const contactLines = getContactLines(settings);
@@ -1071,9 +1039,9 @@ export function generatePaymentReceipt(
     <div class="meta">
       <div class="meta-item"><div class="label">${label("Customer", "Client", lang)}</div><div class="value">${escapeHtml(customer.name || emptyValue)}</div></div>
       <div class="meta-item"><div class="label">${label("Order Date", "Date de commande", lang)}</div><div class="value">${displayEntryDate}</div></div>
-      <div class="meta-item"><div class="label">${label("Receipt Date", "Date du reçu", lang)}</div><div class="value">${formatReceiptDateTime(payment.date, lang)}</div></div>
+      <div class="meta-item"><div class="label">${label("Receipt Date", "Date du reçu", lang)}</div><div class="value">${formatPayment(payment,dates)}</div></div>
       <div class="meta-item"><div class="label">${label("Payment received by", "Paiement reçu par", lang)}</div><div class="value">${escapeHtml(receivedBy)}</div></div>
-      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${displayPickupDate}</div></div>` : ""}
+      ${!cancelled && settings.showPickupDate ? `<div class="meta-item"><div class="label">${payment.delivery ? label("Delivery","Livraison prévue",lang) : label("Expected Pickup", "Retrait prévu", lang)}</div><div class="value">${displayPickupDate}</div></div>` : ""}
     </div>
 
     <div class="section">
@@ -1136,7 +1104,7 @@ export function generatePaymentReceipt(
 
     <div class="footer">
       <p class="thanks">${escapeHtml(footerNote)}</p>
-      <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatReceiptDateTime(new Date(), lang)}</p>
+      <p>${escapeHtml(settings.businessName)} &bull; ${generatedLabel} ${formatOrderInstant(new Date(), dates.intake?.timeZone)}</p>
       ${buildReceiptQrHtml(settings)}
     </div>
   </div>

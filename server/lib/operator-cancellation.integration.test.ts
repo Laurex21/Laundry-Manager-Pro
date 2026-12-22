@@ -26,7 +26,7 @@ try {
   const { CURRENT_LEGAL_DOCUMENTS: l } = await import("./legal");
   const users = ["owner", "manager", "operator"];
   const stages = ["washing", "ready", "received", "ready"];
-  await db.insert(s.users).values(users.map(id => ({ id, userType: id === "owner" ? "owner" : "staff", organisationId: 100 })));
+  await db.insert(s.users).values(users.map(id => ({ id, firstName:id+" prénom", userType: id === "owner" ? "owner" : "staff", organisationId: 100 })));
   await db.insert(s.organisations).values({ id: 100, ownerId: "owner", name: "Test" });
   await db.insert(s.sites).values({ id: 10, organisationId: 100, name: "Test" });
   await db.insert(s.siteMembers).values(users.map(role => ({ siteId: 10, role, userId: role })));
@@ -80,24 +80,26 @@ try {
   await db.insert(s.sites).values({ id: 11, organisationId: 100, name: "Other site" });
   await db.insert(s.siteMembers).values({ userId: "manager", siteId: 11, role: "operator" });
   await db.insert(s.orders).values({ id: 5, siteId: 11, customerId: 1, status: "cancellation_requested" });
+  await db.insert(s.employees).values([10,11].map(siteId=>({siteId,userId:"owner",authUserId:"operator",
+    name:siteId===10?"Alice Test":"Autre agence",role:"operator"})));
   const app = express(), { registerRoutes } = await import("../routes");
   await registerRoutes(createServer(), app);
 
   // Exercise the registered route and its auth middleware using only the in-memory database.
-  async function call(userId: string, path: string, expected: number, body?: object, site: number | null = 10) {
+  async function call(userId: string, path: string, expected: number, body?: object, site: number | null = 10, query:object={}) {
     const method = body === undefined ? "get" : path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
-    const routePath = path.replace(/[/]([0-9]+)(?=[/])/, "/:id");
+    const routePath = path.replace(/[/]([0-9]+)(?=[/]|$)/, "/:id");
     const route = app.router.stack.find((layer: any) =>
       layer.route?.path === routePath && layer.route.methods[method]
     )?.route;
     assert.ok(route, path);
     const req = {
       session: { userId, currentSiteId: site }, method: method.toUpperCase(), path,
-      params: { id: path.split("/")[3] }, body: body ?? {}, query: {}, headers: {}, get() { return undefined }
+      params: { id: path.split("/")[3] }, body: body ?? {}, query, headers: {}, get() { return undefined }
     };
     let code = 200, data: any;
     const res = {
-      status(n: number) { code = n; return res }, sendStatus(n: number) { code = n }, json(o: any) { data = o }
+      set(){return res}, status(n: number) { code = n; return res }, sendStatus(n: number) { code = n }, json(o: any) { data = o }
     };
     let next = true;
     for (const layer of route.stack) {
@@ -134,7 +136,18 @@ try {
   await call("operator", "/api/orders/1/status", 400, { status: "cancellation_requested" });
   const first = await request(1, 200);
   await request(1, 409);
-  assert.equal((await call("manager", queue, 200)).length, 1);
+  const pending = await call("manager", queue, 200);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].cancellationRequesterName,"Alice Test");
+  const filters={view:"page",status:"cancellation_requested",lateBefore:"2026-12-21T23:00:00.000Z"};
+  const page=await call("owner","/api/orders",200,undefined,10,filters);
+  assert.equal(page.items[0].cancellationRequesterName,"Alice Test");
+  const limited=await call("operator","/api/orders",200,undefined,10,filters);
+  assert.equal(limited.items[0].cancellationRequesterName,undefined);
+  const detail = await call("owner","/api/orders/1",200);
+  assert.equal(detail.cancellationRequesterName,"Alice Test");
+  assert.equal(detail.statusHistory.at(-1).actorName,"Alice Test");
+  assert.equal((await call("operator","/api/orders/1",200)).cancellationRequesterName,undefined);
   assert.deepEqual(await call("manager", counter, 200), { count: 1 });
   await call("operator", "/api/orders/1/approve-cancellation", 403, {});
   await call("operator", "/api/orders/1/reject-cancellation", 403, {});
@@ -144,7 +157,11 @@ try {
   const stale = { requestedAt: "2025-01-01T00:00:00.000Z" };
   await call("manager", "/api/orders/1/approve-cancellation", 409, stale);
   await call("manager", "/api/orders/1/reject-cancellation", 409, stale);
+  await pg.exec("UPDATE orders SET cancellation_requested_at=cancellation_requested_at + interval '300 microseconds' WHERE id=1");
   await call("manager", "/api/orders/1/approve-cancellation", 200, { requestedAt: first.cancellationRequestedAt.toISOString() });
+  const approved = await call("owner","/api/orders/1",200);
+  assert.equal(approved.cancellationReviewerName,"manager prénom");
+  assert.equal(approved.statusHistory.at(-1).actorName,"manager prénom");
   await call("owner", "/api/orders/1/approve-cancellation", 409, {});
   await call("owner", "/api/orders/1/reject-cancellation", 409, {});
   await request(1, 409);
@@ -157,11 +174,20 @@ try {
   await request(2, 200);
   const rejected = await call("owner", "/api/orders/2/reject-cancellation", 200, { note: "Continuer le traitement" });
   assert.equal(rejected.status, "ready");
+  const rejection = await call("manager","/api/orders/2",200);
+  assert.equal(rejection.cancellationReviewerName,"owner prénom");
+  assert.equal(rejection.cancellationRejectionNote,"Continuer le traitement");
+  assert.equal(rejection.statusHistory.at(-1).actorName,"owner prénom");
   await call("manager", "/api/orders/2/reject-cancellation", 409, {});
   assert.equal((await request(2, 200)).cancellationRejectionNote, null);
   await call("manager", "/api/orders/2/reject-cancellation", 200, {});
   await call("operator", "/api/orders/2/deliver", 200, {});
   await request(2, 409);
+  const own = await call("owner","/api/orders/3/request-cancellation",200,reason);
+  const current = await call("owner","/api/orders/3",200);
+  assert.equal(current.cancellationRequesterName,"owner prénom");
+  assert.equal((await call("owner","/api/orders/3/approve-cancellation",200,
+    {requestedAt:own.cancellationRequestedAt.toISOString()})).status,"cancelled");
   // Older orders without a history entry should retain the real stage.
   await pg.exec("DELETE FROM order_status_history WHERE order_id=4");
   await request(4, 200);

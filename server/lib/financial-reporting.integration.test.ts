@@ -107,7 +107,7 @@ try {
     UPDATE orders SET created_by_employee_id=1, created_at='2026-10-31 23:05' WHERE id IN (1,3,5);
     UPDATE orders SET status='ready' WHERE id IN (1,2,5);
     UPDATE orders SET order_reference='QA-26-59C5PXM' WHERE id=2;
-    UPDATE orders SET pickup_date='2026-10-31 23:00' WHERE id=1;
+    UPDATE orders SET pickup_date='2026-10-31 23:00', intake='{"pickupTime":"16:35","lines":[],"trips":[]}' WHERE id=1;
     UPDATE orders SET delivered_at='2026-11-01 08:02' WHERE id=4;
     INSERT INTO employee_activities(employee_id,actor_user_id,site_id,action_type,order_id,action_date) VALUES
       (1,'agent',1,'order_delivered',4,'2026-11-01 08:02'),(1,'agent',1,'order_delivered',4,'2026-11-01 08:03');
@@ -120,6 +120,7 @@ try {
   assert.deepEqual(desk.queue.map(r => r.legacyOrderNumber), [3, 1]);
   assert.equal(desk.late, 1);
   assert.equal(desk.queue[1].pickupDay, "2026-11-01");
+  assert.equal(desk.queue[1].pickupTime, "16:35");
   assert.equal(desk.dayStart, Date.parse("2026-10-31T23:00:00Z"));
   assert.equal((await storage.getDashboardData([1], false, zone, true)).ownerOverview.late, desk.late);
   assert.deepEqual(desk.queue.map(r => [r.id,r.reference,Number(r.balance)]), [[2,"QA-26-59C5PXM",4000],[1,"1",0]]);
