@@ -13,6 +13,7 @@ import { nextAlertSound, type AlertMode, type AlertPreferences } from "@/lib/age
 
 export const alertLabels = {
   fr: {
+    available:"Commande prête",welcome:"Nouveau client",review:"Avis après retrait",sleep:"Client inactif",stock:"Stock faible",machine:"Entretien machine",cash:"Clôture de caisse",expense:"Dépense importante",load:"Charge de travail",
     title: "Alertes de l’agence", empty: "Aucune alerte à traiter.", loading: "Chargement des alertes…",
     error: "Impossible d’actualiser les alertes.", settings: "Préférences sur cet appareil",
     centre: "Centre de notifications", late: "Retard de production", cancel: "Annulation demandée", rework: "Reprise à contrôler", reminder: "Rappel client", ready: "Retrait en attente", balance: "Solde à régler", renew: "Fin d’abonnement",
@@ -21,6 +22,7 @@ export const alertLabels = {
     mute: "Couper tous les sons", unmute: "Réactiver les sons", test: "Tester le son", audioError: "Son indisponible sur cet appareil.",
   },
   en: {
+    available:"Order ready",welcome:"New customer",review:"After collection",sleep:"Inactive customer",stock:"Low stock",machine:"Maintenance",cash:"Cash closing",expense:"High expense",load:"Workload",
     title: "Agency alerts", empty: "No alerts to handle.", loading: "Loading alerts…",
     error: "Unable to refresh alerts.", settings: "Preferences on this device",
     centre: "Notification centre", late: "Production overdue", cancel: "Cancellation requested", rework: "Rework to check", reminder: "Customer reminder", ready: "Awaiting collection", balance: "Outstanding balance", renew: "Plan expiring",
@@ -29,6 +31,7 @@ export const alertLabels = {
     mute: "Mute all sounds", unmute: "Unmute sounds", test: "Test sound", audioError: "Sound unavailable on this device.",
   },
   pt: {
+    available:"Pedido pronto",welcome:"Novo cliente",review:"Após a retirada",sleep:"Cliente inativo",stock:"Estoque baixo",machine:"Manutenção",cash:"Fechamento de caixa",expense:"Despesa elevada",load:"Carga de trabalho",
     title: "Alertas da agência", empty: "Nenhum alerta pendente.", loading: "A carregar alertas…",
     error: "Não foi possível atualizar os alertas.", settings: "Preferências neste dispositivo",
     centre: "Centro de notificações", late: "Produção atrasada", cancel: "Cancelamento solicitado", rework: "Revisar retrabalho", reminder: "Lembrete de cliente", ready: "Aguardando retirada", balance: "Saldo pendente", renew: "Fim da assinatura",

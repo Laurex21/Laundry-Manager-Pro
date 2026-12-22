@@ -24,13 +24,13 @@ export async function readAgencyAlerts(database: typeof db, siteId: number, orga
 
 export async function shopAlerts(database:typeof db,siteId:number,organisationId:number,storefront:boolean) {
   const shopRows = storefront ? await database.select({
-    id: requests.id, reference: requests.reference, status: requests.status, version: requests.version,
+    id: requests.id, reference: requests.reference, status: requests.status, version: requests.version, createdAt: requests.createdAt,
   }).from(requests).where(and(eq(requests.siteId, siteId), eq(requests.organisationId, organisationId),
     inArray(requests.status, ["submitted", "ready_to_convert"]))).orderBy(desc(requests.createdAt), asc(requests.id)) : [];
   const items: AgencyAlert[] = shopRows.map(row => ({
     kind: row.status === "submitted" ? "request" : "quote",
     key: `shop/${row.id}/${row.status}/${row.version}`, reference: row.reference,
-    href: `/boutique?site=${siteId}&demande=${row.id}`,
+    triggeredAt: row.createdAt.toISOString(), href: `/boutique?site=${siteId}&demande=${row.id}`,
   }));
  return items
 }

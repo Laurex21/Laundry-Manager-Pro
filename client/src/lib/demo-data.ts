@@ -1,5 +1,6 @@
 // Fixture data for demo mode. No real backend calls are made.
 
+import {defaults,newRule,ruleKinds} from "@shared/automations";
 import { isOverdue } from "./owner-overview";
 import { previousReportingDays } from "@shared/reporting-period";
 import { addDays, addMonths, format, parseISO, startOfWeek } from "date-fns";
@@ -409,6 +410,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   // Auth
   if (path === "/api/auth/user") return makeDemoUser(selectedSiteId);
 
+  if (path === "/api/automations") return {siteId:selectedSiteId,canEdit:false,allowed:ruleKinds,rules:defaults.map(newRule),zone:"Africa/Douala",today:0,truncated:false,runs:[]};
   if (path === "/api/notifications") return {siteId:Number(new URLSearchParams(url.split("?")[1]).get("site")),storefront:false,items:[]};
   // Stats
   if (path === "/api/stats") return makeStats(selectedSiteId);

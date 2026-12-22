@@ -1,8 +1,10 @@
+import { composeMessage } from "@shared/automations";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import {
+  Workflow,
   AlarmClock,
   ArrowLeft,
   ArrowUpRight,
@@ -59,6 +61,7 @@ const symbols = {
   reminder: AlarmClock,
   renew: IdCard,
   balance: Wallet,
+  available:PackageCheck,welcome:IdCard,review:MessageSquareText,sleep:Clock3,stock:ShoppingBag,machine:WashingMachine,cash:Wallet,expense:Wallet,load:Shirt,
 };
 const colors = {
   request: "blue",
@@ -71,6 +74,7 @@ const colors = {
   reminder: "red",
   renew: "purple",
   balance: "red",
+  available:"green",welcome:"blue",review:"purple",sleep:"amber",stock:"amber",machine:"blue",cash:"green",expense:"red",load:"amber",
 };
 const stamp = (s: string) =>
   s.length === 10
@@ -87,7 +91,7 @@ function Identity({ item }: { item: AgencyAlert }) {
   );
 }
 
-function Preview({ item, site, t }: { item: AgencyAlert; site: number; t: Text }) {
+export function Preview({ item, site, t }: { item: AgencyAlert; site: number; t: Text }) {
   const { user, currentSite, canContactCustomers, canWrite, canAccess } = useAuth();
   const enabled =
     !!item.reason &&
@@ -118,7 +122,7 @@ function Preview({ item, site, t }: { item: AgencyAlert; site: number; t: Text }
     !item.reason ||
     !orderWhatsAppPhone(c.phone) ||
     priority?.later ||
-    (item.reason !== "follow" && !priority?.kinds.includes(item.reason))
+    (!item.automation?.fields && item.reason !== "follow" && !priority?.kinds.includes(item.reason))
   )
     return (
       <p role="alert">
@@ -128,7 +132,7 @@ function Preview({ item, site, t }: { item: AgencyAlert; site: number; t: Text }
         )}
       </p>
     );
-  const text = messageFor(c, item.reason, t, (n) => price(n, symbol, t("fr", "en") === "fr"));
+  const text = item.automation?.template&&item.automation.fields ? composeMessage(item.automation.template,item.automation.fields,n=>price(n,symbol,t("fr","en")==="fr")) : messageFor(c, item.reason, t, (n) => price(n, symbol, t("fr", "en") === "fr"));
   return (
     <>
       <section className="xn-message">
@@ -144,7 +148,7 @@ function Preview({ item, site, t }: { item: AgencyAlert; site: number; t: Text }
         )}
       </small>
       <Button asChild>
-        <Link href={item.href + "?via=whatsapp&reason=" + item.reason}>
+        <Link href={item.href + "?via=whatsapp&reason=" + item.reason + (item.automation ? "&auto="+encodeURIComponent(item.key):"")}>
           <MessageCircle />
           {t("Vérifier le message", "Review message")}
         </Link>
@@ -273,6 +277,7 @@ function Centre({ site, name, id, roleKey }: { site: number; name: string; id: s
       );
     } finally {
       await qc.invalidateQueries({ queryKey: ["/api/notifications"] });
+      void qc.invalidateQueries({queryKey:["/api/automations"]});
       setBusy(false);
     }
   }
@@ -294,6 +299,7 @@ function Centre({ site, name, id, roleKey }: { site: number; name: string; id: s
     }
   }, [query.dataUpdatedAt, query.isError, busy]);
   const source = (a: AgencyAlert) =>
+    !a.reason && !a.href.startsWith("/orders/") && a.kind!=="request" && a.kind!=="quote" ? t("Ouvrir le module","Open module") :
     a.reason
       ? t("Fiche client", "Customer profile")
       : a.kind === "request" || a.kind === "quote"
@@ -311,6 +317,7 @@ function Centre({ site, name, id, roleKey }: { site: number; name: string; id: s
           </small>
         </div>
         <div className="xn-line">
+          <Button asChild variant="outline" size="icon"><Link href="/automations" aria-label={t("Automatisations","Automations")}><Workflow /></Link></Button>
           <Button
             variant="outline"
             size="icon"
@@ -444,7 +451,8 @@ function Centre({ site, name, id, roleKey }: { site: number; name: string; id: s
                     ? t("Relance client", "Customer follow-up")
                     : t("Alerte interne", "Internal alert")}
                 </em>
-                <h2>{l[item.kind]}</h2>
+                <h2>{item.automation?.name || l[item.kind]}</h2>
+                {item.automation?.mode==="manual" && <small>{t("Tâche à effectuer manuellement","Manual task")}</small>}
                 <div className="xn-context">
                   <Identity item={item} />
                   {item.kind === "cancel" && (

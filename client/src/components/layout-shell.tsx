@@ -14,7 +14,7 @@ import { isDemoMode, exitDemoMode } from "@/lib/demo-mode";
 import { useCurrency, type Currency } from "@/hooks/use-currency";
 import { CURRENCIES, currencyName } from "@/lib/currency-registry";
 import {
-  Bell, LayoutDashboard, ShoppingBag, Users, Menu, LogOut, Shirt, Receipt, House, Store, Search, RotateCcw, MessageCircle, Wallet, FileText, Pencil, LayoutGrid,
+  Bell, Workflow, LayoutDashboard, ShoppingBag, Users, Menu, LogOut, Shirt, Receipt, House, Store, Search, RotateCcw, MessageCircle, Wallet, FileText, Pencil, LayoutGrid,
   PackageCheck, UserPlus, Globe, Banknote, CreditCard, BarChart3, Check, Cog, UserCheck, TrendingUp,
   Settings, Building2, ChevronDown, MoreHorizontal, ChevronRight, ArrowLeft,
   ListChecks, CircleHelp, Download, Boxes, Handshake, GraduationCap,
@@ -56,6 +56,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: ShoppingBag, labelKey: "orders", href: "/orders", page: "orders" },
       { icon: Bell, labelKey: "notification_centre", href: "/notifications", page: "notifications" },
+      { icon: Workflow, labelKey: "nav_automations", href: "/automations", page: "automations" },
       { icon: LayoutGrid, labelKey: "workshop", href: "/atelier", page: "workshop" },
       { icon: Store, labelKey: "Boutique WhatsApp", href: "/boutique", page: "storefront" },
       { icon: Cog, labelKey: "machines", href: "/machines", page: "machines" },
@@ -413,6 +414,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/atelier": "workshop",
   "/pilotage": "pilotage",
   "/customers": "customers",
+  "/automations": "nav_automations",
   "/notifications": "notification_centre",
   "/customer-follow-ups": "customer_follow_up",
   "/services": "services",

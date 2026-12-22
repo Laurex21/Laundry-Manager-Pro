@@ -28,6 +28,7 @@ export function ContactCentre({
   t,
   symbol,
   initialReason,
+  prepared,
   back,
   record,
   reload,
@@ -39,6 +40,7 @@ export function ContactCentre({
   t: Text;
   symbol: string;
   initialReason: string | null;
+  prepared?:string;
   back: () => void;
   record: () => void;
   reload: () => Promise<FollowUpDetail | undefined>;
@@ -50,7 +52,12 @@ export function ContactCentre({
     mot = labels(t),
     { openWhatsApp } = useWhatsAppLauncher();
   const kinds: Reason[] = [...classify(c, now).kinds, "follow"];
-  const template = (reason: Reason) => messageFor(c, reason, t, (v) => price(v, symbol, fr));
+  // A custom threshold can be earlier than the default CRM classification.
+  if (prepared && (initialReason === "ready" || initialReason === "balance" || initialReason === "renew")
+      && !kinds.includes(initialReason)) kinds.unshift(initialReason);
+  const template = (reason: Reason) => prepared && reason === initialReason
+    ? prepared
+    : messageFor(c, reason, t, (v) => price(v, symbol, fr));
   const [reason, setReason] = useState<Reason>(() => kinds.find((k) => k === initialReason) ?? kinds[0]);
   const [draft, setDraft] = useState(() => template(reason));
   const [source, setSource] = useState(() => template(reason));

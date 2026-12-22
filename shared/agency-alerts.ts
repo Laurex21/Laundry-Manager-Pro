@@ -9,12 +9,28 @@ export const alertKinds = [
   "ready",
   "balance",
   "renew",
+  "available",
+  "welcome",
+  "review",
+  "sleep",
+  "stock",
+  "machine",
+  "cash",
+  "expense",
+  "load",
 ] as const;
 export type AlertKind = (typeof alertKinds)[number];
 export type AlertReason = "ready" | "balance" | "renew" | "follow";
 export interface AgencyAlert {
   kind: AlertKind;
   key: string;
+  automation?: {
+    name: string;
+    mode: import("./automations").Rule["mode"];
+    template?: string;
+    fields?: import("./automations").DraftFields;
+  };
+  triggeredAt?: string;
   reference: string;
   legacyOrderNumber?: number;
   href: string;

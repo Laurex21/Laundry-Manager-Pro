@@ -2,6 +2,7 @@ import { MachineUnavailable } from "./lib/machine-availability";
 import { assignmentSchema, checkAllSchema } from "@shared/workshop";
 import { assignOrders, AssignmentConflict, cycleCandidates, validLoad, workshopRows } from "./lib/workshop";
 import { pageFilters, readOrderPage } from "./lib/order-page";
+import { readPolicy, saveRule, operationalRule, extraAlerts, recordRuns, automationPage } from "./lib/automation-rules";
 import {allowedKinds, applyAction, clientAlerts, operationalAlerts, notificationRights, withActions} from "./lib/notification-centre";
 import { readAgencyAlerts, shopAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
@@ -714,12 +715,27 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!rights.orders && !rights.follow) return res.sendStatus(403);
     const scope = {site,org:Number(req.organisationId),zone:reportingTimeZone(req),rights,now:new Date()};
     const storefront = process.env.XPRESSPRO_STOREFRONT_ENABLED === "true" && rights.manage;
-    const [shop,work,contacts] = await Promise.all([
+    const automationView=req.route.path==="/api/automations";
+    if (automationView && !active) return res.sendStatus(403);
+    if (automationView) scope.zone=await financialZone(req,[site]);
+    const policy=await readPolicy(pool,scope,storefront);
+    if(automationView && req.method==="PUT"){
+      const status=await saveRule(pool,scope,policy,req.userId,req.body);
+      return res.sendStatus(status);
+    }
+    scope.zone=policy.zone;
+    const [shop,work,contacts,extra] = await Promise.all([
       shopAlerts(db,site,scope.org,storefront), operationalAlerts(pool,scope,cancellationActors),
-      clientAlerts(pool,scope),
+      clientAlerts(pool,scope,policy),extraAlerts(pool,scope,policy)
     ]);
-    const items = [...work,...contacts,...shop.map(item=>({...item,canManage:rights.manage}))];
-    const feed = await withActions(pool,{siteId:site,storefront,items,allowedKinds:allowedKinds(rights,storefront)});
+    const operations=[...work,...shop.map(item=>({...item,canManage:rights.manage}))].filter(a=>operationalRule(a,scope,policy));
+    const items=[...operations,...contacts,...extra.items];
+    const feed = await withActions(pool,{siteId:site,storefront,items,allowedKinds:Array.from(new Set([...allowedKinds(rights,storefront),...policy.allowed.filter(k=>policy.rules[k]?.active)]))});
+    if(req.method==="GET"&&active&&!policy.missing){
+      try{await recordRuns(pool,scope,policy,feed.items,extra.failures)}
+      catch(e){ console.error("[automations] journal unavailable",(e as any).code);policy.missing=true;policy.canEdit=false }
+    }
+    if(automationView)return res.json(await automationPage(pool,scope,policy,feed.items,extra.failures));
     if (req.method === "POST") {
       if (feed.unavailable) return res.sendStatus(503);
       const code = await applyAction(pool,site,req.userId,feed.items,req.body,scope.now);
@@ -727,6 +743,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     return res.json(feed);
   };
+  app.get("/api/automations",isAuthenticated,notifications);
+  app.put("/api/automations",isAuthenticated,notifications);
   app.get("/api/notifications",isAuthenticated,notifications);
   app.post("/api/notifications",isAuthenticated,notifications);
 
