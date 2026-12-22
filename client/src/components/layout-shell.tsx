@@ -55,6 +55,7 @@ const NAV_GROUPS: NavGroup[] = [
     color: "bg-blue-100 text-blue-700",
     items: [
       { icon: ShoppingBag, labelKey: "orders", href: "/orders", page: "orders" },
+      { icon: LayoutGrid, labelKey: "workshop", href: "/atelier", page: "workshop" },
       { icon: Store, labelKey: "Boutique WhatsApp", href: "/boutique", page: "storefront" },
       { icon: Cog, labelKey: "machines", href: "/machines", page: "machines" },
       { icon: RotateCcw, labelKey: "quality_operations", href: "/pilotage?view=quality", page: "qualityOperations" },
@@ -119,6 +120,7 @@ function useWorkspace() {
   const ambassador = useAmbassador();
   function permitted({ page }: NavItem) {
     if (user?.saasSuspended || user?.agencyAccessRevoked) return false;
+    if (page === "workshop") return canAccess("orders") && !isDemoMode();
     if (page === "ambassador") return userRole !== "custom" && ambassador.enabled;
     if (page === "training") return userRole !== "custom" || canAccess(page);
     if (page === "treasury")
@@ -407,6 +409,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/": "dashboard",
   "/tools": "nav_tools",
   "/orders": "orders",
+  "/atelier": "workshop",
   "/pilotage": "pilotage",
   "/customers": "customers",
   "/customer-follow-ups": "customer_follow_up",
@@ -428,7 +431,7 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 const ROOT_APP_ROUTES = new Set([
-  "/", "/dashboard", "/tools", "/orders", "/pilotage", "/customers", "/services",
+  "/", "/dashboard", "/tools", "/atelier", "/orders", "/pilotage", "/customers", "/services",
   "/expenses", "/inventory", "/payments", "/machines", "/employees", "/analytics",
   "/subscriptions", "/membership-plans", "/settings", "/ambassador",
 ]);

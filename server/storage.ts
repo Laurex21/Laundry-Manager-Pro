@@ -1,3 +1,6 @@
+import { checkMachineUsage, MachineUnavailable } from "./lib/machine-availability";
+import { compatibleMachine } from "@shared/workshop";
+type StageUsage = { machineId: number; weightProcessed: string; cycleDurationMinutes: number };
 import { siteOrderRanks } from "./lib/site-order-numbers";
 import { financialRange } from "./lib/financial-range";
 import { decisionRange } from "./lib/decision-support";
@@ -89,7 +92,7 @@ export interface IStorage {
   getOrders(): Promise<any[]>;
   getOrder(id: number): Promise<OrderWithDetails | undefined>;
   createOrder(order: InsertOrder, items: { serviceId: number; quantity: string | number }[], garments?: { itemName: string; quantity: number; color?: string | null; textileReserve?: string | null }[], records?: OrderCreationRecords): Promise<Order & {orderNumber: string; legacyOrderNumber?: number}>;
-  updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null): Promise<Order | undefined>;
+  updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null, usage?: StageUsage): Promise<Order | undefined>;
   getOrderStatusHistory(orderId: number): Promise<OrderStatusHistoryEntry[]>;
   
   createPayment(payment: InsertPayment): Promise<Payment>;
@@ -401,11 +404,26 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null): Promise<Order | undefined> {
+  async updateOrderStatus(id: number, status: string, paymentStatus?: string, changedBy?: string | null, usage?: StageUsage): Promise<Order | undefined> {
     if (isCancellationStatus(status)) return undefined;
     return db.transaction(async (tx) => {
+      const machine = usage ? (await tx.select().from(machines).where(eq(machines.id,usage.machineId)).for("update"))[0] : null;
       const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
       if (!order || isCancellationStatus(order.status)) return undefined;
+      const busy = await tx.execute(sql`SELECT 1 FROM production_cycles c
+        JOIN production_cycle_orders l ON l.cycle_id=c.id
+        WHERE c.status IN ('preparing','running') AND l.order_id=${id} LIMIT 1`);
+      if (busy.rows.length && status !== order.status) throw new GarmentVerificationError("Cycle en cours. Terminez le cycle ou retirez la commande du lot.");
+      if (usage) {
+        if (!machine || machine.siteId !== order.siteId || !machine.siteId ||
+            !compatibleMachine(status,machine.type) || order.status===status) {
+          throw new MachineUnavailable("Machine incompatible avec cette étape.");
+        }
+        await checkMachineUsage(tx,machine,usage.weightProcessed,usage.cycleDurationMinutes);
+        await tx.insert(machineUsage).values({...usage,orderId:id,siteId:machine.siteId});
+        await tx.update(machines).set({cycleCount:sql`${machines.cycleCount} + 1`,
+          totalKgProcessed:sql`${machines.totalKgProcessed} + ${usage.weightProcessed}`}).where(eq(machines.id,machine.id));
+      }
       if (status === "delivered") {
         if (order.status === "delivered") return order;
         if (order.requiresGarmentVerification) {
@@ -1126,10 +1144,18 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateMachine(id: number, siteId: number, data: Partial<InsertMachine>): Promise<Machine | undefined> {
-    const [updated] = await db.update(machines).set(data)
-      .where(and(eq(machines.id, id), eq(machines.siteId, siteId)))
-      .returning();
-    return updated;
+    return db.transaction(async tx=>{
+      const [current] = await tx.select().from(machines).where(and(eq(machines.id, id), eq(machines.siteId, siteId))).for("update");
+      if (!current) return undefined;
+      if ((data.status && data.status!==current.status) || (data.type && data.type!==current.type) ||
+          (data.capacityKg !== undefined && Number(data.capacityKg)!==Number(current.capacityKg))) {
+        const reserved = await tx.execute(sql`SELECT 1 FROM production_cycles WHERE machine_id=${id}
+          AND status IN ('preparing','running') LIMIT 1`);
+        if (reserved.rows.length) throw new GarmentVerificationError("Terminez ou annulez le cycle avant de modifier cette machine.");
+      }
+      const [updated] = await tx.update(machines).set(data).where(and(eq(machines.id, id), eq(machines.siteId, siteId))).returning();
+      return updated;
+    });
   }
 
   async deleteMachine(id: number): Promise<boolean> {
@@ -1139,6 +1165,9 @@ export class DatabaseStorage implements IStorage {
 
   async createMachineUsage(data: InsertMachineUsage): Promise<any> {
     return await db.transaction(async (tx) => {
+      const [machine] = await tx.select().from(machines).where(eq(machines.id,data.machineId)).for("update");
+      if (!machine || machine.siteId!==data.siteId) throw new MachineUnavailable("Machine indisponible.");
+      await checkMachineUsage(tx,machine,data.weightProcessed ?? "0",data.cycleDurationMinutes ?? 0);
       const [usage] = await tx.insert(machineUsage).values(data).returning();
       await tx.update(machines).set({
         cycleCount: sql`${machines.cycleCount} + 1`,

@@ -1,3 +1,6 @@
+import { MachineUnavailable } from "./lib/machine-availability";
+import { assignmentSchema } from "@shared/workshop";
+import { assignOrders, AssignmentConflict, cycleCandidates, validLoad, workshopRows } from "./lib/workshop";
 import { pageFilters, readOrderPage } from "./lib/order-page";
 import { readAgencyAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
@@ -670,6 +673,33 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(await cancellationActors(pending,siteIds));
   });
 
+  app.get("/api/workshop", isAuthenticated, async (req: any, res) => {
+    const site = resolveWriteSiteId(req);
+    if (!site || site !== Number(req.query.site) || !scopedSites(req).includes(site)) return res.sendStatus(403);
+    const role = await effectiveSiteRole(req, site);
+    if (!role || !["owner","manager","operator","custom"].includes(role)) return res.sendStatus(403);
+    const team = !req.customTeamSite && (!req.saas || hasSaasFeature(req.saas.plan, "team"));
+    const canAssign = team && managementSites(req).includes(site) && (!req.saas || req.saas.activeSiteIds.includes(site));
+    const board = await workshopRows(pool, site, req.session.userId, team, canAssign);
+    res.set("Cache-Control", "private, no-store").json(board);
+  });
+
+  app.post("/api/workshop/assignments", isAuthenticated, async (req: any, res) => {
+    const parsed = assignmentSchema.safeParse(req.body);
+    if (!parsed.success) return res.sendStatus(400);
+    const site = resolveWriteSiteId(req);
+    if (!site || site !== parsed.data.siteId || req.customTeamSite || !managementSites(req).includes(site)
+        || (req.saas && (!req.saas.activeSiteIds.includes(site) || !hasSaasFeature(req.saas.plan,"team")))) {
+      return res.sendStatus(403);
+    }
+    try {
+      res.json(await assignOrders(pool, req.session.userId, parsed.data));
+    } catch (error) {
+      if (error instanceof AssignmentConflict) return res.status(409).json({code:"ASSIGNMENT_CHANGED"});
+      throw error;
+    }
+  });
+
   app.get("/api/orders/agency-alerts", isAuthenticated, async (req: any, res) => {
     res.setHeader("Cache-Control", "private, no-store");
     const siteId = resolveWriteSiteId(req);
@@ -818,7 +848,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       });
       res.status(201).json(order);
     } catch (err) {
-      if (err instanceof IntakeError) return res.status(409).json({message:err.message});
+      if (err instanceof IntakeError || err instanceof MachineUnavailable) return res.status(409).json({message:err.message});
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.issues[0].message, field: err.issues[0].path.join('.') });
       throw err;
     }
@@ -949,8 +979,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!(await canAccessOrder(req, Number(req.params.id)))) return res.status(403).json({ message: "Forbidden" });
     let updated;
     try {
-      updated = await storage.updateOrderStatus(Number(req.params.id), input.status, input.paymentStatus, userId);
+      if (input.machineId) {
+        const machine = await storage.getMachine(input.machineId);
+        const ctx = req as any;
+        if (!machine?.siteId || !scopedSites(req).includes(machine.siteId)
+          || (!managementSites(req).includes(machine.siteId) && !permits(ctx.teamProfile,"machines",true))
+          || (ctx.saas && !hasSaasFeature(ctx.saas.plan,"machines"))) return res.sendStatus(403);
+      }
+      updated = await storage.updateOrderStatus(Number(req.params.id), input.status, input.paymentStatus, userId,
+        input.machineId ? {machineId:input.machineId, weightProcessed:String(input.weightProcessed || "0"),
+          cycleDurationMinutes:input.cycleDurationMinutes || 0} : undefined);
     } catch (error) {
+      if (error instanceof MachineUnavailable) return res.status(409).json({message:error.message});
       if (error instanceof GarmentVerificationError) return res.status(error.statusCode).json({ message: error.message });
       throw error;
     }
@@ -965,18 +1005,6 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         weightKg: input.weightProcessed ?? null,
         metadata: { status: input.status, paymentStatus: input.paymentStatus },
       });
-      if (input.machineId && ["washing", "drying", "ironing"].includes(input.status)) {
-        const machine = await storage.getMachine(input.machineId);
-        if (machine?.siteId === updated.siteId) {
-          await storage.createMachineUsage({
-            machineId: input.machineId,
-            orderId: updated.id,
-            siteId: updated.siteId,
-            weightProcessed: input.weightProcessed || "0",
-            cycleDurationMinutes: input.cycleDurationMinutes || 0,
-          } as any);
-        }
-      }
       if (input.status === "delivered") {
         const site = await storage.getSite(updated.siteId);
         if (site) {
@@ -1525,7 +1553,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get("/api/machines", isAuthenticated, async (req: any, res) => {
     const machines = await storage.getMachines(scopedSites(req), (req.session as any).userId);
-    res.json(machines);
+    const {rows} = await pool.query(
+      "SELECT machine_id FROM production_cycles WHERE machine_id=ANY($1::int[]) AND status IN ('preparing','running')",
+      [machines.map(m=>m.id)]
+    );
+    const reserved = new Set(rows.map(row=>row.machine_id));
+    res.json(machines.map(m=>({...m,cycleReserved:reserved.has(m.id)})));
   });
 
   const MACHINE_NUMERIC = ["capacityKg", "utilizationRate", "cycleCount", "totalKgProcessed", "maintenanceIntervalHours", "maintenanceCost"];
@@ -1570,7 +1603,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     body = sanitizeDates(body, MACHINE_DATES);
     const parsed = machinePatchSchema.safeParse(body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid machine data" });
-    const updated = await storage.updateMachine(Number(req.params.id), machine.siteId, parsed.data);
+    let updated;
+    try {
+      updated = await storage.updateMachine(Number(req.params.id), machine.siteId, parsed.data);
+    } catch (error) {
+      if (error instanceof GarmentVerificationError) return res.status(error.statusCode).json({message:error.message});
+      throw error;
+    }
     if (!updated) return res.status(404).json({ message: "Machine not found" });
     res.json(updated);
   });
@@ -1587,6 +1626,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!(await canAccessMachine(req, machineId))) return res.status(403).json({ message: "Forbidden" });
     const machine = await storage.getMachine(machineId);
     if (!machine?.siteId) return res.status(404).json({ message: "Machine not found" });
+    if (!managementSites(req).includes(machine.siteId)) return res.sendStatus(403);
+    if (machine.status!=="active") return res.sendStatus(409);
     const parsed = machineUsageSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid machine usage data" });
     const body = parsed.data;
@@ -1597,15 +1638,26 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         return res.status(400).json({ message: "Order must belong to the machine's site" });
       }
     }
-    const usage = await storage.createMachineUsage({
-      machineId,
-      orderId,
-      siteId: machine.siteId,
-      usageDate: body.usageDate ?? new Date(),
-      weightProcessed: String(body.weightProcessed),
-      cycleDurationMinutes: body.cycleDurationMinutes,
-    } as any);
-    res.status(201).json(usage);
+    try {
+      const usage = await storage.createMachineUsage({
+        machineId,
+        orderId,
+        siteId: machine.siteId,
+        usageDate: body.usageDate ?? new Date(),
+        weightProcessed: String(body.weightProcessed),
+        cycleDurationMinutes: body.cycleDurationMinutes,
+      } as any);
+      res.status(201).json(usage);
+    } catch(error) {
+      if(error instanceof MachineUnavailable) return res.status(409).json({message:error.message});
+      throw error;
+    }
+  });
+
+  app.get("/api/production-cycles/candidates", isAuthenticated, async (req: any, res) => {
+    const sites = managementSites(req);
+    if (!sites.length || req.customTeamSite) return res.sendStatus(403);
+    res.set("Cache-Control","private, no-store").json(await cycleCandidates(pool, sites));
   });
 
   app.get("/api/production-cycles", isAuthenticated, async (req: any, res) => {
@@ -1643,12 +1695,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.post("/api/production-cycles", isAuthenticated, async (req: any, res) => {
     const machineId = Number(req.body.machineId);
-    const stage = z.enum(["washing", "drying"]).parse(req.body.stage);
+    const stage = req.body.stage;
+    if (stage !== "washing" && stage !== "drying") return res.sendStatus(400);
     const plannedDurationMinutes = Math.max(0, Number(req.body.plannedDurationMinutes || 0));
     if (!(await canAccessMachine(req, machineId))) return res.status(403).json({ message: "Forbidden" });
     const machine = await storage.getMachine(machineId);
-    if (!machine?.siteId || Number(machine.capacityKg) <= 0) {
-      return res.status(400).json({ message: "Machine capacity must be greater than zero" });
+    if (!machine?.siteId || !managementSites(req).includes(machine.siteId)) return res.sendStatus(403);
+    if (!Number.isInteger(plannedDurationMinutes) || plannedDurationMinutes > 100000) return res.sendStatus(400);
+    if (machine.status !== "active" || !(Number(machine.capacityKg) > 0)) {
+      return res.status(400).json({ message: "Machine must be active with capacity greater than zero" });
     }
     if ((stage === "washing" && machine.type !== "washer") || (stage === "drying" && machine.type !== "dryer")) {
       return res.status(400).json({ message: "Machine type does not match the production stage" });
@@ -1657,10 +1712,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const result = await pool.query(
         `INSERT INTO production_cycles
           (machine_id, site_id, stage, status, capacity_kg, planned_duration_minutes)
-         VALUES ($1, $2, $3, 'preparing', $4, $5)
-         RETURNING id`,
-        [machineId, machine.siteId, stage, machine.capacityKg, plannedDurationMinutes],
+         SELECT id, site_id, $3, 'preparing', capacity_kg, $5 FROM machines
+         WHERE id=$1 AND site_id=$2 AND status='active' AND capacity_kg=$4 AND type=$6
+         FOR UPDATE RETURNING id`,
+        [machineId, machine.siteId, stage, machine.capacityKg, plannedDurationMinutes, machine.type],
       );
+      if (!result.rowCount) return res.sendStatus(409);
       res.status(201).json({ id: result.rows[0].id });
     } catch (error: any) {
       if (error?.code === "23505") return res.status(409).json({ message: "This machine already has an active cycle" });
@@ -1672,7 +1729,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const cycleId = Number(req.params.id);
     const orderId = Number(req.body.orderId);
     const weightKg = Number(req.body.weightKg);
-    if (!Number.isInteger(orderId) || !Number.isFinite(weightKg) || weightKg <= 0) {
+    if (!Number.isInteger(orderId) || !Number.isFinite(weightKg) || weightKg <= 0 || Math.abs(weightKg*100-Math.round(weightKg*100)) > 1e-7) {
       return res.status(400).json({ message: "A valid order and positive weight are required" });
     }
     const client = await pool.connect();
@@ -1682,13 +1739,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       // into different active machine loads at the same time.
       await client.query("SELECT pg_advisory_xact_lock($1)", [orderId]);
       const cycleResult = await client.query(
-        `SELECT pc.*, m.capacity_kg
+        `SELECT pc.*, m.capacity_kg AS live_capacity, m.type machine_type, m.status machine_status, m.site_id machine_site
          FROM production_cycles pc JOIN machines m ON m.id = pc.machine_id
          WHERE pc.id = $1 FOR UPDATE`,
         [cycleId],
       );
       const cycle = cycleResult.rows[0];
-      if (!cycle || !scopedSites(req).includes(Number(cycle.site_id))) {
+      if (!cycle || !managementSites(req).includes(Number(cycle.site_id))) {
         await client.query("ROLLBACK");
         return res.status(404).json({ message: "Cycle not found" });
       }
@@ -1696,13 +1753,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         await client.query("ROLLBACK");
         return res.status(409).json({ message: "Orders can only be added while a cycle is being prepared" });
       }
-      const orderResult = await client.query(
-        `SELECT id, site_id, status FROM orders WHERE id = $1 FOR UPDATE`,
-        [orderId],
-      );
-      const order = orderResult.rows[0];
-      const allowedStatuses = cycle.stage === "washing" ? ["received", "stain_treatment"] : ["washing"];
-      if (!order || Number(order.site_id) !== Number(cycle.site_id) || !allowedStatuses.includes(order.status)) {
+      if (!await validLoad(client, cycle, orderId)) {
         await client.query("ROLLBACK");
         return res.status(400).json({ message: "Order is not eligible for this cycle" });
       }
@@ -1723,7 +1774,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         [cycleId, orderId],
       );
       const nextWeight = Number(cycle.total_weight_kg) - Number(existingWeight.rows[0]?.weight || 0) + weightKg;
-      if (nextWeight > Number(cycle.capacity_kg)) {
+      if (Math.round(nextWeight*100) > Math.round(Number(cycle.capacity_kg)*100)) {
         await client.query("ROLLBACK");
         return res.status(400).json({ message: "Machine capacity would be exceeded" });
       }
@@ -1759,7 +1810,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         `SELECT id FROM production_cycles
          WHERE id = $1 AND site_id = ANY($2::int[]) AND status = 'preparing'
          FOR UPDATE`,
-        [cycleId, scopedSites(req)],
+        [cycleId, managementSites(req)],
       );
       if (!cycle.rowCount) {
         await client.query("ROLLBACK");
@@ -1796,7 +1847,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       `DELETE FROM production_cycles
        WHERE id = $1 AND site_id = ANY($2::int[]) AND status = 'preparing'
        RETURNING id`,
-      [cycleId, scopedSites(req)],
+      [cycleId, managementSites(req)],
     );
     if (!result.rowCount) return res.status(409).json({ message: "Only a cycle in preparation can be cancelled" });
     res.json({ success: true });
@@ -1809,21 +1860,23 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       await client.query("BEGIN");
       const cycleResult = await client.query(
-        `SELECT * FROM production_cycles WHERE id = $1 FOR UPDATE`,
+        `SELECT pc.*, m.capacity_kg AS live_capacity, m.type machine_type, m.status machine_status, m.site_id machine_site
+         FROM production_cycles pc JOIN machines m ON m.id = pc.machine_id
+         WHERE pc.id = $1 FOR UPDATE`,
         [cycleId],
       );
       const cycle = cycleResult.rows[0];
-      if (!cycle || !scopedSites(req).includes(Number(cycle.site_id))) {
+      if (!cycle || !managementSites(req).includes(Number(cycle.site_id))) {
         await client.query("ROLLBACK");
         return res.status(404).json({ message: "Cycle not found" });
       }
-      if (cycle.status !== "preparing" || Number(cycle.total_weight_kg) <= 0) {
+      if (cycle.status !== "preparing" || Number(cycle.total_weight_kg) <= 0 || !await validLoad(client, cycle)) {
         await client.query("ROLLBACK");
         return res.status(409).json({ message: "A prepared cycle needs at least one order before starting" });
       }
       await client.query(
-        `UPDATE production_cycles SET status = 'running', started_at = NOW(), started_by = $2 WHERE id = $1`,
-        [cycleId, userId],
+        `UPDATE production_cycles SET status = 'running', started_at = NOW(), started_by = $2, capacity_kg = $3 WHERE id = $1`,
+        [cycleId, userId, cycle.capacity_kg],
       );
       await client.query(
         `UPDATE orders SET status = $2, updated_at = NOW()
@@ -1833,7 +1886,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       );
       await client.query(
         `INSERT INTO order_status_history (order_id, status, changed_by, notes)
-         SELECT pco.order_id, $2, $3, 'Production cycle #' || $1
+         SELECT pco.order_id, $2, $3, 'Production cycle #' || $1::int::text
          FROM production_cycle_orders pco
          INNER JOIN orders o ON o.id = pco.order_id AND o.site_id = $4
          WHERE pco.cycle_id = $1 AND o.status = $2`,
@@ -1859,7 +1912,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         [cycleId],
       );
       const cycle = cycleResult.rows[0];
-      if (!cycle || !scopedSites(req).includes(Number(cycle.site_id))) {
+      if (!cycle || !managementSites(req).includes(Number(cycle.site_id))) {
         await client.query("ROLLBACK");
         return res.status(404).json({ message: "Cycle not found" });
       }
@@ -1900,7 +1953,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       );
       await client.query(
         `INSERT INTO order_status_history (order_id, status, changed_by, notes)
-         SELECT pco.order_id, $2, pc.started_by, 'Completed production cycle #' || $1
+         SELECT pco.order_id, $2, pc.started_by, 'Completed production cycle #' || $1::int::text
          FROM production_cycle_orders pco
          INNER JOIN production_cycles pc ON pc.id = pco.cycle_id
          INNER JOIN orders o ON o.id = pco.order_id AND o.site_id = $3

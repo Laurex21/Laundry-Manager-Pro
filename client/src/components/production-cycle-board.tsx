@@ -4,7 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, AlertTriangle, ArrowRight, Clock3, Play, Plus, Square, Trash2, WashingMachine, XCircle } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import { useOrders } from "@/hooks/use-orders";
+import { useOrderLabels } from "@/components/order-workspace";
+import { acceptsLoad } from "@shared/workshop";
+import { api } from "@shared/routes";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +36,8 @@ type CycleOrder = {
   status: string;
 };
 
-type ProductionCycle = {
+export type ProductionCycle = {
+  siteId: number;
   id: number;
   machineId: number;
   machineName: string;
@@ -47,18 +50,24 @@ type ProductionCycle = {
   orders: CycleOrder[];
 };
 
-export function ProductionCycleBoard() {
+export function ProductionCycleBoard({ focusCycleId, onFocusChange }: { focusCycleId?: number; onFocusChange?: (id:number|null)=>void } = {}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [stage, setStage] = useState<"washing" | "drying">("washing");
   const [machineId, setMachineId] = useState("");
   const [duration, setDuration] = useState("45");
-  const { data: machines = [] } = useQuery<Machine[]>({ queryKey: ["/api/machines"] });
-  const { data: cycles = [], isError } = useQuery<ProductionCycle[]>({ queryKey: ["/api/production-cycles"] });
-  const { data: orders = [] } = useOrders();
+  const { data: machines = [] } = useQuery<Machine[]>({ queryKey: ["/api/machines"], refetchOnMount: "always" });
+  const { data: cycles = [], isError } = useQuery<ProductionCycle[]>({ queryKey: ["/api/production-cycles"], refetchInterval: 30000, refetchOnMount: "always" });
+  const { data: orders = [], isError: candidateError } = useQuery<any[]>({
+    queryKey: ["/api/production-cycles/candidates"], enabled: cycles.some(c=>c.status==="preparing"), refetchOnMount: "always", refetchInterval: 30000
+  });
 
   const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/production-cycles/candidates"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/workshop"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/reception"] });
+    queryClient.invalidateQueries({ queryKey: [api.orders.get.path] });
     queryClient.invalidateQueries({ queryKey: ["/api/production-cycles"] });
     queryClient.invalidateQueries({ queryKey: ["/api/machines"] });
     queryClient.invalidateQueries({ queryKey: ["/api/orders"] });
@@ -71,16 +80,18 @@ export function ProductionCycleBoard() {
       stage,
       plannedDurationMinutes: Number(duration),
     }),
-    onSuccess: () => {
+    onSuccess: async (response) => {
       refresh();
+      if(onFocusChange) onFocusChange((await response.json()).id);
       setMachineId("");
       toast({ title: t("cycle_created") });
     },
     onError: (error: Error) => toast({ title: t("error"), description: error.message, variant: "destructive" }),
   });
 
+  const displayed = focusCycleId ? cycles.filter(c=>c.id===focusCycleId) : cycles;
   const eligibleMachines = machines.filter((machine) =>
-    machine.status === "active" && machine.type === (stage === "washing" ? "washer" : "dryer"),
+    machine.status === "active" && Number(machine.capacityKg)>0 && !cycles.some(c=>c.machineId===machine.id) && machine.type === (stage === "washing" ? "washer" : "dryer"),
   );
 
   return (
@@ -90,7 +101,7 @@ export function ProductionCycleBoard() {
         <p className="mt-1 text-sm text-muted-foreground">{t("production_cycles_help")}</p>
       </div>
 
-      <Card className="border-cyan-200 bg-cyan-50/40 dark:border-cyan-900 dark:bg-cyan-950/10">
+      {!focusCycleId && <Card className="border-cyan-200 bg-cyan-50/40 dark:border-cyan-900 dark:bg-cyan-950/10">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <WashingMachine className="h-4 w-4" aria-hidden="true" />
@@ -99,7 +110,7 @@ export function ProductionCycleBoard() {
         </CardHeader>
         <CardContent>
           <form
-            className="grid gap-4 md:grid-cols-[1fr_1.4fr_1fr_auto] md:items-end"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-[1fr_1.4fr_1fr_auto] lg:items-end"
             onSubmit={(event) => {
               event.preventDefault();
               if (machineId) createCycle.mutate();
@@ -130,24 +141,24 @@ export function ProductionCycleBoard() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="cycle-duration">{t("planned_duration_minutes")}</Label>
-              <Input id="cycle-duration" type="number" min="1" value={duration} onChange={(event) => setDuration(event.target.value)} />
+              <Input id="cycle-duration" type="number" required min="1" max="100000" value={duration} onChange={(event) => setDuration(event.target.value)} />
             </div>
-            <Button type="submit" className="min-h-11" disabled={!machineId || createCycle.isPending}>
+            <Button type="submit" className="min-h-11" disabled={!eligibleMachines.some(m=>String(m.id)===machineId) || createCycle.isPending}>
               <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
               {t("prepare_cycle")}
             </Button>
           </form>
         </CardContent>
-      </Card>
+      </Card>}
 
-      {isError ? (
+      {isError || (candidateError && displayed.some(c=>c.status==="preparing")) ? (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
           {t("production_cycles_migration_required")}
         </p>
-      ) : cycles.length ? (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {cycles.map((cycle) => (
-            <ProductionCycleCard key={cycle.id} cycle={cycle} orders={orders as any[]} onChanged={refresh} />
+      ) : displayed.length ? (
+        <div className={focusCycleId ? "grid min-w-0 grid-cols-1" : "grid grid-cols-1 gap-4 xl:grid-cols-2"}>
+          {displayed.map((cycle) => (
+            <ProductionCycleCard key={cycle.id} cycle={cycle} orders={orders as any[]} onChanged={refresh} onFinished={focusCycleId ? ()=>onFocusChange?.(null) : undefined} />
           ))}
         </div>
       ) : (
@@ -160,7 +171,7 @@ export function ProductionCycleBoard() {
   );
 }
 
-function ProductionCycleCard({ cycle, orders, onChanged }: { cycle: ProductionCycle; orders: any[]; onChanged: () => void }) {
+function ProductionCycleCard({ cycle, orders, onChanged, onFinished }: { onFinished?:()=>void; cycle: ProductionCycle; orders: any[]; onChanged: () => void }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [orderId, setOrderId] = useState("");
@@ -171,9 +182,10 @@ function ProductionCycleCard({ cycle, orders, onChanged }: { cycle: ProductionCy
   const percentage = capacity > 0 ? Math.min(100, (total / capacity) * 100) : 0;
   const elapsedMinutes = cycle.startedAt ? Math.max(0, Math.floor((Date.now() - new Date(cycle.startedAt).getTime()) / 60000)) : 0;
   const durationVariance = cycle.status === "running" ? elapsedMinutes - cycle.plannedDurationMinutes : 0;
-  const candidateStatuses = cycle.stage === "washing" ? ["received", "stain_treatment"] : ["washing"];
   const includedIds = new Set(cycle.orders.map((order) => order.orderId));
-  const candidates = orders.filter((order) => candidateStatuses.includes(order.status) && !includedIds.has(order.id));
+  const label=useOrderLabels();
+  const excess = Math.round((total+Number(weight))*100)>Math.round(capacity*100);
+  const candidates = orders.filter((order) => order.siteId===cycle.siteId && acceptsLoad(cycle.stage, order.status, order.waitingForDryer) && !includedIds.has(order.id));
 
   const mutation = useMutation({
     mutationFn: async ({ action, targetOrderId }: { action: "add" | "remove" | "start" | "complete" | "cancel"; targetOrderId?: number }) => {
@@ -184,6 +196,7 @@ function ProductionCycleCard({ cycle, orders, onChanged }: { cycle: ProductionCy
     },
     onSuccess: (_, variables) => {
       onChanged();
+      if (variables.action==="cancel" || variables.action==="complete") onFinished?.();
       setOrderId("");
       setWeight("");
       if (variables.action === "cancel") setCancelConfirmOpen(false);
@@ -257,7 +270,7 @@ function ProductionCycleCard({ cycle, orders, onChanged }: { cycle: ProductionCy
 
         {cycle.status === "preparing" ? (
           <>
-            <form className="grid gap-3 sm:grid-cols-[1fr_110px_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); if (orderId && weight) mutation.mutate({ action: "add" }); }}>
+            <form className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); if (orderId && weight) mutation.mutate({ action: "add" }); }}>
               <div className="space-y-2">
                 <Label htmlFor={`cycle-order-${cycle.id}`}>{t("add_order_to_cycle")}</Label>
                 <Select value={orderId} onValueChange={setOrderId}>
@@ -271,11 +284,14 @@ function ProductionCycleCard({ cycle, orders, onChanged }: { cycle: ProductionCy
                 <Label htmlFor={`cycle-weight-${cycle.id}`}>{t("weight_kg")}</Label>
                 <Input id={`cycle-weight-${cycle.id}`} type="number" min="0.01" step="0.01" value={weight} onChange={(event) => setWeight(event.target.value)} />
               </div>
-              <Button type="submit" variant="outline" className="min-h-11" disabled={!orderId || !weight || mutation.isPending}>
+              <Button type="submit" variant="outline" className="min-h-11" disabled={!candidates.some(o=>String(o.id)===orderId) || !(Number(weight)>0) || excess || mutation.isPending}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span className="sr-only">{t("add_order_to_cycle")}</span>
               </Button>
             </form>
+            {excess && <p role="alert" className="text-sm text-destructive">
+              {label("Capacité disponible","Remaining capacity","Capacidade restante")} · {Number((capacity-total).toFixed(2))} kg
+            </p>}
             <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
               <Button className="min-h-11" disabled={!cycle.orders.length || mutation.isPending} onClick={() => mutation.mutate({ action: "start" })}>
                 <Play className="mr-2 h-4 w-4" aria-hidden="true" /> {t("start_cycle")}

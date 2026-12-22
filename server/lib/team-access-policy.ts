@@ -13,6 +13,7 @@ export function teamSessionRoute(method: string, path: string) {
 }
 
 const reads: [RegExp, TeamModule][] = [
+  [/^\/api\/workshop$/, "orders"],
   [/^\/api\/(?:analytics\/dashboard|stats)$/, "dashboard"],
   [/^\/api\/analytics\/(?:kpis|decision-cockpit|advanced|credit-summary|customer-behavior|storage-occupancy|waste|production-delays|performance-score)$/, "analytics"],
   [/^\/api\/pilotage\/(?:overview|today)$/, "pilotage"],
