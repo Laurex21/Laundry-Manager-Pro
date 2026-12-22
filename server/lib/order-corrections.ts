@@ -20,6 +20,9 @@ export type ControlledOrderEditInput = {
   customerId: number;
   entryDate: Date;
   pickupDate: Date | null;
+  pickupTime?: string | null;
+  entryDayOnly?: string;
+  timeZone?: string;
   discount: string | number;
   discountPct: number;
   reason: string;
@@ -201,6 +204,11 @@ export async function editOrderControlled(
     });
     const intake: IntakeSnapshot|undefined=order.intake;
     if(intake){
+      if (input.pickupTime !== undefined || !input.pickupDate) intake.pickupTime = input.pickupTime || undefined;
+      if (input.entryDayOnly) {
+        intake.entryDayOnly = input.entryDayOnly;
+        intake.timeZone = input.timeZone;
+      }
       if(serviceIds.length!==normalizedItems.length)throw new OrderCorrectionError("Combine duplicate services");
       intake.lines=normalizedItems.map(item=>{
         const saved=intake.lines.find(l=>l.serviceId===item.serviceId);
@@ -314,7 +322,7 @@ export async function createCorrectedOrderCopy(
       ],
     );
     const newOrderId = Number(copyResult.rows[0].id);
-    if(order.intake)await client.query("UPDATE orders SET intake=$2 WHERE id=$1",[newOrderId,order.intake]);
+    if(order.intake)await client.query("UPDATE orders SET intake=$2 WHERE id=$1",[newOrderId,{...order.intake,entryDayOnly:undefined}]);
     const site = await client.query("SELECT name FROM sites WHERE id = $1", [siteId]);
     const newReference = createOrderReference(newOrderId, site.rows[0]?.name ?? "XP", new Date(copyResult.rows[0].created_at));
     await client.query("UPDATE orders SET order_reference = $2 WHERE id = $1", [newOrderId, newReference]);

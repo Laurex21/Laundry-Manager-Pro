@@ -1,3 +1,4 @@
+import { clientTimeZoneHeaders } from "@/lib/queryClient";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Printer, Eye } from "lucide-react";
@@ -20,7 +21,7 @@ async function documentFor({order,symbol,settings}:Props,width:Width){
     return requestReceipt(`/api/orders/${order.id}/subscriber-receipt?format=${width?"thermal"+width:"a4"}`, async r=>{
       if(!r.ok)throw new Error("Receipt unavailable");
       return r.text();
-    });
+    }, {headers:clientTimeZoneHeaders()});
   }
   return width?thermalDocument(order,symbol,settings,width):depositDocument(order,symbol,settings);
 }

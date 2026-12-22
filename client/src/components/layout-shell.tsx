@@ -663,6 +663,26 @@ function DemoBanner() {
   );
 }
 
+function ConnectionNotice() {
+  const {t} = useTranslation();
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && navigator.onLine === false);
+  useEffect(() => {
+    const sync = () => setOffline(navigator.onLine === false);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    sync();
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+  return offline ? (
+    <p role="status" className="bg-amber-100 px-4 py-2 text-center text-sm text-amber-950">
+      {t("connection_lost")}
+    </p>
+  ) : null;
+}
+
 export default function LayoutShell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { openWhatsApp } = useWhatsAppLauncher();
@@ -876,6 +896,7 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
           <SiteSwitcher/>
           <span className="shrink-0 text-xs text-muted-foreground">{user?.accessProfile?.title || t("role_" + userRole,userRole)}</span>
         </div>
+        <ConnectionNotice />
         {/* Demo banner */}
         <DemoBanner />
         <SaasNotice />

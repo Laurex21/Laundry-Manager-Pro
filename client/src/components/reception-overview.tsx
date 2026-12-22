@@ -65,7 +65,7 @@ function PickupRow({ row, index }: { row: Pickup; index: number }) {
     Number(row.kg) > 0 && money(row.kg)+" kg",
   ].filter(Boolean).join(" · ");
   const pickup = row.pickupDay ? new Date(row.pickupDay+"T12:00:00Z").toLocaleDateString(i18n.language,
-    { timeZone:"UTC", day:"numeric", month:"short" }) : t("desk_no_date");
+    { timeZone:"UTC", day:"numeric", month:"short" }) + (row.pickupTime ? " · "+row.pickupTime : "") : t("desk_no_date");
   return <li className={cn("flex min-h-20 items-center gap-2 px-2 py-3 min-[380px]:px-3 sm:gap-4 sm:px-5",
     index === 3 && "hidden sm:flex")}>
     <Link href={detail} className="flex min-w-0 flex-1 items-center gap-2 hover:text-primary sm:gap-3">

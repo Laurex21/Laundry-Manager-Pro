@@ -1,3 +1,5 @@
+import { searchReception } from "./reception";
+import { pageFilters, readOrderPage } from "./order-page";
 import assert from "node:assert/strict";
 import { projectTeamOrder } from "./team-access-policy";
 import { PGlite } from "@electric-sql/pglite";
@@ -183,6 +185,62 @@ try {
   await testDb.update(schema.sites).set({ name: "Renamed shop" }).where(eq(schema.sites.id, 1));
   assert.equal((await storage.getOrder(created.id))?.orderNumber, created.orderReference);
   await testDb.update(schema.sites).set({ name: "A1" }).where(eq(schema.sites.id, 1));
+
+  const page = (filters = {}, scope = [1], profile?: any) => readOrderPage(pool, scope, [1],
+    pageFilters.parse({ lateBefore: "2026-12-22T00:00:00.000Z", ...filters }), profile);
+  const byRef = await page({ q: created.orderReference });
+  assert.equal(byRef.items[0].legacyOrderNumber, created.legacyOrderNumber);
+  assert.equal(Number(byRef.items[0].paidToDate), Number(listEntry.paidToDate));
+  assert.equal(Number(byRef.items[0].serviceQuantities.kg), Number(listEntry.serviceQuantities.kg));
+  assert.ok((await page({kind:"kg"})).items.some(o => o.id === created.id));
+  const history = (await storage.getCustomerOrders(1)).find(row => row.id === created.id);
+  assert.equal(history.totalPaid, Number(listEntry.paidToDate));
+  assert.deepEqual((await page({}, [])).items, []);
+  assert.equal((await page({ q: created.orderReference }, [3])).total, 0);
+  const restrictedPage = await page({}, [1], {title:"Staff",permissions:{orders:"read"}});
+  assert.ok(restrictedPage.items.every(o => !o.customer?.phone && o.paidToDate === undefined && o.paymentsRestricted));
+  assert.equal((await page({q:"%_"})).total, 0);
+  const recent = await storage.getRecentOrders([1]);
+  assert.equal(recent.length,6);
+  assert.deepEqual(await storage.getRecentOrders([]),[]);
+  assert.ok(recent.every(o => o.siteId === 1 && !("phone" in o.customer!)));
+
+  await pg.exec(`INSERT INTO orders(site_id,customer_id,status,created_at,pickup_date,intake)
+    SELECT 2,2,'ready','2026-12-01','2026-12-05',
+      '{"member":true,"lines":[{"unit":"kg","quantity":"1.5"},{"unit":"piece","quantity":"1"}],"trips":[{"kind":"delivery"}]}'
+    FROM generate_series(1,85)`);
+  const filters = { status: "ready", kind:"mixed", member:"yes", pickupUntil:"2026-12-06T00:00:00.000Z" };
+  const first = await page(filters, [2]);
+  assert.equal(first.items.length,40);
+  assert.equal(first.total,85);
+  assert.ok(first.items[0].intake.trips.length && first.summary.late >= 85);
+  await pg.exec("INSERT INTO orders(site_id,customer_id,status,created_at) VALUES(2,2,'ready','2026-12-02')");
+  const second = await page({...filters, after:first.next},[2]);
+  const third = await page({...filters, after:second.next},[2]);
+  assert.equal(third.items.length,5);
+  assert.equal(third.next,null);
+  assert.equal(new Set([...first.items,...second.items,...third.items].map(o=>o.id)).size,85);
+  assert.equal((await page({ ...filters, q:"N° "+first.items[0].legacyOrderNumber },[2])).items[0].id,first.items[0].id);
+  assert.equal((await page({ ...filters, q:"Customer 2" },[2])).total,85);
+  assert.equal((await page({ ...filters, member:"no" },[2])).total,0);
+  assert.equal((await page({ ...filters, after:first.next },[1])).items.length,0);
+  await pg.exec("UPDATE customers SET name='Élise', phone='+237 651 234 987' WHERE id=2");
+  const directory = await storage.getCustomerDirectory([2]);
+  assert.deepEqual(directory.map(c => c.id), [2]);
+  assert.ok(!("notes" in directory[0]));
+  assert.deepEqual(await storage.getCustomerDirectory([]), []);
+  const hits = await searchReception(pool, 2, "elise", true);
+  assert.equal(hits.orders.length,50);
+  assert.ok(hits.orderCount>=85);
+  assert.equal(hits.customerCount,1);
+  assert.equal((await searchReception(pool, 2, "651234987", false)).orderCount,0);
+  assert.equal((await searchReception(pool, 2, "651234987", true)).customerCount,1);
+  assert.equal((await searchReception(pool, 1, "651234987", true)).customerCount,0);
+  const privateHit = await searchReception(pool, 1, created.orderReference!, false);
+  assert.equal(privateHit.orders[0].id, created.id);
+  assert.deepEqual(privateHit.customers,[]);
+  assert.ok(!JSON.stringify(privateHit).includes("phone"));
+  console.log("PASS: pagination, totals, partial payments, mixed intake, tenant scope and stable page boundary");
 } finally {
   await pool.end();
   await pg.close();

@@ -1,7 +1,8 @@
+import { pageFilters, readOrderPage } from "./lib/order-page";
 import { readAgencyAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
-import { getReception } from "./lib/reception";
+import { getReception, searchReception } from "./lib/reception";
 import { permits, teamAssignment } from "@shared/team-access";
 import { registerConsultingPurchasesAdmin } from "./lib/consulting-purchases-admin";
 import { registerConsultingPromosAdmin } from "./lib/consulting-promos";
@@ -57,8 +58,12 @@ import { registerSiteInvestmentRoutes } from "./lib/site-investment";
 import { registerSiteTreasuryRoutes } from "./lib/site-treasury";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { hasSaasFeature } from "@shared/saas-plans";
-import { services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
+import { customers as customerTable, services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
 import { transportSchema, defaultTransport } from "@shared/order-intake";
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { cancellationActors } from "./lib/cancellation-actors";
+import { clockPattern } from "@shared/order-dates";
+import { depositDate } from "./lib/deposit-date";
 import { IntakeError, saveIntake } from "./lib/order-intake";
 import { ensureOrderItemQuantitySupportsDecimals } from "./lib/order-item-quantity-schema";
 import { requirePlanManager, notifyIntakeUsage, registerMembershipRoutes } from "./lib/membership-routes";
@@ -88,7 +93,7 @@ import { requirePlatformAdmin, registerPlatformAdminRoutes } from "./lib/platfor
 import { registerPawapaySandboxCallback } from "./lib/pawapay-sandbox-callback";
 import { registerPawapaySandboxCheckoutRoutes } from "./lib/pawapay-sandbox-checkout-routes";
 import { rateLimit } from "./lib/rate-limit";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { refreshCustomerAnalyticsFromHistory } from "./lib/temporal-intelligence";
 import { GarmentVerificationError } from "./lib/garment-verification";
 
@@ -486,6 +491,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get(api.customers.list.path, isAuthenticated, async (req: any, res) => {
+    if (req.query.view === "directory") {
+      const directory = await storage.getCustomerDirectory(orgScopedSites(req));
+      return res.set("Cache-Control", "private, no-store").json(directory);
+    }
     const customers = await storage.getCustomersBySite(orgScopedSites(req));
     res.json(customers);
   });
@@ -658,7 +667,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const siteIds = managementSites(req);
     if (!siteIds.length) return res.status(403).json({ message: "Forbidden" });
     const pending = await storage.getPendingCancellations(siteIds);
-    res.json(pending);
+    res.json(await cancellationActors(pending,siteIds));
   });
 
   app.get("/api/orders/agency-alerts", isAuthenticated, async (req: any, res) => {
@@ -674,8 +683,21 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   app.get(api.orders.list.path, isAuthenticated, async (req: any, res) => {
-    const orders = await storage.getOrdersBySite(scopedSites(req));
-    res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile)) : orders);
+    if (req.query.view === "page") {
+      const parsed = pageFilters.safeParse(req.query);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid order filters" });
+      const siteIds = scopedSites(req);
+      const managed = managementSites(req).filter(id => !req.saas || req.saas.activeSiteIds.includes(id));
+      const page = await readOrderPage(pool, siteIds, managed, parsed.data,
+        req.customTeamSite ? req.teamProfile : undefined);
+      const items = await cancellationActors(page.items, managed);
+      return res.set("Cache-Control", "private, no-store").json({...page, items});
+    }
+    const orders = req.query.view === "recent"
+      ? await storage.getRecentOrders(scopedSites(req))
+      : await storage.getOrdersBySite(scopedSites(req));
+    res.json(req.customTeamSite ? orders.map(order => projectTeamOrder(order, req.teamProfile))
+      : await cancellationActors(orders,managementSites(req)));
   });
 
   app.get(api.orders.get.path, isAuthenticated, async (req, res) => {
@@ -691,7 +713,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const profile = (req as any).teamProfile;
     const role = custom ? "custom" : await effectiveSiteRole(req, order.siteId);
     const withMachines = custom ? permits(profile, "machines") : role === "owner" || role === "manager";
-    const details = custom ? projectTeamOrder(order, profile) : order;
+    const [details] = custom ? [projectTeamOrder(order, profile)]
+      : await cancellationActors([order],managementSites(req,[order.siteId]));
     res.json(withMachines
       ? { ...details, machineHistory: await storage.getOrderMachineHistory(order.id, order.siteId) }
       : details);
@@ -702,7 +725,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const siteId = requireWriteSite(req, res);
       if (siteId === null) return;
       const input = api.orders.create.input.parse(req.body);
-      const { items, garmentItems: garments, machineUsages, ...orderData } = input;
+      const { items, garmentItems: garments, machineUsages, pickupTime, ...orderData } = input;
+      if (pickupTime && !input.intake) return res.status(400).json({message:"Pickup time requires order intake"});
+      const timeZone = await financialZone(req, [siteId]);
       const customer = await storage.getCustomer(orderData.customerId);
       if (!customer) return res.status(400).json({ message: "Customer not found" });
       if (!(await canAccessCustomer(req, customer.id))) {
@@ -713,7 +738,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         const employee = await actorEmployee(req, siteId);
         await ensureOrderItemQuantitySupportsDecimals();
         const result = await db.transaction(async tx => {
-          const saved = await saveIntake(tx,input,{organisationId, siteId, employeeId:employee?.id ?? null, userId:(req.session as any).userId});
+          const saved = await saveIntake(tx,input,{organisationId, siteId, timeZone, employeeId:employee?.id ?? null, userId:(req.session as any).userId});
           await refreshCustomerAnalyticsFromHistory(saved.order.customerId,tx);
           return saved;
         });
@@ -759,7 +784,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         discount: discountAmount,
         pickupCost: pickupCostAmount,
         paymentStatus: initialPaymentStatus,
-        entryDate: orderData.entryDate ? new Date(orderData.entryDate) : new Date(),
+        entryDate: orderData.entryDate && z.iso.date().safeParse(orderData.entryDate).success
+          ? depositDate(orderData.entryDate, timeZone).entryDate : orderData.entryDate ? new Date(orderData.entryDate) : new Date(),
         pickupDate: orderData.pickupDate ? new Date(orderData.pickupDate) : null,
         siteId,
       };
@@ -802,6 +828,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     customerId: z.coerce.number().int().positive(),
     entryDate: z.coerce.date(),
     pickupDate: z.coerce.date().nullable(),
+    pickupTime: z.string().regex(clockPattern).nullable().optional(),
+    entryDay: z.iso.date().optional(),
     discount: z.coerce.number().min(0).max(1_000_000_000).default(0),
     discountPct: z.coerce.number().min(0).max(100),
     reason: z.string().trim().max(500).optional(),
@@ -841,8 +869,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     try {
       const parsedInput = controlledOrderEditSchema.parse(req.body);
+      const zone = order.intake?.timeZone || await financialZone(req, [order.siteId]);
+      const editedDay = parsedInput.entryDay ? depositDate(parsedInput.entryDay, zone) : null;
+      if (parsedInput.pickupTime && (!parsedInput.pickupDate || !order.intake || order.intake.trips.some(t=>t.kind==="delivery")))
+        return res.status(400).json({message:"Invalid pickup time"});
       const input = {
         ...parsedInput,
+        ...(editedDay ? {entryDate:editedDay.entryDate, entryDayOnly:parsedInput.entryDay, timeZone:zone} : {}),
         reason: correctionRole === "owner"
           ? parsedInput.reason?.trim() || "Owner correction"
           : parsedInput.reason?.trim() || "",
@@ -1006,6 +1039,23 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(updated);
   });
 
+  // Verify the live site assignment and destination before preparing a WhatsApp handoff.
+  // The client launches WhatsApp locally. This endpoint never sends a message.
+  app.post("/api/orders/:id/whatsapp", isAuthenticated, async (req, res) => {
+    const parsed = z.object({action:z.enum(["contactCustomer","sendInvoice"])}).strict().safeParse(req.body);
+    if (!parsed.success) return res.sendStatus(400);
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.sendStatus(400);
+    const [order] = await db.select({customerId:orders.customerId,status:orders.status,phone:customerTable.phone})
+      .from(orders).innerJoin(customerTable,eq(customerTable.id,orders.customerId))
+      .where(and(eq(orders.id,id),inArray(orders.siteId,scopedSites(req)))).limit(1);
+    if (!order) return res.sendStatus(403);
+    if (["cancelled","canceled","cancellation_requested"].includes(order.status)) return res.sendStatus(409);
+    const phone = orderWhatsAppPhone(order.phone);
+    if (!phone) return res.sendStatus(422);
+    res.set("Cache-Control","private, no-store").json({ phone, customerId:order.customerId, status:order.status });
+  });
+
   app.post("/api/orders/:id/request-cancellation", isAuthenticated, async (req, res) => {
     const parsed = cancellationRequestSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "A valid reason is required" });
@@ -1023,7 +1073,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         metadata: { reason, requested: true },
       });
     }
-    res.json(updated);
+    res.json((req as any).customTeamSite ? {
+      id: updated.id, status: updated.status, cancellationRequestedAt: updated.cancellationRequestedAt,
+      cancellationReason: updated.cancellationReason,
+    } : updated);
   });
 
   app.post("/api/orders/:id/approve-cancellation", isAuthenticated, async (req, res) => {
@@ -1044,7 +1097,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         updatedAt: new Date(),
       }).where(and(
         eq(orders.id, orderId), eq(orders.status, "cancellation_requested"),
-        parsed.data.requestedAt ? eq(orders.cancellationRequestedAt, new Date(parsed.data.requestedAt)) : undefined,
+        // JSON timestamps have millisecond precision. Legacy PostgreSQL values may have microseconds.
+        parsed.data.requestedAt ? sql`date_trunc('milliseconds', ${orders.cancellationRequestedAt}) = ${parsed.data.requestedAt}::timestamp` : undefined,
       )).returning();
       if (!cancelled) return undefined;
       await tx.insert(orderStatusHistory).values({ orderId, status: "cancelled", changedBy: userId, notes: "Cancellation approved" });
@@ -2059,6 +2113,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/reception", isAuthenticated, async (req: any, res) => {
     const sites = scopedSites(req);
     if (sites.length !== 1 || sites[0] !== req.siteId || !req.session.userId) return res.sendStatus(403);
+    if (req.query.search !== undefined) {
+      const text = z.string().trim().min(1).max(80).safeParse(req.query.search);
+      if (!text.success) return res.status(400).json({ message: "Invalid search" });
+      const results = await searchReception(pool, sites[0], text.data,
+        !req.customTeamSite || permits(req.teamProfile, "customers"));
+      return res.set("Cache-Control", "private, no-store").json(results);
+    }
     const data = await getReception(pool, sites[0], req.session.userId, await financialZone(req, sites),
       !req.customTeamSite || permits(req.teamProfile, "payments"));
     res.set("Cache-Control", "private, no-store").json(data);

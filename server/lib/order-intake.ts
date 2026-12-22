@@ -6,13 +6,15 @@ import { customers, services, sites, siteTransportRates, customerSubscriptions, 
   subscriptionPlanServices, subscriptionTransactions, orders, payments, creditTransactions } from "@shared/schema";
 import { priceIntake, priceSignature, defaultTransport, type MemberTerms } from "@shared/order-intake";
 import { addDecimals, compareDecimals, normalizeDecimalInput, isIntegerDecimal } from "@shared/exact-decimal";
+import { depositDate } from "./deposit-date";
+import { clockPattern } from "@shared/order-dates";
 import { insertOrderRecords } from "./order-creation";
 
 export class IntakeError extends Error {}
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type OrderInput = z.infer<typeof createOrderWithItemsSchema>;
 export async function saveIntake(tx: Tx, input: OrderInput, actor: {
-  organisationId: number; siteId: number; userId: string; employeeId: number | null;
+  organisationId: number; siteId: number; userId: string; timeZone?: string; employeeId: number | null;
 }) {
   const { organisationId, siteId, employeeId, userId } = actor;
   const options = input.intake!;
@@ -60,6 +62,7 @@ export async function saveIntake(tx: Tx, input: OrderInput, actor: {
   }
   if (!input.entryDate || !z.iso.date().safeParse(input.entryDate).success ||
       (input.pickupDate && (!z.iso.date().safeParse(input.pickupDate).success || input.pickupDate < input.entryDate)) ||
+      (input.pickupTime && (!input.pickupDate || options.delivery || !clockPattern.test(input.pickupTime))) ||
       (options.pickup && !options.pickup.day) ||
       (options.delivery && (!options.delivery.day || options.delivery.day !== input.pickupDate)) ||
       (options.pickup && input.pickupDate && options.pickup.day > input.pickupDate))
@@ -78,8 +81,8 @@ export async function saveIntake(tx: Tx, input: OrderInput, actor: {
   if (compareDecimals(price.discount,"0")<0 || compareDecimals(price.discount,price.laundry)>0 ||
       compareDecimals(paid,price.total)>0 || compareDecimals(credit,customer.credit)>0 ||
       (credit.split(".")[1]?.length ?? 0)>2) throw new IntakeError("Remise, acompte ou avoir invalide.");
-  const entryDate = new Date(input.entryDate);
-  const snapshot = {lines:price.lines, trips:price.trips, laundry:price.laundry, benefit:price.benefit,
+  const {entryDate, ...timing} = depositDate(input.entryDate, actor.timeZone ?? "UTC");
+  const snapshot = {...timing, pickupTime:input.pickupTime || undefined, lines:price.lines, trips:price.trips, laundry:price.laundry, benefit:price.benefit,
     member:!!membership, note:options.note, lots:garments.map(g=>g.lot??null)};
   const orderData = {siteId, customerId:customer.id, createdByEmployeeId:employeeId, status:"received", entryDate,
     pickupDate: input.pickupDate ? new Date(input.pickupDate) : null, originalPrice:price.gross, discount:price.discount,

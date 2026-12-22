@@ -4,6 +4,7 @@ export type Pickup = {
   legacyOrderNumber?: number;
   customer: string;
   pickupDay: string | null;
+  pickupTime?: string | null;
   pieces: string;
   kg: string;
   balance: string | null;

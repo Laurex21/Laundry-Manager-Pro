@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { OrderIdentity } from "@/components/order-identity";
 import { ReceptionDashboard, ReceptionSitePicker } from "@/components/reception-overview";
 import { isReceptionRole } from "@/lib/reception";
@@ -9,7 +11,6 @@ import { AccessNotice } from "@/components/access-notice";
 import { historicalSite, requireOk } from "@/lib/access-feedback";
 import { useStats } from "@/hooks/use-stats";
 import { PendingCancellations } from "@/components/pending-cancellations";
-import { useOrders } from "@/hooks/use-orders";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
@@ -69,13 +70,22 @@ export default function Dashboard() {
 
 function GeneralDashboard() {
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
+  const { canContactCustomers, currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
   const historical = historicalSite(user);
   const canAnalyze = hasFeature("reports") && !historical;
   const scope = [user?.id, currentSite?.id ?? "all"] as const;
   const statsQuery = useStats(scope);
   const stats = statsQuery.data;
-  const { data: recentOrders, isLoading: ordersLoading } = useOrders(userRole !== "custom" || canAccess("orders"));
+  const { data: recentOrders, isLoading: ordersLoading, isError: recentFailed, refetch: retryRecent } = useQuery<any[]>({
+    queryKey: ["/api/orders", "recent", ...scope, user?.accessProfile],
+    enabled: userRole !== "custom" || canAccess("orders"),
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/orders?view=recent", { credentials: "include", signal });
+      await requireOk(res);
+      return res.json();
+    },
+  });
   const dashboard = useQuery<any>({
     ...financialRefresh,
     queryKey: ["/api/analytics/dashboard", ...scope],
@@ -390,6 +400,8 @@ function GeneralDashboard() {
           <CardContent className="px-4 pb-4">
             {ordersLoading ? (
               <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full rounded" />)}</div>
+            ) : recentFailed ? (
+              <div role="alert">{t("financial_refresh_failed")} <Button variant="outline" onClick={() => void retryRecent()}>{t("retry")}</Button></div>
             ) : latestOrders.length === 0 ? (
               <div className="flex items-center justify-center py-8 text-sm text-muted-foreground border border-dashed border-border/50 rounded-lg">
                 {t('no_orders_yet')}
@@ -470,6 +482,8 @@ function GeneralDashboard() {
                 <div className="divide-y divide-border/30">
                   {readyForPickup.slice(0, 5).map((order: any) => {
                     const overdueOrder: any = overduePickupById.get(order.id);
+                    const phone = orderWhatsAppPhone(order.customer?.phone);
+                    const reminderUrl = overdueOrder?.whatsappUrl;
                     return (
                       <div key={order.id} className="flex items-center justify-between gap-3 py-2" data-testid={`row-ready-${order.id}`}>
                         <div className="min-w-0">
@@ -481,17 +495,20 @@ function GeneralDashboard() {
                           </p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          {overdueOrder?.whatsappUrl && (
-                            <Button
+                          {canContactCustomers && overdueOrder && (
+                            <div className="grid justify-items-center gap-1">
+                            <Button disabled={!phone || !reminderUrl}
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="h-8 w-8 text-[#128C7E] hover:bg-emerald-50 hover:text-[#128C7E]"
-                              onClick={() => openWhatsApp(whatsappRequestFromUrl(overdueOrder.whatsappUrl))}
+                              className="h-8 w-8 text-[#128C7E] hover:bg-emerald-50 hover:text-[#128C7E] disabled:text-muted-foreground"
+                              onClick={() => { if (phone && reminderUrl) openWhatsApp({...whatsappRequestFromUrl(reminderUrl),phone}); }}
                               aria-label={`WhatsApp ${order.customer?.name ?? ""} ${orderDisplayLabel(order, i18n.language)}`}
                             >
                               <MessageCircle className="h-4 w-4" aria-hidden="true" />
                             </Button>
+                            {!phone&&<small className="max-w-24">{phoneProblem(order.customer?.phone,i18n.language)}</small>}
+                            </div>
                           )}
                           <Button asChild variant="ghost" size="icon" className="h-7 w-7">
                             <Link href={`/orders/${order.id}`} aria-label={`${t('view_order')} ${order.customer?.name ?? ''} ${orderDisplayLabel(order, i18n.language)}`}>

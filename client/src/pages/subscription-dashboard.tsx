@@ -1,3 +1,6 @@
+import { useAuth } from "@/hooks/use-auth";
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { SubscriberList, type Subscriber } from "@/components/subscriber-list";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -96,6 +99,23 @@ async function fetchDashboard(period: Period): Promise<DashboardData> {
   );
   if (!response.ok) throw new Error("Unable to load subscription dashboard");
   return response.json();
+}
+
+function ReminderLink({url,name,onClick}:{url:string;name:string;onClick?:()=>void}) {
+  const {canContactCustomers} = useAuth();
+  const {i18n}=useTranslation();
+  if (!canContactCustomers) return null;
+  const raw = url?.match(/^https:\/\/wa\.me\/([^?]*)/)?.[1];
+  const number = orderWhatsAppPhone(raw);
+  if (!number) return <div className="grid gap-1"><Button size="sm" disabled>WhatsApp</Button>
+    <small>{phoneProblem(raw,i18n.language)}</small></div>;
+  const link = new URL(url);
+  link.pathname="/"+number;
+  return <Button size="sm" className="bg-green-700 text-white hover:bg-green-800" asChild>
+    <a href={link.href} target="_blank" rel="noopener noreferrer" onClick={onClick}>
+      WhatsApp<span className="sr-only"> — {name}</span>
+    </a>
+  </Button>;
 }
 
 export default function SubscriptionDashboardPage({
@@ -338,20 +358,7 @@ export default function SubscriptionDashboardPage({
                           })}
                         </p>
                       </div>
-                      <Button
-                        size="sm"
-                        className="bg-green-700 text-white hover:bg-green-800"
-                        asChild
-                      >
-                        <a
-                          href={item.whatsappUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          WhatsApp
-                          <span className="sr-only"> — {item.clientName}</span>
-                        </a>
-                      </Button>
+                      <ReminderLink url={item.whatsappUrl} name={item.clientName} />
                     </li>
                   ))}
                 </ul>
@@ -897,21 +904,7 @@ function NotificationCenter() {
                     {item.planName} · {t(`notification_${item.trigger}`)}
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  className="bg-green-600 text-white hover:bg-green-700"
-                  asChild
-                >
-                  <a
-                    href={item.whatsappUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => void markSent(item.id)}
-                  >
-                    WhatsApp
-                    <span className="sr-only"> — {item.clientName}</span>
-                  </a>
-                </Button>
+                <ReminderLink url={item.whatsappUrl} name={item.clientName} onClick={()=>void markSent(item.id)} />
               </li>
             ))}
           </ul>

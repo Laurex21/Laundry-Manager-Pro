@@ -55,7 +55,7 @@ async function logoutFn(): Promise<void> {
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const { data: user, isLoading } = useQuery<AuthUser | null>({
+  const { data: user, isLoading, isPaused, isError, refetch } = useQuery<AuthUser | null>({
     queryKey: ["/api/auth/user"],
     queryFn: fetchUser,
     refetchInterval: query => query.state.data?.saas || query.state.data?.userType === "staff" ? 30_000 : false,
@@ -147,6 +147,8 @@ export function useAuth() {
   return {
     user,
     isLoading,
+    sessionUnavailable: user === undefined && (isPaused || isError),
+    retrySession: refetch,
     isAuthenticated: !!user,
     logout: logoutMutation.mutate,
     isLoggingOut: logoutMutation.isPending,
@@ -161,6 +163,9 @@ export function useAuth() {
     switchSite: switchSiteMutation.mutate,
     isSwitchingSite: switchSiteMutation.isPending,
     canAccess,
+    // Older profiles used the WhatsApp shortcuts of their existing customer modules.
+    canContactCustomers: userRole !== "custom" || (!!user?.accessProfile &&
+      (!user.accessProfile.actions || (user.accessProfile.actions.contactCustomer && permits(user.accessProfile,"customers")))),
     canWrite: (module: TeamModule) => !user?.agencyAccessRevoked && !user?.saasSuspended
       && (userRole !== "custom" || permits(user?.accessProfile, module, true)),
   };

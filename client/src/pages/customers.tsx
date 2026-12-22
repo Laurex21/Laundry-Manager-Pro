@@ -8,7 +8,7 @@ import { useCustomers, useCreateCustomer } from "@/hooks/use-customers";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { localizedZodResolver as zodResolver } from "@/lib/validation";
-import { insertCustomerSchema, type InsertCustomer } from "@shared/schema";
+import { insertCustomerSchema, type InsertCustomer, type Customer } from "@shared/schema";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearch } from "wouter";
 import {
@@ -53,22 +53,34 @@ import { CustomerFollowUpEntry } from "@/components/customer-follow-up-revenue";
 const SubscriptionDashboardPage = lazy(() => import("./subscription-dashboard"));
 
 export default function Customers() {
-  const { hasFeature, canWrite, canAccess } = useAuth();
-  const { data: customers, isLoading } = useCustomers();
+  const { hasFeature, canWrite, canAccess, user, currentSite } = useAuth();
   const searchParams = new URLSearchParams(useSearch());
   const canEnroll = useCanEnroll();
   const [enrolling, setEnrolling] = useState(false);
   const memberships = canAccess("memberships");
   const requested = searchParams.get("view");
   const view = memberships && (requested === "subscribers" || requested === "revenue") ? requested : "customers";
+  const scope = [user?.id, currentSite?.id, user?.accessProfile];
+  const showDirectory = view === "customers";
+  const directory = useQuery<Pick<Customer, "id" | "name" | "phone" | "email" | "address" | "segment" | "loyaltyPoints" | "creditBalance">[]>({
+    queryKey: ["/api/customers", "directory", ...scope],
+    enabled: showDirectory || enrolling,
+    queryFn: async ({signal}) => {
+      const response = await fetch("/api/customers?view=directory", {credentials:"include", signal});
+      if (!response.ok) throw new Error("Customer directory unavailable");
+      return response.json();
+    },
+  });
+  const {data:customers,isLoading} = directory;
+  const [limit,setLimit] = useState(40);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "active" | "expired" | "vip" | "credit" | "none" | "points" | "reward">(
     searchParams.get("filter") === "credit" ? "credit" : "all",
   );
   const [membershipColumns, setShowMembershipColumns] = useState(false);
   const showMembershipColumns = memberships && membershipColumns;
-  const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({ queryKey: ["/api/customer-subscription-summaries"], enabled: memberships });
-  const { data: loyaltyProgram } = useQuery<{ rewardPointsRequired?: number; isActive?: boolean }>({ queryKey: ["/api/loyalty-program"] });
+  const { data: subscriptionSummaries = {} } = useQuery<Record<string, any>>({ queryKey: ["/api/customer-subscription-summaries", ...scope], enabled: memberships && showDirectory });
+  const { data: loyaltyProgram } = useQuery<{ rewardPointsRequired?: number; isActive?: boolean }>({ queryKey: ["/api/loyalty-program"], enabled: showDirectory });
   const [loyaltySort, setLoyaltySort] = useState<"default" | "points_desc" | "points_asc" | "nearest_reward">("default");
   const createRequested = canWrite("customers") && searchParams.get("create") === "true";
   const [open, setOpen] = useState(false);
@@ -103,6 +115,7 @@ export default function Customers() {
     return 0;
   }), [customers, filter, loyaltySort, rewardThreshold, search, subscriptionSummaries]);
 
+  useEffect(() => setLimit(40), [filter, loyaltySort, search, currentSite?.id]);
   const totalCount = customers?.length ?? 0;
   const customerFilters = [
     ["all", t("all")],
@@ -213,7 +226,11 @@ export default function Customers() {
         </div>
       </div>
 
-      {isLoading ? (
+      {directory.isError || directory.isPaused ? (
+        <div role="alert" className="p-4 text-center">
+          {t("network_error_retry")} <Button variant="outline" disabled={directory.isPaused} onClick={() => void directory.refetch()}>{t("retry")}</Button>
+        </div>
+      ) : isLoading ? (
         <div className="divide-y divide-border border border-border rounded-lg overflow-hidden">
           {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="flex items-center gap-4 px-4 py-3">
@@ -245,7 +262,7 @@ export default function Customers() {
               <span />
             </div>
           )}
-          {filteredCustomers.map((customer) => {
+          {filteredCustomers.slice(0, limit).map((customer) => {
             const subscription = subscriptionSummaries[String(customer.id)];
             const points = Number(customer.loyaltyPoints ?? 0);
             const canRedeemReward = Boolean(loyaltyProgram?.isActive !== false && points >= rewardThreshold);
@@ -334,6 +351,11 @@ export default function Customers() {
               <ChevronRight className="w-4 h-4 text-muted-foreground/50 shrink-0 group-hover:text-muted-foreground transition-colors" />
             </button>
           );})}
+          {filteredCustomers.length > limit && <div className="flex justify-center p-3">
+            <Button variant="outline" onClick={() => setLimit(value => value+40)}>
+              {t("desk_more")} · {limit} / {filteredCustomers.length}
+            </Button>
+          </div>}
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center gap-3 py-16 border border-dashed border-border rounded-lg text-center">

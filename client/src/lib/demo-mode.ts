@@ -1,5 +1,4 @@
-import { getDemoFixture } from "./demo-data";
-import { clearDemoInvitations, demoInvitationResponse } from "./demo-invitations";
+import { clearDemoInvitations } from "./demo-storage";
 
 const LS_KEY = "laundry-demo-mode";
 const SITE_KEY = "laundry-demo-site-id";
@@ -84,6 +83,7 @@ function installDemoFetchPatch(): void {
 
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (url.startsWith("/api/invitations")) {
+      const { demoInvitationResponse } = await import("./demo-invitations");
       const simulated = demoInvitationResponse(url, method, init?.body);
       if (simulated) return simulated;
     }
@@ -101,6 +101,7 @@ function installDemoFetchPatch(): void {
     }
 
     if (method === "GET") {
+      const { getDemoFixture } = await import("./demo-data");
       const fixture = getDemoFixture(url, getSelectedDemoSiteId());
       if (fixture !== undefined) {
         return makeJsonResponse(fixture);

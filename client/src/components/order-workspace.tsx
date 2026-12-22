@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { historicalSite } from "@/lib/access-feedback";
 import { labelForStatus } from "@/lib/display-labels";
 import { orderDisplayLabel } from "@/lib/order-display";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { orderRights, outstanding } from "@/lib/order-workspace";
 import { OrderCorrectionActions } from "./order-correction-actions";
 import { Button } from "./ui/button";
@@ -22,6 +23,7 @@ export function useOrderLabels(){
 export function useOrderAccess(){
   const {user,currentSite,canWrite,canAccess,userRole,isOwner,allSites}=useAuth();
   return (order:any)=>orderRights(order,{
+    profile:user?.accessProfile, suspended:!!(user?.agencyAccessRevoked || user?.saasSuspended),
     role:userRole || "",manager:isOwner||(userRole==="manager" && (allSites.find(s=>s.id===order.siteId)?.role ?? userRole)==="manager"),historical:historicalSite(user,order.siteId),
     currentSiteId:currentSite?.id,orders:canAccess("orders")&&canWrite("orders"),viewPayments:canAccess("payments"),
     payments:canWrite("payments"),quality:canAccess("qualityOperations")
@@ -41,8 +43,10 @@ export function MoreActions({order,detail=false,onAction}:{order:any;detail?:boo
   const due=access.finance?outstanding(order):null;
   const more=label("Autres actions","More actions","Mais ações");
   const path="/orders/"+order.id;
+  const problem=phoneProblem(order.customer?.phone,i18n.language);
   function row(Icon: LucideIcon, text:string, action:string){
     const inner=<><Icon size={18}/><span>{text}</span><ChevronRight size={16}/></>;
+    if (problem && (action==="notify" || action==="send-invoice")) return <button disabled type="button" className="cursor-not-allowed text-muted-foreground opacity-50" title={problem}>{inner}</button>;
     if(onAction && !action.startsWith("/"))return <button type="button" onClick={()=>{setOpen(false);onAction(action)}}>{inner}</button>;
     return <Link onClick={()=>setOpen(false)} href={action.startsWith("/")?action:path+"?panel="+action}>{inner}</Link>
   }
@@ -59,7 +63,9 @@ export function MoreActions({order,detail=false,onAction}:{order:any;detail?:boo
         {access.process&&row(ClipboardList,label("Contrôler les vêtements","Check garments","Verificar roupas"),"garments")}
         {access.deliver&&row(PackageCheck,label("Remise au client","Customer handover","Entrega ao cliente"),"handover")}
         {access.returns&&row(RefreshCcw,label("Retours et réclamations","Returns and complaints","Devoluções e reclamações"),"returns")}
-        {access.active&&String(order.customer?.phone??"").replace(/\D/g,"").length>=8&&access.finance&&row(MessageCircle,t("notify_customer"),"notify")}
+        {access.contact&&row(MessageCircle,label("Contacter sur WhatsApp","Contact on WhatsApp","Contactar pelo WhatsApp"),"notify")}
+        {access.sendInvoice&&row(FileText,label("Envoyer la facture sur WhatsApp","Send invoice on WhatsApp","Enviar fatura pelo WhatsApp"),"send-invoice")}
+        {(access.contact||access.sendInvoice)&&problem&&<p className="px-3 pb-2 text-xs text-muted-foreground">{problem}</p>}
         {access.finance&&<><h3>{label("Règlement et documents","Payment and documents","Pagamento e documentos")}</h3>
         {access.charge&&due&&Number(due)>0&&row(HandCoins,label("Encaisser","Collect","Receber")+" · "+formatExactMoney(due,getSymbol(),i18n.language),"/payments?orderId="+order.id)}
         {row(FileText,label("Facture et impression","Invoice and printing","Fatura e impressão"),"invoice")}

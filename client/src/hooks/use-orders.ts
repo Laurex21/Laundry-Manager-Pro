@@ -1,3 +1,4 @@
+import { clientTimeZoneHeaders } from "@/lib/queryClient";
 import i18n from "i18next";
 import { invalidateFinancialQueries } from "@/lib/financial-queries";
 import { useTranslation } from "react-i18next";
@@ -15,8 +16,8 @@ export function useOrders(enabled = true) {
     queryKey: [api.orders.list.path],
     staleTime: 15000,
     enabled,
-    queryFn: async () => {
-      const res = await fetch(api.orders.list.path, { credentials: "include" });
+    queryFn: async ({ signal }) => {
+      const res = await fetch(api.orders.list.path, { credentials: "include", signal });
       if (!res.ok) throw new Error("Failed to fetch orders");
       return api.orders.list.responses[200].parse(await res.json());
     },
@@ -26,9 +27,9 @@ export function useOrders(enabled = true) {
 export function useOrder(id: number, fresh = false) {
   return useQuery({
     queryKey: [api.orders.get.path, id],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const url = buildUrl(api.orders.get.path, { id });
-      const res = await fetch(url, { credentials: "include" });
+      const res = await fetch(url, { credentials: "include", signal });
       await requireOk(res);
       return api.orders.get.responses[200].parse(await res.json());
     },
@@ -45,7 +46,7 @@ export function useCreateOrder() {
     mutationFn: async (data: CreateOrderInput) => {
       const res = await fetch(api.orders.create.path, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...clientTimeZoneHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(data),
         credentials: "include",
       });

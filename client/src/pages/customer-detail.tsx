@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { OrderIdentity } from "@/components/order-identity";
 import { useState } from "react";
 import { Link, useParams, useLocation, useSearch } from "wouter";
@@ -96,13 +98,15 @@ export default function CustomerDetail() {
   const { t, i18n } = useTranslation();
   const { getSymbol } = useCurrency();
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { userRole, hasFeature, canAccess } = useAuth();
+  const { userRole, hasFeature, canAccess, canContactCustomers } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const symbol = getSymbol();
 
   const { data: customer, isLoading: customerLoading } = useCustomer(customerId);
   const { data: customerOrders, isLoading: ordersLoading } = useCustomerOrders(customerId);
+  const whatsapp = orderWhatsAppPhone(customer?.phone);
+  const phoneError = phoneProblem(customer?.phone,i18n.language);
   const [editOpen, setEditOpen] = useState(false);
   const [redemptionOpen, setRedemptionOpen] = useState(false);
   const { data: loyalty } = useQuery<any>({
@@ -235,15 +239,20 @@ export default function CustomerDetail() {
           <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} data-testid="button-edit-profile">
             <Pen className="w-4 h-4 mr-1.5" /> {t("edit_profile")}
           </Button>
+          {canContactCustomers&&<div className="grid gap-1">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => openWhatsApp({ phone: customer.phone })}
+            disabled={!whatsapp}
+            title={phoneError||undefined}
+            onClick={() => whatsapp && openWhatsApp({ phone: whatsapp })}
             data-testid="button-whatsapp"
           >
             <MessageCircle className="w-4 h-4 mr-1.5" /> WhatsApp
           </Button>
+          {phoneError&&<small className="text-muted-foreground">{phoneError}</small>}
+          </div>}
           {canAccess("customerFollowUps") && hasFeature("analytics")&&<Button variant="outline" size="sm" asChild><Link href={`/customer-follow-ups/${customer.id}`}>{i18n.language.startsWith("fr")?"Suivi des relances":"Follow-up history"}</Link></Button>}
           <a href={callLink}>
             <Button variant="outline" size="sm" data-testid="button-call">
