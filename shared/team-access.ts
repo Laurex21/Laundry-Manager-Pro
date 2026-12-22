@@ -24,7 +24,12 @@ export type AccessLevel = "none" | "read" | "write";
 const level = z.enum(["none", "read", "write"]);
 const readOnly = z.enum(["none", "read"]);
 export const readOnlyTeamModules: readonly TeamModule[] = ["dashboard", "pilotage", "reports", "analytics"];
+export const noOrderActions = { requestCancellation:false, contactCustomer:false, sendInvoice:false };
+export type OrderAction = keyof typeof noOrderActions;
 export const profileSchema = z.object({
+  actions: z.object({
+    requestCancellation:z.boolean(), contactCustomer:z.boolean(), sendInvoice:z.boolean(),
+  }).strict().optional(),
   title: z.string().trim().min(1).max(60),
   permissions: z.object({
     orders: level.optional(), customers: level.optional(), payments: level.optional(), expenses: level.optional(),
@@ -33,7 +38,12 @@ export const profileSchema = z.object({
     memberships: level.optional(), inventory: level.optional(), qualityOperations: level.optional(),
     dailyReports: level.optional(), pilotage: readOnly.optional(), analytics: readOnly.optional(),
   }).strict(),
-}).strict().refine(({ permissions: p }) => p.payments !== "write" || p.orders === "read" || p.orders === "write", {
+}).strict().refine(({ actions:a, permissions:p }) =>
+  (!a?.requestCancellation || !!p.orders && p.orders !== "none") &&
+  (!a?.contactCustomer || !!p.customers && p.customers !== "none") &&
+  (!a?.sendInvoice || [p.orders,p.customers,p.payments].every(level=>level==="read" || level==="write")),
+  {message:"Missing module access for selected actions",path:["actions"]}
+).refine(({ permissions: p }) => p.payments !== "write" || p.orders === "read" || p.orders === "write", {
   message: "Recording payments requires order access", path: ["permissions", "orders"],
 }).refine(({ permissions: p }) => p.orders !== "write" || ((p.customers === "read" || p.customers === "write") && (p.services === "read" || p.services === "write")), {
   message: "Creating orders requires customer and catalogue access", path: ["permissions", "orders"],
@@ -53,4 +63,18 @@ export const teamAssignment = z.discriminatedUnion("role", [
 export function permits(profile: TeamProfile | null | undefined, module: TeamModule, write = false) {
   const granted = profile?.permissions[module];
   return granted === "write" || (!write && granted === "read");
+}
+
+// Existing profiles could already prepare a combined invoice and WhatsApp message.
+// No existing custom profile is granted cancellation by this fallback.
+export function orderActions(profile?: TeamProfile|null) {
+  if (!profile) return noOrderActions;
+  const orders = permits(profile,"orders");
+  const customers = permits(profile,"customers");
+  const financial = customers && orders && permits(profile,"payments");
+  return {
+    requestCancellation: orders && profile.actions?.requestCancellation === true,
+    contactCustomer: customers && (profile.actions?.contactCustomer ?? financial),
+    sendInvoice: financial && (profile.actions?.sendInvoice ?? true),
+  };
 }

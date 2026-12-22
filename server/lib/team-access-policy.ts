@@ -1,4 +1,4 @@
-import { permits, profileSchema, type TeamModule, type TeamProfile } from "../../shared/team-access";
+import { orderActions, permits, profileSchema, type TeamModule, type TeamProfile } from "../../shared/team-access";
 
 type Membership = { siteId: number; role: string; accessProfile: TeamProfile | null };
 export function selectedTeamSite(members: Membership[], current: number | null) {
@@ -61,6 +61,11 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   const parsed = profileSchema.safeParse(profile);
   if (!parsed.success) return false;
   const allowed = (module: TeamModule, write = false) => permits(parsed.data, module, write);
+  if (method === "POST" && /^\/api\/orders\/\d+\/request-cancellation$/.test(path))
+    return orderActions(parsed.data).requestCancellation;
+  if (method === "POST" && /^\/api\/orders\/\d+\/whatsapp$/.test(path))
+    return allowed("orders") && (body?.action === "contactCustomer" || body?.action === "sendInvoice")
+      && orderActions(parsed.data)[body.action as "contactCustomer"|"sendInvoice"];
   if (path === "/api/transport-rates") return method === "GET"
     ? allowed("services") || allowed("orders") : method === "PUT" && allowed("services", true);
   if (method === "GET") {

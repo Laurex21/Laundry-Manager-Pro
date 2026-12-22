@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone, type WhatsAppAction } from "@shared/order-whatsapp";
+import { authorizeWhatsApp, contactError, phoneProblem, statusMessage } from "@/lib/order-whatsapp";
 import { useOrderPages } from "@/hooks/use-order-pages";
 import { classicOrderNumber, orderIdentity } from "@shared/order-identifiers";
 import { Clock3, ClockAlert, SlidersHorizontal, Store, PackageCheck } from "lucide-react";
@@ -162,14 +164,6 @@ function shouldOpenCreateOrderFromUrl(): boolean {
   return new URLSearchParams(window.location.search).get("create") === "true";
 }
 
-function normalizeWhatsAppPhone(phone?: string | null): string {
-  const digits = String(phone || "").replace(/\D/g, "");
-  if (!digits) return "";
-  if (digits.startsWith("00")) return digits.slice(2);
-  if (digits.startsWith("237")) return digits;
-  if (digits.startsWith("6")) return `237${digits}`;
-  return digits;
-}
 
 function normalizeServiceSearch(value: string): string {
   return value
@@ -428,14 +422,25 @@ export default function Orders() {
     if (response.ok) setSavedDraft(null);
   }
 
-  const createdOrderWhatsAppPhone = normalizeWhatsAppPhone(createdOrder?.customer?.phone);
+  const createdRights = createdOrder && access(createdOrder);
+  const createdOrderWhatsAppPhone = orderWhatsAppPhone(createdOrder?.customer?.phone);
+  const phoneError = phoneProblem(createdOrder?.customer?.phone,i18n.language);
 
-  async function handleCreatedOrderWhatsApp() {
-    if (!createdOrder || !createdOrderWhatsAppPhone) return;
+  async function handleCreatedOrderWhatsApp(action:WhatsAppAction) {
+    if (!createdOrder || !createdOrderWhatsAppPhone || !(action==="sendInvoice"?createdRights.sendInvoice:createdRights.contact)) return;
 
     if (notifyingCustomer) return;
     setNotifyingCustomer(true);
     try {
+      if (!await authorizeWhatsApp(createdOrder,action).catch(()=>false)) {
+        toast({title:t("error"),description:contactError(i18n.language),variant:"destructive"});
+        return;
+      }
+      if (action==="contactCustomer") {
+        openWhatsApp({phone:createdOrderWhatsAppPhone,text:statusMessage(i18n.language,createdOrder.customer?.name,
+          settings?.businessName||"Xpress Pro",orderDisplayLabel(createdOrder,i18n.language),t("order_registered"))});
+        return;
+      }
       const receiptSettings = receiptSettingsForOrder(settings, i18n.language, createdOrder.siteId, currentSite, allSites, planSlug);
       await exportOrderReceipt({order:createdOrder,symbol,settings:receiptSettings},"html");
       openWhatsApp({
@@ -625,21 +630,19 @@ export default function Orders() {
                     <Eye className="w-4 h-4 mr-2" /> {t("view_order")}
                   </Button>
                 </Link>
-                <Button
-                  className="w-full"
-                  onClick={handleCreatedOrderWhatsApp}
-                  disabled={!createdOrderWhatsAppPhone || notifyingCustomer}
-                  title={!createdOrderWhatsAppPhone ? t("customer_phone_missing") : undefined}
-                  data-testid="button-send-order-confirmation-whatsapp"
-                >
-                  <MessageCircle className="w-4 h-4 mr-2" /> {t("notify_customer")}
-                </Button>
+                {createdRights.contact&&<Button className="w-full disabled:bg-muted disabled:text-muted-foreground" disabled={!!phoneError||notifyingCustomer}
+                  onClick={()=>handleCreatedOrderWhatsApp("contactCustomer")} title={phoneError||undefined} data-testid="button-send-order-confirmation-whatsapp">
+                  <MessageCircle size={16}/> {label("Contacter le client","Contact customer","Contactar cliente")}
+                </Button>}
+                {createdRights.sendInvoice&&<Button className="w-full disabled:bg-muted disabled:text-muted-foreground sm:col-span-2" variant="outline"
+                  onClick={()=>handleCreatedOrderWhatsApp("sendInvoice")} disabled={!!phoneError||notifyingCustomer} title={phoneError||undefined}>
+                  <MessageCircle size={16}/> {label("Envoyer la facture sur WhatsApp","Send invoice on WhatsApp","Enviar fatura pelo WhatsApp")}
+                </Button>}
               </div>
+              {(createdRights.contact||createdRights.sendInvoice)&&phoneError&&<p className="text-xs text-muted-foreground">{phoneError}</p>}
               {createdOrder.items&&<OrderReceiptTools order={createdOrder} symbol={symbol} settings={receiptSettingsForOrder(settings,i18n.language,createdOrder.siteId,currentSite,allSites,planSlug)}/>}
               {createdOrder.subscriptionCoverage && <div className="rounded-xl border p-4"><div className="mb-3 flex items-center gap-2 font-semibold"><Star className="h-4 w-4 text-primary" />{t("subscription_coverage")}</div><div className="grid grid-cols-2 gap-2 text-sm"><div className="rounded-lg bg-green-50 p-3 dark:bg-green-950/30"><p className="text-xs text-muted-foreground">{t("covered_by_subscription")}</p><p className="font-bold text-green-700">{symbol}{Number(createdOrder.subscriptionCoverage.coveredAmount).toFixed(2)}</p></div><div className="rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30"><p className="text-xs text-muted-foreground">{t("extra_charges")}</p><p className="font-bold text-amber-700">{symbol}{Number(createdOrder.subscriptionCoverage.extraAmount).toFixed(2)}</p></div></div><p className="mt-3 text-center text-xs text-muted-foreground">{t("remaining_balance")}: {createdOrder.subscriptionCoverage.remainingAfter.kg ?? "—"} kg · {createdOrder.subscriptionCoverage.remainingAfter.pieces ?? "—"} pcs</p></div>}
-              <p className="text-xs text-muted-foreground">
-                {t("whatsapp_confirmation_hint")}
-              </p>
+              {createdRights.sendInvoice&&!phoneError&&<p className="text-xs text-muted-foreground">{t("whatsapp_confirmation_hint")}</p>}
             </div>
           )}
         </DialogContent>

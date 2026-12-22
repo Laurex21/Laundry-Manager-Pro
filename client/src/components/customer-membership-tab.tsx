@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { useAuth } from "@/hooks/use-auth";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -27,7 +29,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 
 export function CustomerMembershipTab({ customerId }: { customerId: number }) {
-  const { canWrite, canAccess } = useAuth();
+  const { canWrite, canAccess, canContactCustomers } = useAuth();
   const manage = canWrite("memberships");
   const canRecordPayment = manage && canWrite("payments");
 
@@ -478,7 +480,9 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
       total: subscription.plan.maxOrders,
     },
   ].filter((x) => x.total != null);
+  const phone = orderWhatsAppPhone(subscription.customerPhone);
   const shareCard = () => {
+    if (!phone || !canContactCustomers) return;
     const firstName =
       String(subscription.customerName ?? "").split(" ")[0] || t("customer");
     const message = encodeURIComponent(
@@ -487,7 +491,7 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
         expiry: new Date(`${subscription.expiryDate}T00:00:00`).toLocaleDateString(i18n.language),
       }),
     );
-    const phone = String(subscription.customerPhone ?? "").replace(/\D/g, "");
+
     window.open(
       `https://wa.me/${phone}?text=${message}`,
       "_blank",
@@ -652,10 +656,11 @@ export function CustomerMembershipTab({ customerId }: { customerId: number }) {
                 {t("download_card")}
               </a>
             </Button>
-            <Button size="sm" variant="outline" onClick={shareCard}>
+            {canContactCustomers&&<div className="grid gap-1"><Button disabled={!phone} size="sm" variant="outline" onClick={shareCard}>
               <Share2 className="w-4 h-4 mr-2" aria-hidden="true" />
               {t("share_card")}
             </Button>
+            {!phone&&<small>{phoneProblem(subscription.customerPhone,i18n.language)}</small>}</div>}
             <Button
               size="sm"
               variant="outline"

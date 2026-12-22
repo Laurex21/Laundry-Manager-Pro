@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone, type WhatsAppAction } from "@shared/order-whatsapp";
+import { authorizeWhatsApp, contactError, phoneProblem, statusMessage } from "@/lib/order-whatsapp";
 import { classicOrderNumber, orderIdentity } from "@shared/order-identifiers";
 import { Initials, MoreActions, useOrderAccess, useOrderLabels } from "@/components/order-workspace";
 import { outstanding } from "@/lib/order-workspace";
@@ -43,7 +45,7 @@ import { useWhatsAppLauncher } from "@/components/whatsapp-launcher";
 import { clientTimeZoneHeaders, queryClient } from "@/lib/queryClient";
 import { downloadRecordedPaymentReceipt, generateDepositReceipt, generateThermalDepositReceipt, renderReceiptInPrintWindow, reserveReceiptPrintWindow } from "@/lib/receipt";
 import { receiptSettingsForOrder } from "@/lib/receipt-settings";
-import { orderDisplayId } from "@/lib/order-display";
+import { orderDisplayId, orderDisplayLabel } from "@/lib/order-display";
 import { formatPickup, formatDeposit, formatPayment, formatOrderInstant } from "@shared/order-dates";
 
 import { PRODUCTION_STAGES, isMachineStage, normalizeProductionStatus } from "@shared/production-workflow";
@@ -58,14 +60,6 @@ function getStageIndex(status: string): number {
   return idx >= 0 ? idx : 0;
 }
 
-function normalizeWhatsAppPhone(phone?: string | null): string {
-  const digits = String(phone || "").replace(/\D/g, "");
-  if (!digits) return "";
-  if (digits.startsWith("00")) return digits.slice(2);
-  if (digits.startsWith("237")) return digits;
-  if (digits.startsWith("6")) return `237${digits}`;
-  return digits;
-}
 
 function correctionSummary(entry: any, t: (key: string, options?: any) => string, symbol: string): string[] {
   const before = entry.beforeSnapshot || {};
@@ -107,7 +101,8 @@ export default function OrderDetail() {
   const access=useOrderAccess();
 
   const [invoiceOpen,setInvoiceOpen]=useState(false);
-  const [notificationOpen,setNotificationOpen]=useState(false);
+  const [notification,setNotification]=useState<WhatsAppAction|null>(null);
+  const [preparing,setPreparing]=useState(false);
   const [backward,setBackward]=useState("");
   const [bulk,setBulk]=useState(false);
   const [returning,setReturning]=useState(false);
@@ -146,7 +141,7 @@ export default function OrderDetail() {
   useEffect(()=>{
     setPhase(tab==="handover"?"handover":"quality");
     setInvoiceOpen(tab==="invoice");
-    setNotificationOpen(tab==="notify");
+    setNotification(tab==="notify" ? "contactCustomer" : tab==="send-invoice" ? "sendInvoice" : null);
     setCancelDialogOpen(tab==="cancel");
     const withTarget=tab==="stage"&&isMachineStage(target);
     setMachineStage(withTarget?target:"");
@@ -232,16 +227,21 @@ export default function OrderDetail() {
   const showReturns=tab==="returns" && rights.returns;
   function action(key:string){
     if(key==="invoice")setInvoiceOpen(true);
-    else if(key==="notify")setNotificationOpen(true);
+    else if(key==="notify")setNotification("contactCustomer");
+    else if(key==="send-invoice")setNotification("sendInvoice");
     else if(key==="cancel")setCancelDialogOpen(true);
     else if(key==="stage")setMobileStagesOpen(true);
     else if(key==="review")document.querySelector('[data-testid="cancellation-requested-alert"]')?.scrollIntoView({block:"center"});
     else navigate("/orders/"+orderId+"?panel="+key);
   }
 
-  const readyWhatsAppPhone = normalizeWhatsAppPhone(order.customer?.phone);
-  const canShowCustomerNotification = !["cancelled", "canceled", "cancellation_requested"].includes(order.status);
-  const canNotifyCustomer = canShowCustomerNotification && readyWhatsAppPhone.length >= 8;
+  const readyWhatsAppPhone = orderWhatsAppPhone(order.customer?.phone);
+  const problem = phoneProblem(order.customer?.phone,i18n.language);
+  const mayNotify = notification==="contactCustomer" ? rights.contact : notification==="sendInvoice" && rights.sendInvoice;
+  const statusText = () => statusMessage(i18n.language,order.customer?.name,settings?.businessName || "Xpress Pro",
+    orderDisplayLabel(order,i18n.language), t("stage_"+normalizeProductionStatus(order.status)));
+  const contactLabel = label("Contacter sur WhatsApp","Contact on WhatsApp","Contactar pelo WhatsApp");
+  const invoiceLabel = label("Envoyer la facture sur WhatsApp","Send invoice on WhatsApp","Enviar fatura pelo WhatsApp");
 
   function handleAdvanceStatus() {
     const stage = (canAssignMachine && machineStage) || nextPipelineStage?.key;
@@ -446,20 +446,24 @@ export default function OrderDetail() {
   }
 
   async function handleNotifyCustomer() {
-    if (!readyWhatsAppPhone) {
-      toast({ title: t("phone_number"), description: t("customer_phone_missing"), variant: "destructive" });
-      return;
-    }
-
+    if (!notification || !mayNotify || preparing || !readyWhatsAppPhone) return;
+    setPreparing(true);
     try {
-      if(order.intake)await exportOrderReceipt({order,symbol,settings:receiptSettings},"html");
-      else await generateDepositReceipt(order, symbol, receiptSettings, "download");
+      if (!await authorizeWhatsApp(order,notification)) throw new Error("Unavailable");
+      if (notification==="sendInvoice") {
+        try {
+          if(order.intake)await exportOrderReceipt({order,symbol,settings:receiptSettings},"html");
+          else await generateDepositReceipt(order, symbol, receiptSettings, "download");
+        } catch {
+          toast({title:t("error"),description:t("receipt_failed"),variant:"destructive"});
+          return;
+        }
+      }
+      setNotification(null);
+      openWhatsApp({phone:readyWhatsAppPhone,text:notification==="sendInvoice" ? buildCustomerWhatsAppMessage() : statusText()});
     } catch {
-      toast({title:t("error"),description:t("receipt_failed"),variant:"destructive"});
-      return;
-    }
-
-    openWhatsApp({ phone: readyWhatsAppPhone, text: buildCustomerWhatsAppMessage() });
+      toast({title:t("error"),description:contactError(i18n.language),variant:"destructive"});
+    } finally { setPreparing(false); }
   }
 
   async function processCancellation(action: "request" | "approve" | "reject") {
@@ -602,8 +606,12 @@ export default function OrderDetail() {
     <div className="flex items-center gap-3">
       <Initials name={order.customer?.name}/>
       <div className="min-w-0 flex-1 break-words"><h2>{order.customer?.name||t("unknown")}</h2><p>{order.customer?.phone}</p></div>
-      {canShowCustomerNotification&&rights.finance&&canNotifyCustomer&&<Button variant="outline" className="text-emerald-700 bg-emerald-50" size="icon" title={t("notify_customer")} aria-label={t("notify_customer")} onClick={handleNotifyCustomer} data-testid="button-notify-customer-whatsapp"><MessageCircle size={19}/></Button>}
+      {(rights.contact||rights.sendInvoice)&&<Button variant="outline" className="text-emerald-700 bg-emerald-50 disabled:bg-muted disabled:text-muted-foreground" size="icon" disabled={!!problem}
+        title={problem || (rights.contact?contactLabel:invoiceLabel)} aria-label={rights.contact?contactLabel:invoiceLabel}
+        aria-describedby={problem?"order-phone-problem":undefined}
+        onClick={()=>setNotification(rights.contact?"contactCustomer":"sendInvoice")} data-testid="button-notify-customer-whatsapp"><MessageCircle size={19}/></Button>}
     </div>
+    {(rights.contact||rights.sendInvoice)&&problem&&<p id="order-phone-problem">{problem}</p>}
     <div className="xp-pair"><span>{order.intake?.trips?.some((v:any)=>v.kind==="delivery")?label("Livraison prévue","Delivery due","Entrega prevista"):label("Retrait prévu","Collection due","Retirada prevista")}</span><b>{order.pickupDate?formatPickup(order):"—"}</b></div>
     <div className="xp-pair"><span>{label("Dépôt","Intake","Entrada")} · {allSites?.find(s=>s.id===order.siteId)?.name}</span><b>{formatDeposit(order)}</b></div>
     {order.intake?.member&&canAccess("memberships")&&<div className="xp-note text-primary"><Check size={16}/>{label("Abonnement au dépôt","Membership at intake","Assinatura no depósito")}</div>}
@@ -886,10 +894,14 @@ export default function OrderDetail() {
       <div className="flex gap-2">{rights.finance&&<Button variant="outline" className="hidden md:flex" onClick={()=>action("invoice")}><ReceiptText size={16}/>{label("Facture","Invoice","Fatura")}</Button>}<MoreActions order={order} detail onAction={action}/></div>
     </div>
     {receiptActions}
-    <Dialog open={notificationOpen&&canNotifyCustomer&&rights.finance} onOpenChange={setNotificationOpen}>
-      <DialogContent><DialogHeader><DialogTitle>{t("notify_customer")}</DialogTitle></DialogHeader>
+    <Dialog open={mayNotify} onOpenChange={open=>{if(!open)setNotification(null)}}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>{notification==="sendInvoice"?invoiceLabel:contactLabel}</DialogTitle></DialogHeader>
         <p>{order.customer?.name} · {order.customer?.phone}</p>
-        <Button onClick={()=>{setNotificationOpen(false);handleNotifyCustomer()}}><MessageCircle size={16}/> WhatsApp</Button>
+        {problem ? <p role="status">{problem}</p> : mayNotify && <>
+          <p className="whitespace-pre-line break-words rounded-lg bg-muted p-3 text-sm">{notification==="sendInvoice"?buildCustomerWhatsAppMessage():statusText()}</p>
+          {notification==="sendInvoice"&&<p className="text-sm">{t("whatsapp_confirmation_hint")}</p>}
+        </>}
+        <Button disabled={!!problem||preparing} onClick={handleNotifyCustomer}><MessageCircle size={16}/> {label("Ouvrir WhatsApp","Open WhatsApp","Abrir WhatsApp")}</Button>
       </DialogContent>
     </Dialog>
     <Dialog open={!!backward&&rights.process} onOpenChange={()=>setBackward("")}>

@@ -25,6 +25,9 @@ for (const [language, storefront, owner] of [
   assert.equal(markup.match(/value="read" selected=""/g)?.length, 1);
   assert.ok(markup.includes(storefront));
   assert.ok(markup.includes(owner));
+  assert.equal(markup.match(/data-testid="team-action-/g)?.length,3);
+  for (const key of ["requestCancellation","contactCustomer","sendInvoice"])
+    assert.ok(markup.includes("team-action-"+key));
 }
 console.log("All agency modules, localized labels and unchanged legacy selections verified.");
 

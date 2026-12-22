@@ -24,7 +24,7 @@ pool.connect = () => { throw Error("No network DB") };
 try {
   for (const q of await generateMigration(generateDrizzleJson({}), generateDrizzleJson(s))) await pg.exec(q);
   const { CURRENT_LEGAL_DOCUMENTS: l } = await import("./legal");
-  const users = ["owner", "manager", "operator"];
+  const users = ["owner", "manager", "operator", "custom"];
   const stages = ["washing", "ready", "received", "ready"];
   await db.insert(s.users).values(users.map(id => ({ id, firstName:id+" prénom", userType: id === "owner" ? "owner" : "staff", organisationId: 100 })));
   await db.insert(s.organisations).values({ id: 100, ownerId: "owner", name: "Test" });
@@ -195,6 +195,36 @@ try {
   assert.deepEqual(await call("manager", counter, 200), { count: 0 });
   const events = await pg.query("SELECT status FROM order_status_history WHERE order_id=1 ORDER BY id");
   assert.deepEqual(events.rows.map(row => row.status), ["washing", "cancellation_requested", "cancelled"]);
+  const permissions = {orders:"read",customers:"read",payments:"none"};
+  const rights = async (requestCancellation:boolean,contactCustomer:boolean,sendInvoice:boolean) => {
+    const profile={title:"Accueil",permissions,actions:{requestCancellation,contactCustomer,sendInvoice}};
+    await pg.query("UPDATE site_members SET access_profile=$1 WHERE user_id='custom' AND site_id=10",[JSON.stringify(profile)]);
+  };
+  const notify = "/api/orders/4/whatsapp";
+  const chat = {action:"contactCustomer"}, invoice={action:"sendInvoice"};
+  await rights(false,true,false);
+  await call("custom",notify,422,chat);
+  await pg.exec("UPDATE customers SET phone='6 51 00 00 00' WHERE id=1");
+  assert.deepEqual(await call("custom",notify,200,chat),{customerId:1,phone:"237651000000",status:"ready"});
+  await call("custom",notify,403,invoice);
+  await call("custom","/api/orders/5/whatsapp",403,chat);
+  await call("custom","/api/orders/4/request-cancellation",403,reason);
+  permissions.payments="read";
+  await rights(true,false,true);
+  await call("custom",notify,403,chat);
+  await call("custom",notify,200,invoice);
+  await call("custom","/api/orders/4/status",403,{status:"washing"});
+  await call("custom","/api/orders/5/request-cancellation",403,reason);
+  const requested = await call("custom","/api/orders/4/request-cancellation",200,reason);
+  assert.deepEqual(Object.keys(requested).sort(), ["cancellationReason","cancellationRequestedAt","id","status"]);
+  await call("custom",notify,409,invoice);
+  await call("custom","/api/orders/4/approve-cancellation",403,{});
+  await call("custom","/api/orders/4/reject-cancellation",403,{});
+  assert.equal((await call("owner","/api/orders/4",200)).cancellationRequesterName,"custom prénom");
+  await call("owner","/api/orders/4/reject-cancellation",200,{note:"Conserver"});
+  await rights(false,false,false);
+  await call("custom",notify,403,invoice);
+  await call("custom","/api/orders/4/request-cancellation",403,reason);
   console.log("Pilotage, site roles, cancellation queue, history, payments and subscription quotas passed");
 } finally {
   await pg.close();

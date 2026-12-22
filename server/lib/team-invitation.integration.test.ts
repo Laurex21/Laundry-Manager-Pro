@@ -113,7 +113,8 @@ try {
   }
   const createPath = base + "/sites/:site/invitations";
   const updatePath = base + "/sites/:site/:kind/:id";
-  const profile = { title: "Caisse", permissions: { payments: "write", orders: "read" } };
+  const profile = { title: "Caisse", permissions: { payments: "write", orders: "read" },
+    actions:{ requestCancellation:true,contactCustomer:false,sendInvoice:false } };
   const params = { org: "100", site: "10" };
   const creation = await platform("post", createPath, params, { role: "custom", accessProfile: profile, identifier: "cash@example.test" });
   assert.equal(creation.status, 201);

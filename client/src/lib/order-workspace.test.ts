@@ -63,3 +63,50 @@ test("The original mixed service snapshot takes priority over later catalogue ch
   const intake = { lines: [{ unit: "kg", quantity: "2.5" }, { unit: "kg", quantity: "0.4" }, { unit: "piece", quantity: 2 }] };
   assert.deepEqual(quantities({ intake, serviceQuantities }), { kg: "2.9", pieces: "2", kind: "mixed" });
 });
+
+import { noOrderActions, profileSchema } from "@shared/team-access";
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { statusMessage, phoneProblem, authorizeWhatsApp } from "./order-whatsapp";
+
+test("Each custom action is independently revocable, never grants review or stage changes",()=>{
+  for (let mask=0;mask<8;mask++) {
+    const actions={requestCancellation:!!(mask&1),contactCustomer:!!(mask&2),sendInvoice:!!(mask&4)};
+    const profile=profileSchema.parse({title:"Test",permissions:{orders:"read",customers:"read",payments:"read"},actions});
+    const access={...staff,role:"custom",orders:false,payments:false,profile};
+    const rights=orderRights(ready,access);
+    assert.deepEqual([rights.request,rights.contact,rights.sendInvoice],[actions.requestCancellation,actions.contactCustomer,actions.sendInvoice]);
+    assert.ok(!rights.process && !rights.charge);
+    const pending=orderRights({...ready,status:"cancellation_requested"},access);
+    assert.ok(!pending.request && !pending.review && !pending.contact && !pending.sendInvoice);
+    assert.equal(orderRights({...ready,status:"delivered"},access).request,false);
+    assert.equal(orderRights(ready,{...access,historical:true}).request,false);
+  }
+  const actions={...noOrderActions,sendInvoice:true};
+  assert.ok(!profileSchema.safeParse({title:"Test",permissions:{orders:"read",customers:"read"},actions}).success);
+  const profile=profileSchema.parse({title:"Test",permissions:{orders:"read",customers:"read",payments:"read"}});
+  const old=orderRights(ready,{...staff,role:"custom",profile});
+  assert.ok(old.contact && old.sendInvoice && !old.request);
+  const limited=orderRights(ready,{...staff,role:"custom",viewPayments:false,profile:{...profile,
+    permissions:{orders:"read",customers:"read"},actions:{...noOrderActions,contactCustomer:true}}});
+  assert.ok(limited.contact && !limited.finance && !limited.sendInvoice);
+});
+
+test("WhatsApp validates destinations and does not expose amounts in status messages",async t=>{
+  for (const phone of ["600 000 000","00237 600 000 000","+237600000000"])
+    assert.equal(orderWhatsAppPhone(phone),"237600000000");
+  assert.equal(orderWhatsAppPhone("+33 6 10 20 30 40"),"33610203040");
+  for (const phone of [undefined,null," ","600","60000000","23760000000","+237600000","00237600000","+237666666666","000000000","client600000000","1234567890123456"])
+    assert.equal(orderWhatsAppPhone(phone),null);
+  assert.match(phoneProblem("","fr"),/Aucun numéro/);
+  assert.match(phoneProblem("600","fr"),/invalide/);
+  const message=statusMessage("fr","Alice Test","Pressing","N° 85","Reçu");
+  assert.match(message,/Alice/);
+  assert.match(message,/N° 85/);
+  assert.doesNotMatch(message,/payé|solde|total|facture|FCFA/i);
+  const order={id:1,customerId:2,customer:{phone:"600000000"},status:"ready"};
+  let result={status:"ready",customerId:2,phone:"237600000000"};
+  t.mock.method(globalThis,"fetch",async()=>Response.json(result));
+  assert.ok(await authorizeWhatsApp(order,"contactCustomer"));
+  result={...result,phone:"237600000001"};
+  assert.equal(await authorizeWhatsApp(order,"contactCustomer"),false);
+});

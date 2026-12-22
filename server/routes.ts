@@ -58,8 +58,9 @@ import { registerSiteInvestmentRoutes } from "./lib/site-investment";
 import { registerSiteTreasuryRoutes } from "./lib/site-treasury";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { hasSaasFeature } from "@shared/saas-plans";
-import { services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
+import { customers as customerTable, services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
 import { transportSchema, defaultTransport } from "@shared/order-intake";
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
 import { cancellationActors } from "./lib/cancellation-actors";
 import { clockPattern } from "@shared/order-dates";
 import { depositDate } from "./lib/deposit-date";
@@ -1038,6 +1039,23 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(updated);
   });
 
+  // Verify the live site assignment and destination before preparing a WhatsApp handoff.
+  // The client launches WhatsApp locally. This endpoint never sends a message.
+  app.post("/api/orders/:id/whatsapp", isAuthenticated, async (req, res) => {
+    const parsed = z.object({action:z.enum(["contactCustomer","sendInvoice"])}).strict().safeParse(req.body);
+    if (!parsed.success) return res.sendStatus(400);
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.sendStatus(400);
+    const [order] = await db.select({customerId:orders.customerId,status:orders.status,phone:customerTable.phone})
+      .from(orders).innerJoin(customerTable,eq(customerTable.id,orders.customerId))
+      .where(and(eq(orders.id,id),inArray(orders.siteId,scopedSites(req)))).limit(1);
+    if (!order) return res.sendStatus(403);
+    if (["cancelled","canceled","cancellation_requested"].includes(order.status)) return res.sendStatus(409);
+    const phone = orderWhatsAppPhone(order.phone);
+    if (!phone) return res.sendStatus(422);
+    res.set("Cache-Control","private, no-store").json({ phone, customerId:order.customerId, status:order.status });
+  });
+
   app.post("/api/orders/:id/request-cancellation", isAuthenticated, async (req, res) => {
     const parsed = cancellationRequestSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "A valid reason is required" });
@@ -1055,7 +1073,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         metadata: { reason, requested: true },
       });
     }
-    res.json(updated);
+    res.json((req as any).customTeamSite ? {
+      id: updated.id, status: updated.status, cancellationRequestedAt: updated.cancellationRequestedAt,
+      cancellationReason: updated.cancellationReason,
+    } : updated);
   });
 
   app.post("/api/orders/:id/approve-cancellation", isAuthenticated, async (req, res) => {

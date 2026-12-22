@@ -1,3 +1,5 @@
+import { orderWhatsAppPhone } from "@shared/order-whatsapp";
+import { phoneProblem } from "@/lib/order-whatsapp";
 import { OrderIdentity } from "@/components/order-identity";
 import { ReceptionDashboard, ReceptionSitePicker } from "@/components/reception-overview";
 import { isReceptionRole } from "@/lib/reception";
@@ -68,7 +70,7 @@ export default function Dashboard() {
 
 function GeneralDashboard() {
   const { openWhatsApp } = useWhatsAppLauncher();
-  const { currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
+  const { canContactCustomers, currentSite, allSites, isOwner, userRole, switchSite, isSwitchingSite, hasFeature, user, canAccess } = useAuth();
   const historical = historicalSite(user);
   const canAnalyze = hasFeature("reports") && !historical;
   const scope = [user?.id, currentSite?.id ?? "all"] as const;
@@ -480,6 +482,8 @@ function GeneralDashboard() {
                 <div className="divide-y divide-border/30">
                   {readyForPickup.slice(0, 5).map((order: any) => {
                     const overdueOrder: any = overduePickupById.get(order.id);
+                    const phone = orderWhatsAppPhone(order.customer?.phone);
+                    const reminderUrl = overdueOrder?.whatsappUrl;
                     return (
                       <div key={order.id} className="flex items-center justify-between gap-3 py-2" data-testid={`row-ready-${order.id}`}>
                         <div className="min-w-0">
@@ -491,17 +495,20 @@ function GeneralDashboard() {
                           </p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          {overdueOrder?.whatsappUrl && (
-                            <Button
+                          {canContactCustomers && overdueOrder && (
+                            <div className="grid justify-items-center gap-1">
+                            <Button disabled={!phone || !reminderUrl}
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="h-8 w-8 text-[#128C7E] hover:bg-emerald-50 hover:text-[#128C7E]"
-                              onClick={() => openWhatsApp(whatsappRequestFromUrl(overdueOrder.whatsappUrl))}
+                              className="h-8 w-8 text-[#128C7E] hover:bg-emerald-50 hover:text-[#128C7E] disabled:text-muted-foreground"
+                              onClick={() => { if (phone && reminderUrl) openWhatsApp({...whatsappRequestFromUrl(reminderUrl),phone}); }}
                               aria-label={`WhatsApp ${order.customer?.name ?? ""} ${orderDisplayLabel(order, i18n.language)}`}
                             >
                               <MessageCircle className="h-4 w-4" aria-hidden="true" />
                             </Button>
+                            {!phone&&<small className="max-w-24">{phoneProblem(order.customer?.phone,i18n.language)}</small>}
+                            </div>
                           )}
                           <Button asChild variant="ghost" size="icon" className="h-7 w-7">
                             <Link href={`/orders/${order.id}`} aria-label={`${t('view_order')} ${order.customer?.name ?? ''} ${orderDisplayLabel(order, i18n.language)}`}>

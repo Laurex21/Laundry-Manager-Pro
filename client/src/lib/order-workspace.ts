@@ -1,12 +1,14 @@
+import { orderActions, permits, type TeamProfile } from "@shared/team-access";
 import { addDecimals, compareDecimals, multiplyDecimal } from "@shared/exact-decimal";
 
 export function orderRights(order: {
   siteId?: number|null; status: string; paymentStatus: string; paymentsRestricted?: boolean;
 }, access: {
   currentSiteId?: number|null; historical: boolean; role: string; manager: boolean;
-  orders: boolean; viewPayments: boolean; payments: boolean; quality: boolean;
+  profile?:TeamProfile|null; suspended?:boolean; orders: boolean; viewPayments: boolean; payments: boolean; quality: boolean;
 }) {
   const custom = access.role === "custom";
+  const actions = orderActions(access.profile);
   const active = !["cancelled", "canceled", "cancellation_requested"].includes(order.status);
   const writable = access.orders && !access.historical;
   const process = writable && active && order.status !== "delivered";
@@ -17,8 +19,10 @@ export function orderRights(order: {
     charge: active && finance && access.payments && !access.historical && order.paymentStatus !== "paid"
       && order.siteId != null && (access.currentSiteId == null || access.currentSiteId === order.siteId),
     correct: writable && active && access.manager,
-    request: process && !custom,
-    review: writable && access.manager && order.status === "cancellation_requested",
+    request: custom ? actions.requestCancellation && active && order.status !== "delivered" && !access.historical && !access.suspended : process,
+    contact: active && !access.historical && !access.suspended && (!custom || (actions.contactCustomer && permits(access.profile,"orders"))),
+    sendInvoice: active && finance && !access.historical && !access.suspended && (!custom || actions.sendInvoice),
+    review: !custom && writable && access.manager && order.status === "cancellation_requested",
     returns: order.status === "delivered" && access.quality,
     // Custom profiles have no write route for the individual garment endpoints.
     check: process && !custom,

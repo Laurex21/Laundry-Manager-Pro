@@ -1,10 +1,14 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { readOnlyTeamModules, teamModuleGroups, teamModuleLabels, type TeamAssignment, type TeamModule, type AccessLevel } from "@shared/team-access";
+import { noOrderActions, orderActions, permits, type OrderAction, type TeamProfile, readOnlyTeamModules, teamModuleGroups, teamModuleLabels, type TeamAssignment, type TeamModule, type AccessLevel } from "@shared/team-access";
 import { Input } from "@/components/ui/input";
 
 const messages = {
   fr: {
+    actions:"Actions autorisées", cancellation:"Demander une annulation", contact:"Contacter un client sur WhatsApp", invoice:"Envoyer une facture sur WhatsApp",
+    cancelHint:"Lecture des commandes requise. Seuls le propriétaire et le responsable décident.",
+    contactHint:"Lecture des clients requise. Le message de suivi de commande ne contient aucun montant.",
+    invoiceHint:"Lecture des commandes, des clients et des paiements requise. Le téléchargement reste indépendant.",
     storefront: "Boutique WhatsApp", groups: ["Activité de l’agence", "Production et qualité", "Pilotage et finances"],
     owner: "Réservés au propriétaire", ownerOptions: "Paramètres de l’entreprise, gestion des accès de l’équipe et abonnement Xpress Pro",
     operator: "Opérateur", manager: "Manager (gérant)", custom: "Personnalisé",
@@ -16,6 +20,10 @@ const messages = {
     dependencies: "Enregistrer un paiement nécessite de consulter les commandes. Créer une commande nécessite de consulter les clients et le catalogue. Gérer la qualité nécessite de consulter les commandes. Gérer les abonnements nécessite de consulter les clients et encaisser exige le droit de modifier les paiements.",
   },
   en: {
+    actions:"Allowed actions", cancellation:"Request an order cancellation", contact:"Contact a customer on WhatsApp", invoice:"Send an invoice on WhatsApp",
+    cancelHint:"Requires order access. Only owners and managers can decide.",
+    contactHint:"Requires customer access. Order status messages exclude amounts.",
+    invoiceHint:"Requires order, customer and payment access. Downloading is separate.",
     storefront: "WhatsApp Store", groups: ["Agency operations", "Production and quality", "Reports and finances"],
     owner: "Owner-only", ownerOptions: "Business settings, team permissions and Xpress Pro subscription",
     operator: "Operator", manager: "Manager", custom: "Custom",
@@ -27,6 +35,10 @@ const messages = {
     dependencies: "Recording payments requires viewing orders. Creating orders requires viewing customers and the catalogue. Managing quality cases requires order access. Managing memberships requires customer access, and collecting subscription payments requires payment write access.",
   },
   pt: {
+    actions:"Ações permitidas", cancellation:"Pedir o cancelamento de um pedido", contact:"Contactar cliente pelo WhatsApp", invoice:"Enviar fatura pelo WhatsApp",
+    cancelHint:"Exige consulta dos pedidos. Só o proprietário e o gerente podem decidir.",
+    contactHint:"Exige consulta dos clientes. Mensagens de estado não incluem valores.",
+    invoiceHint:"Exige consulta de pedidos, clientes e pagamentos. A transferência é independente.",
     storefront: "Loja no WhatsApp", groups: ["Atividade da agência", "Produção e qualidade", "Gestão e finanças"],
     owner: "Reservado ao proprietário", ownerOptions: "Definições da empresa, acessos da equipa e assinatura Xpress Pro",
     operator: "Operador", manager: "Gerente", custom: "Personalizado",
@@ -42,7 +54,13 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
   const { t, i18n } = useTranslation();
   const copy = messages[i18n.language.split("-")[0] as keyof typeof messages] ?? messages.en;
   const name = useId();
-  const profile = value.accessProfile ?? { title: "", permissions: {} };
+  const profile:TeamProfile = value.accessProfile ?? { title: "", permissions: {}, actions:noOrderActions };
+  const actions = orderActions(profile);
+  const options: [OrderAction,string,string,boolean][] = [
+    ["requestCancellation",copy.cancellation,copy.cancelHint,permits(profile,"orders")],
+    ["contactCustomer",copy.contact,copy.contactHint,permits(profile,"customers")],
+    ["sendInvoice",copy.invoice,copy.invoiceHint,permits(profile,"orders") && permits(profile,"customers") && permits(profile,"payments")],
+  ];
   function permissionRow(module: TeamModule) {
     const minimalRead = module === "orders" && (profile.permissions.payments === "write" || profile.permissions.qualityOperations === "write")
       || (module === "customers" || module === "services") && profile.permissions.orders === "write"
@@ -57,7 +75,8 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
           if ((module === "payments" || module === "qualityOperations") && level === "write") ensureRead("orders");
           if (module === "memberships" && level === "write") ensureRead("customers");
           if (module === "orders" && level === "write") { ensureRead("customers"); ensureRead("services"); }
-          onChange({ role: "custom", accessProfile: { ...profile, permissions } });
+          const updated = { ...profile, permissions, actions };
+          onChange({ role:"custom", accessProfile:{...updated,actions:orderActions(updated)} });
         }}>
         <option value="none" disabled={minimalRead}>{copy.none}</option>
         <option value="read">{copy.read}</option>
@@ -81,6 +100,15 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
       {teamModuleGroups.map((modules, index) => <fieldset key={modules[0]}>
         <legend className="text-sm font-semibold">{copy.groups[index]}</legend>
         {modules.map(permissionRow)}
+        {index===0 && <fieldset className="my-3 rounded-lg bg-muted/50 px-3 py-1">
+          <legend className="text-sm font-semibold">{copy.actions}</legend>
+          {options.map(([key,title,hint,enabled])=><label key={key} className="flex min-h-12 items-start gap-3 py-2">
+            <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-primary" data-testid={"team-action-"+key}
+              disabled={!enabled} checked={actions[key]} onChange={e=>onChange({role:"custom",
+                accessProfile:{...profile,actions:{...actions,[key]:e.target.checked}}})}/>
+            <span className="text-sm">{title}<small className="block text-xs text-muted-foreground">{hint}</small></span>
+          </label>)}
+        </fieldset>}
       </fieldset>)}
       <p className="text-xs text-muted-foreground"><strong>{copy.owner}</strong> · {copy.ownerOptions}</p>
       <p className="text-xs text-muted-foreground">{copy.dependencies}</p>

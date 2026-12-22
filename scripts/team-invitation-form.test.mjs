@@ -131,10 +131,26 @@ try {
   assert.equal(byId('button-send-invite').disabled, true);
   await act(async () => fill(document.querySelector('input[placeholder="Responsable de caisse"]'), 'Caisse'));
   const payment = [...document.querySelectorAll('label')].find(label => label.textContent.startsWith(i18n.t('payments')) && label.querySelector('select')).querySelector('select');
+  const action = key => byId('team-action-' + key);
+  for (const key of ['requestCancellation','contactCustomer','sendInvoice']) {
+    assert.equal(action(key).checked, false);
+    assert.equal(action(key).disabled, true);
+  }
   await act(async () => { payment.value = 'write'; payment.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  await act(async () => action('requestCancellation').click());
+  assert.equal(action('contactCustomer').disabled, true);
+  assert.equal(action('sendInvoice').disabled, true);
+  const customers = [...document.querySelectorAll('label')].find(label => label.textContent.startsWith(i18n.t('customers')) && label.querySelector('select')).querySelector('select');
+  await act(async () => { customers.value = 'read'; customers.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  assert.equal(action('sendInvoice').disabled, false);
+  assert.equal(action('sendInvoice').checked, false);
+  await act(async () => action('contactCustomer').click());
   await act(async () => byId('button-send-invite').click());
   await waitForElement('[role="dialog"] input[readonly]');
-  assert.deepEqual(pending.at(-1).accessProfile, { title: 'Caisse', permissions: { payments: 'write', orders: 'read' } });
+  assert.deepEqual(pending.at(-1).accessProfile, {
+    title: 'Caisse', permissions: { payments: 'write', orders: 'read', customers:'read' },
+    actions: { requestCancellation:true, contactCustomer:true, sendInvoice:false },
+  });
 
   const { AdminTeamAccess } = await import('../client/src/components/admin-team-access.tsx');
   const base = '/api/platform-admin/organisations/9/team-access';

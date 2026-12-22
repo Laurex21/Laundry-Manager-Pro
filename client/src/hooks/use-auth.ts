@@ -163,6 +163,9 @@ export function useAuth() {
     switchSite: switchSiteMutation.mutate,
     isSwitchingSite: switchSiteMutation.isPending,
     canAccess,
+    // Older profiles used the WhatsApp shortcuts of their existing customer modules.
+    canContactCustomers: userRole !== "custom" || (!!user?.accessProfile &&
+      (!user.accessProfile.actions || (user.accessProfile.actions.contactCustomer && permits(user.accessProfile,"customers")))),
     canWrite: (module: TeamModule) => !user?.agencyAccessRevoked && !user?.saasSuspended
       && (userRole !== "custom" || permits(user?.accessProfile, module, true)),
   };
