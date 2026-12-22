@@ -1145,7 +1145,7 @@ export class DatabaseStorage implements IStorage {
 
   async updateMachine(id: number, siteId: number, data: Partial<InsertMachine>): Promise<Machine | undefined> {
     return db.transaction(async tx=>{
-      const [current] = await tx.select().from(machines).where(and(eq(machines.id,id),eq(machines.siteId,siteId))).for("update");
+      const [current] = await tx.select().from(machines).where(and(eq(machines.id, id), eq(machines.siteId, siteId))).for("update");
       if (!current) return undefined;
       if ((data.status && data.status!==current.status) || (data.type && data.type!==current.type) ||
           (data.capacityKg !== undefined && Number(data.capacityKg)!==Number(current.capacityKg))) {
@@ -1153,7 +1153,7 @@ export class DatabaseStorage implements IStorage {
           AND status IN ('preparing','running') LIMIT 1`);
         if (reserved.rows.length) throw new GarmentVerificationError("Terminez ou annulez le cycle avant de modifier cette machine.");
       }
-      const [updated] = await tx.update(machines).set(data).where(and(eq(machines.id,id),eq(machines.siteId,siteId))).returning();
+      const [updated] = await tx.update(machines).set(data).where(and(eq(machines.id, id), eq(machines.siteId, siteId))).returning();
       return updated;
     });
   }
