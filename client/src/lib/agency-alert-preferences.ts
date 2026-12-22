@@ -1,4 +1,4 @@
-import { alertKinds, type AgencyAlert, type AlertKind } from "@shared/agency-alerts";
+import { alertKinds, alertOccurrence, type AgencyAlert, type AlertKind } from "@shared/agency-alerts";
 
 export type AlertMode = "sound" | "count" | "off";
 export interface AlertPreferences {
@@ -6,7 +6,7 @@ export interface AlertPreferences {
   modes: Record<AlertKind, AlertMode>;
 }
 export function parsePreferences(value: string | null): AlertPreferences {
-  const defaults: AlertPreferences = { muted: false, modes: { request: "count", quote: "count", pickup: "count" } };
+  const defaults: AlertPreferences = { muted: false, modes: Object.fromEntries(alertKinds.map(k=>[k,"count"])) as AlertPreferences["modes"] };
   try {
     const stored = JSON.parse(value ?? "{}");
     defaults.muted = stored?.muted === true;
@@ -24,7 +24,7 @@ export function nextAlertSound(items: AgencyAlert[], previous: Set<string> | und
   if (!previous || prefs.muted) return;
   let sound: "request" | "standard" | undefined;
   for (const item of items) {
-    if (previous.has(item.key) || prefs.modes[item.kind] !== "sound") continue;
+    if (previous.has(alertOccurrence(item)) || prefs.modes[item.kind] !== "sound") continue;
     if (item.kind === "request") return "request";
     sound = "standard";
   }

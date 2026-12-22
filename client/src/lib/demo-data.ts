@@ -409,6 +409,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   // Auth
   if (path === "/api/auth/user") return makeDemoUser(selectedSiteId);
 
+  if (path === "/api/notifications") return {siteId:Number(new URLSearchParams(url.split("?")[1]).get("site")),storefront:false,items:[]};
   // Stats
   if (path === "/api/stats") return makeStats(selectedSiteId);
 

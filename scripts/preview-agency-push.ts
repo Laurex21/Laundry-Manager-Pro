@@ -31,7 +31,7 @@ app.use((req, res, next) => {
 app.use(express.json());
 registerStorefrontRoutes(app, { service, push, auth: (_q,_s,next) => next(), limit: (_q,_s,next) => next(), enabled: () => true, actor: async () => f.actor });
 app.get("/api/auth/user", (_q,res) => res.json({ id: f.actor.userId, role:"owner", userType:"owner", firstName:"Équipe", businessName:site.name, currentSite:site, allSites:[site], legalAcceptance:{ required:false } }));
-app.get("/api/orders/agency-alerts", async (_q,res) => res.json(await readAgencyAlerts(database,1,1,true,"Africa/Douala")));
+app.get(["/api/orders/agency-alerts","/api/notifications"], async (_q,res) => res.json(await readAgencyAlerts(database,1,1,true,"Africa/Douala")));
 app.get("/api/settings", (_q,res) => res.json({ businessName:site.name, currency:"XAF", language:"fr" }));
 app.get("/api/{*rest}", (_q,res) => res.sendStatus(404));
 app.use(express.static(path.resolve("dist/public")));

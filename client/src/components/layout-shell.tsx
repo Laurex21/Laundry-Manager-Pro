@@ -14,7 +14,7 @@ import { isDemoMode, exitDemoMode } from "@/lib/demo-mode";
 import { useCurrency, type Currency } from "@/hooks/use-currency";
 import { CURRENCIES, currencyName } from "@/lib/currency-registry";
 import {
-  LayoutDashboard, ShoppingBag, Users, Menu, LogOut, Shirt, Receipt, House, Store, Search, RotateCcw, MessageCircle, Wallet, FileText, Pencil, LayoutGrid,
+  Bell, LayoutDashboard, ShoppingBag, Users, Menu, LogOut, Shirt, Receipt, House, Store, Search, RotateCcw, MessageCircle, Wallet, FileText, Pencil, LayoutGrid,
   PackageCheck, UserPlus, Globe, Banknote, CreditCard, BarChart3, Check, Cog, UserCheck, TrendingUp,
   Settings, Building2, ChevronDown, MoreHorizontal, ChevronRight, ArrowLeft,
   ListChecks, CircleHelp, Download, Boxes, Handshake, GraduationCap,
@@ -55,6 +55,7 @@ const NAV_GROUPS: NavGroup[] = [
     color: "bg-blue-100 text-blue-700",
     items: [
       { icon: ShoppingBag, labelKey: "orders", href: "/orders", page: "orders" },
+      { icon: Bell, labelKey: "notification_centre", href: "/notifications", page: "notifications" },
       { icon: LayoutGrid, labelKey: "workshop", href: "/atelier", page: "workshop" },
       { icon: Store, labelKey: "Boutique WhatsApp", href: "/boutique", page: "storefront" },
       { icon: Cog, labelKey: "machines", href: "/machines", page: "machines" },
@@ -412,6 +413,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/atelier": "workshop",
   "/pilotage": "pilotage",
   "/customers": "customers",
+  "/notifications": "notification_centre",
   "/customer-follow-ups": "customer_follow_up",
   "/services": "services",
   "/expenses": "expenses",
@@ -864,8 +866,8 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
             <div className="hidden min-w-0 lg:block"><SiteSwitcher/></div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {user && alertSite && canAccess("orders") && <AgencyAlertBell key={JSON.stringify([user.id, alertSite.id, userRole, user.accessProfile])}
-              userId={user.id} siteId={alertSite.id} roleKey={JSON.stringify([userRole, user.accessProfile])} />}
+            {user && alertSite && canAccess("notifications") && <AgencyAlertBell key={JSON.stringify([user.id, alertSite.id, userRole, user.accessProfile])}
+              userId={user.id} siteId={alertSite.id} roleKey={JSON.stringify([userRole, user.accessProfile,user.saas?.plan,user.planSlug])} />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" aria-label={t("help", "Help")} data-testid="button-help-menu">
