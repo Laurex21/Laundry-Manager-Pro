@@ -13,7 +13,11 @@ type Dependencies = {
   shop: (site: number, org: number) => Promise<AgencyAlert[]>;
 };
 export function automationPaused() {
-  return automaticMaintenanceSuspended() || process.env.XPRESSPRO_AUTOMATIONS_PAUSED === "true";
+  // Production may explicitly enable signed agency checks while unrelated
+  // maintenance (billing, loyalty, schema repairs) stays suspended.
+  if (process.env.XPRESSPRO_AUTOMATIONS_PAUSED === "true") return true;
+  return automaticMaintenanceSuspended() &&
+    !(process.env.NODE_ENV === "production" && process.env.XPRESSPRO_AGENCY_CHECKS_ENABLED === "true");
 }
 
 export async function automationHealth(db: Db, site: number): Promise<AutomationPage["background"]> {
