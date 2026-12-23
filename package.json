@@ -232,7 +232,7 @@
   },
   "overrides": {
     "browserslist": "4.28.7",
-    "postcss-selector-parser": "6.1.5",
+    "postcss-selector-parser": "6.1.6",
     "drizzle-kit": {
       "@esbuild-kit/esm-loader": "npm:tsx@^4.20.4"
     },
