@@ -10,7 +10,9 @@ const ref = "refs/heads/main";
 const path = ".github/workflows/automation-check.yml";
 const workflow = readFileSync(path, "utf8");
 assert(workflow.includes("endpoint=" + audience));
-assert(workflow.includes('cron: "2-59/5 * * * *"'));
+const minutes = Array.from({ length: 12 }, (_, index) => 2 + index * 5);
+assert(workflow.includes('cron: "' + minutes.join(",") + ' * * * *"'));
+assert(workflow.includes("for batch in {1..9}; do"));
 assert(!workflow.includes("actions/checkout"));
 const now = Math.floor(Date.now() / 1000);
 const sign = async (override = {}) => "Bearer " + await new SignJWT({
