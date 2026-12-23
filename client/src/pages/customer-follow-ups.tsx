@@ -14,7 +14,10 @@ import { Loader2, ArrowLeft, Check } from "lucide-react";
 import { followUpLabels } from "@/lib/follow-up-labels";
 import { clientTimeZoneHeaders } from "@/lib/queryClient";
 import { historicalSite } from "@/lib/access-feedback";
-import { localDay, reminderInstant, base } from "@/lib/customer-relations";
+import { composeMessage } from "@shared/automations";
+import {pendingAlert,type AgencyFeed} from "@shared/agency-alerts";
+import {notificationUrl} from "@/hooks/use-notifications";
+import { price, localDay, reminderInstant, base } from "@/lib/customer-relations";
 import { RelationsOverview } from "@/components/relations-overview";
 import { RelationsProfile } from "@/components/relations-profile";
 import { ContactCentre } from "@/components/relations-contact";
@@ -95,6 +98,19 @@ export function FollowUpWorkspace({ id }: { id: number | null }) {
     refetchInterval: 60_000,
     refetchOnReconnect: "always",
     refetchOnMount: "always",
+  });
+  const auto = params.get("auto");
+  const resolveDraft = async () => {
+    if (!auto || !currentSite || !contact) return;
+    const feed: AgencyFeed = await request(notificationUrl(currentSite.id));
+    if (feed.siteId !== currentSite.id) return;
+    const item=feed.items.find(a=>a.key===auto && a.href===base+"/"+id && a.contact==="allowed" && pendingAlert(a,Date.now()));
+    if(!item?.automation || item.automation.mode!=="validate")return;
+    return item.automation;
+  };
+  const rule=useQuery({
+    queryKey:[...qkey,id,"automation",auto], enabled:!!(auto && currentSite && contact && id),
+    queryFn: async()=> (await resolveDraft())??null, refetchOnMount:"always",refetchInterval:30000,
   });
   const initial = followUpChannels.find((x) => x === params.get("via"));
   const [compose, setCompose] = useState(!!initial),
@@ -194,6 +210,7 @@ export function FollowUpWorkspace({ id }: { id: number | null }) {
       );
       setRecording(false);
       void qc.invalidateQueries({queryKey:["/api/notifications"]});
+      void qc.invalidateQueries({queryKey:["/api/automations"]});
       setCompose(false);
       await qc.invalidateQueries({ queryKey: ["/api/customer-follow-ups"] });
     } catch (e) {
@@ -305,8 +322,12 @@ export function FollowUpWorkspace({ id }: { id: number | null }) {
           {success}
         </p>
       )}
-      {centre ? (
+      {centre && auto && (!rule.data || rule.isError) ? (
+        <p role="status">{rule.isLoading?text("Vérification…","Checking…"):text("Ce rappel n’est plus disponible. Revenez aux notifications.","Reminder unavailable. Return to notifications.")} <Link href="/notifications">Notifications</Link></p>
+      ) : centre ? (
         <ContactCentre
+          key={auto||"manual"}
+          prepared={rule.data?.fields && rule.data.template ? composeMessage(rule.data.template,rule.data.fields,n=>price(n,symbol,text("fr","en")==="fr")) : undefined}
           data={data}
           channel={channel}
           change={setChannel}
@@ -316,7 +337,13 @@ export function FollowUpWorkspace({ id }: { id: number | null }) {
           symbol={symbol}
           back={() => setCompose(false)}
           record={record}
-          reload={async () => (await detail.refetch({ throwOnError: true })).data}
+          reload={async () => {
+            if(auto && JSON.stringify(await resolveDraft())!==JSON.stringify(rule.data)) {
+              void rule.refetch();
+              return undefined;
+            }
+            return (await detail.refetch({throwOnError:true})).data;
+          }}
         />
       ) : (
         <RelationsProfile

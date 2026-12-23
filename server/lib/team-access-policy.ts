@@ -67,6 +67,7 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   if (method === "POST" && /^\/api\/orders\/\d+\/whatsapp$/.test(path))
     return allowed("orders") && (body?.action === "contactCustomer" || body?.action === "sendInvoice")
       && orderActions(parsed.data)[body.action as "contactCustomer"|"sendInvoice"];
+  if (path === "/api/automations") return method==="GET"&&(allowed("orders")||allowed("customerFollowUps"));
   if (path === "/api/notifications" && (method === "GET" || method === "POST")) {
     // The route also checks the exact source module, site and event before any write.
     return allowed("orders",method === "POST") || allowed("customerFollowUps",method === "POST");
