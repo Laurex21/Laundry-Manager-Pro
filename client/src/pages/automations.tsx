@@ -70,6 +70,28 @@ function stamp(time: string, zone: string) {
     minute: "2-digit",
   });
 }
+function BackgroundCheck({ health, zone }: { health: NonNullable<AutomationPage["background"]>; zone: string }) {
+  const labels = {
+    ok: "Suivi en arrière-plan actif",
+    waiting: "En attente du premier contrôle en arrière-plan",
+    late: "Contrôle en arrière-plan en retard",
+    failed: "Dernier contrôle en arrière-plan en échec",
+    paused: "Contrôles en arrière-plan suspendus",
+    inactive: "Contrôles inactifs pour cette agence",
+    unavailable: "État du suivi en arrière-plan indisponible",
+  };
+  const healthy = health.status === "ok";
+  return (
+    <div className="background-check" role="status" data-testid="automation-health">
+      <span className={healthy ? "teal" : health.status === "waiting" ? "gray" : "amber"}>
+        {healthy ? <Check size={16} /> : health.status === "waiting" ? <History size={16} /> : <TriangleAlert size={16} />}
+        {labels[health.status]}
+      </span>
+      {health.lastSuccess && <span>Dernier succès le {stamp(health.lastSuccess, zone)} ({zone})</span>}
+      <span>WhatsApp reste soumis à votre validation.</span>
+    </div>
+  );
+}
 function status(s: RunState) {
   return <span className={"tag " + states[s][1]}>{states[s][0]}</span>;
 }
@@ -313,6 +335,7 @@ function Workspace({ site, name, scope }: { site: number; name: string; scope: s
       {error && !toggle && !selected && <p role="alert">{error}</p>}
       {pageNo === 0 && (
         <>
+          {canEdit && data.background && <BackgroundCheck health={data.background} zone={data.zone} />}
           <section className="stats">
             {metrics.map(({ icon: Icon, c, label, count, go }) => (
               <button className="stat" key={label} onClick={go}>

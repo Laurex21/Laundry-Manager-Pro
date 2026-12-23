@@ -20,6 +20,7 @@ import {
   operationalRule,
   extraAlerts,
 } from "./automation-rules";
+import { runAutomationBatch, automationHealth } from "./automation-worker";
 const pg = new PGlite();
 const db = { query: async (sql: string, args: any[]) => ({ rows: (await pg.query(sql, args)).rows }) };
 const now = new Date("2026-12-22T09:30:00Z");
@@ -150,6 +151,35 @@ INSERT INTO customer_subscriptions(customer_id,organisation_id,subscription_plan
   const ops = await operationalAlerts(db, scope, async () => []);
   assert(ops.length === 2 && ops.every((a) => operationalRule(a, scope, p)));
   const all = [...contacts, ...extras.items, ...ops];
+  // No HTTP request or user session. Background evaluation runs first.
+  assert.equal((await automationHealth(db, 10))?.status, "unavailable");
+  await migrate("20261223_automation_checks");
+  await migrate("20261223_automation_checks");
+  await pg.exec(`INSERT INTO saas_accounts(organisation_id,state) VALUES(1,'{"phase":"active","plan":"business","extraStaff":0,"extraSites":0,"activeSiteIds":[10]}');
+    INSERT INTO sites(id,name,organisation_id,is_active) VALUES(12,'Closed',1,false)`);
+  const deps = { saas: () => true, storefront: false, shop: async () => { throw Error("shop disabled"); } };
+  const batch = (minutes: number) => runAutomationBatch(db, deps, new Date(+now + minutes * 60000));
+  const count = async (table: string) => Number((await db.query("SELECT count(*) AS n FROM " + table, [])).rows[0].n);
+  assert.equal((await automationHealth(db, 10))?.status, "waiting");
+  process.env.XPRESSPRO_AUTOMATIONS_PAUSED = "true";
+  assert.equal((await batch(0)).checked, 0);
+  assert.equal((await automationHealth(db, 10))?.status, "paused");
+  delete process.env.XPRESSPRO_AUTOMATIONS_PAUSED;
+  assert.equal(await count("agency_automation_checks"), 0);
+  assert.deepEqual(await batch(0), { checked: 1, inactive: 1, failed: 0, more: false });
+  assert.equal(await count("agency_automation_checks"), 2);
+  assert.equal((await automationHealth(db, 10))?.lastSuccess, now.toISOString());
+  assert.equal((await automationHealth(db, 11))?.status, "inactive");
+  assert.equal((await batch(1)).checked, 0);
+  assert.equal(await count("agency_automation_runs"), all.length);
+  assert.equal(await count("customer_follow_up_events"), 2);
+  assert.equal(await count("agency_notification_actions"), 0);
+  const offline = await automationPage(db, scope, p, all);
+  assert(offline.runs.some(r => r.state === "pending" && r.kind === "balance"));
+  assert(offline.runs.some(r => r.state === "blocked"));
+  assert(offline.runs.every(r => r.state !== "handled"));
+  assert.equal((await db.query("SELECT * FROM agency_automation_runs WHERE site_id<>10", [])).rows.length, 0);
+  assert.equal((await db.query("SELECT * FROM agency_automation_runs WHERE event_key LIKE 'ready/1/%'", [])).rows.length, 0);
   await recordRuns(db, scope, p, all, []);
   await recordRuns(db, scope, p, all, []);
   const journal = await automationPage(db, scope, p, all);
@@ -227,6 +257,23 @@ INSERT INTO customer_subscriptions(customer_id,organisation_id,subscription_plan
       (x) => x.kind === "reminder" && x.reason === "ready" && x.reference === "Ada 7",
     ),
   );
+  await pg.exec(`UPDATE saas_accounts SET state=jsonb_set(state,'{activeSiteIds}','[10,11]')`);
+  const faulty = await runAutomationBatch(db, { ...deps, storefront:true, shop:async () => {
+    await db.query("SELECT * FROM missing_source", []); return [];
+  } }, new Date(+now + 300000));
+  assert.deepEqual(faulty, {checked:1, inactive:0, failed:1, more:false});
+  assert.equal((await automationHealth(db,10))?.status, "failed");
+  assert.equal((await automationHealth(db,10))?.lastSuccess, now.toISOString());
+  assert.equal((await batch(10)).checked, 2);
+  assert.equal((await automationHealth(db,10))?.lastSuccess, new Date(+now + 600000).toISOString());
+  assert.equal((await db.query("SELECT * FROM agency_automation_runs WHERE event_key LIKE 'ready/1/%'", [])).rows.length, 1);
+  assert.equal((await db.query("SELECT * FROM agency_automation_runs WHERE site_id=11 AND result='pending'", [])).rows.length, 1);
+  assert.equal((await batch(15)).checked, 2);
+  assert.equal((await db.query("SELECT * FROM agency_automation_runs WHERE site_id=11", [])).rows.length, 1);
+  await pg.exec(`UPDATE saas_accounts SET state=state||'{"cycleEnd":"2026-12-01T00:00Z"}'::jsonb`);
+  assert.equal((await batch(20)).inactive, 1);
+  assert.equal(await count("customer_follow_up_events"), 3);
+  console.log("PASS background: unattended execution, pauses, isolation, retry, renewal limits and no external action");
   console.log(
     "PASS automations: 16 rules, permissions, isolation, deadlines, variables, snooze, pause, deduplication and history",
   );

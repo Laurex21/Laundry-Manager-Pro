@@ -22,7 +22,7 @@ export async function readAgencyAlerts(database: typeof db, siteId: number, orga
   return { siteId, storefront, items };
 }
 
-export async function shopAlerts(database:typeof db,siteId:number,organisationId:number,storefront:boolean) {
+export async function shopAlerts(database:Pick<typeof db, "select">,siteId:number,organisationId:number,storefront:boolean) {
   const shopRows = storefront ? await database.select({
     id: requests.id, reference: requests.reference, status: requests.status, version: requests.version, createdAt: requests.createdAt,
   }).from(requests).where(and(eq(requests.siteId, siteId), eq(requests.organisationId, organisationId),
