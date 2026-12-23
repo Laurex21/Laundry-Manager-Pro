@@ -18,7 +18,7 @@ const reads: [RegExp, TeamModule][] = [
   [/^\/api\/analytics\/(?:kpis|decision-cockpit|advanced|credit-summary|customer-behavior|storage-occupancy|waste|production-delays|performance-score)$/, "analytics"],
   [/^\/api\/pilotage\/(?:overview|today)$/, "pilotage"],
   [/^\/api\/customer-follow-ups(?:\/\d+)?$|^\/api\/analytics\/customer-follow-up-summary$/, "customerFollowUps"],
-  [/^\/api\/inventory\/(?:products|planning|summary|movements|consumption-breakdown)$|^\/api\/production-cycles$/, "inventory"],
+  [/^\/api\/inventory\/(?:products|planning|summary|movements|consumption-breakdown)$/, "inventory"],
   [/^\/api\/garment-returns(?:\/summary|\/\d+\/events)?$/, "qualityOperations"],
   [/^\/api\/daily-site-reports$/, "dailyReports"],
   [/^\/api\/subscription-plans(?:\/\d+)?$|^\/api\/subscriptions\/dashboard(?:\/export)?$|^\/api\/customer-subscription-summaries$/, "memberships"],

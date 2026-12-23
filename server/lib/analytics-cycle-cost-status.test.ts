@@ -17,6 +17,6 @@ assert.match(inventoryRoutes, /"cycleCostStatus"/);
 assert.match(inventoryRoutes, /ELSE 'in_progress'/);
 assert.match(analytics, /completedProductConsumptionCost/);
 assert.match(analytics, /inProgressProductConsumptionCost/);
-assert.match(inventory, /cycleCostStatus==="completed"/);
+assert.match(inventory, /cycleCostStatus\s*===\s*"completed"/);
 
 console.log("analytics cycle cost status regression passed");

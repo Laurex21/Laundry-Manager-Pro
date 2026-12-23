@@ -1,0 +1,123 @@
+import { stockForecast } from "@shared/decision-support";
+import { useCurrency } from "@/hooks/use-currency";
+import { useTranslation } from "react-i18next";
+
+export const units = ["ml", "l", "g", "kg", "piece"] as const;
+export type Unit = (typeof units)[number];
+export type Product = {
+  id: number;
+  site_id: number;
+  name: string;
+  unit: Unit;
+  current_quantity: string;
+  reorder_level: string;
+  unit_cost: string;
+  is_active: boolean;
+  category: string | null;
+  lowStock: boolean;
+  stockValue: string;
+};
+export type PlanRow = { id: number; consumed: number; historyDays: number };
+export type Summary = {
+  productCount: number;
+  lowStockCount: number;
+  stockValue: string;
+  consumptionCostThisMonth: string;
+};
+export type Kind = "receipt" | "consumption" | "adjustment" | "loss";
+export type Cycle = { id: number; siteId: number; stage: string; machineName: string };
+export type Cost = {
+  productId: number;
+  productName: string;
+  unit: Unit;
+  productionCycleId: number | null;
+  cycleCostStatus: "completed" | "in_progress" | "unassigned";
+  quantity: string;
+  cost: string;
+};
+export type Movement = Pick<Cost, "productId" | "productName" | "unit" | "productionCycleId" | "quantity"> & {
+  id: number;
+  movementType: Kind;
+  createdAt: string;
+  siteId: number;
+  unitCost: string;
+  authorName: string | null;
+  notes: string | null;
+  machineName: string | null;
+};
+export type Panel =
+  | { type: "product" | "edit" | "status" | "move"; id: number }
+  | { type: "plan" }
+  | { type: "event"; event: Movement };
+export type Change = { path: string; data: object; method?: "PATCH" | "POST"; success: string };
+export const stockAPI = "/api/inventory";
+export const pollStock = { staleTime: 0, refetchInterval: 60000, refetchOnWindowFocus: true };
+export function withForecast(p: Product, row: PlanRow | undefined, lead: number, cover: number) {
+  const f = stockForecast(+p.current_quantity, Number(row?.consumed), Number(row?.historyDays), lead, cover);
+  const factor = p.unit === "piece" ? 1 : 100;
+  return {
+    ...p,
+    days: f.daysRemaining,
+    urgent: p.is_active && (p.lowStock || f.orderNow),
+    buy: f.suggestedQuantity === null ? null : Math.ceil(Number((f.suggestedQuantity * factor).toFixed(8))) / factor,
+  };
+}
+export type Item = ReturnType<typeof withForecast>;
+export function useInventoryLabels() {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
+  const l = (fr: string, en: string, pt: string) => (lang.startsWith("fr") ? fr : lang.startsWith("pt") ? pt : en);
+  const currency = useCurrency((s) => s.getSymbol());
+  const number = (n: number, digits = 6) => n.toLocaleString(lang, { maximumFractionDigits: digits });
+  const unit = (u: Unit, n: number) =>
+    u === "piece"
+      ? Math.abs(n) > 1
+        ? l("pièces", "pieces", "peças")
+        : l("pièce", "piece", "peça")
+      : u === "l"
+        ? "L"
+        : u;
+  const qty = (u: Unit, n: number) => number(n) + " " + unit(u, n);
+  const days = (p: Item) => (p.days === null ? t("insufficient_data") : number(p.days, 2) + " " + l("j", "d", "d"));
+  const money = (v: number) => number(v, 2) + " " + currency;
+  const kinds: Record<Kind, string> = {
+    receipt: t("inventory_receipt"),
+    consumption: t("inventory_consumption"),
+    adjustment: t("inventory_adjustment"),
+    loss: l("Perte", "Loss", "Perda"),
+  };
+  const category = l("Catégorie", "Category", "Categoria");
+  const noGroup = l("Sans catégorie", "Uncategorized", "Sem categoria");
+  const date = (iso: string) => new Date(iso).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+  const cycleName = (id: number | null) =>
+    id ? t("production_cycle") + " № " + id : l("Sans cycle", "No cycle", "Sem ciclo");
+  const thresholds = l("Seuil atteint", "At or below threshold", "Limite atingido");
+  const states = {
+    off: t("inactive"),
+    zero: l("Rupture", "Out of stock", "Esgotado"),
+    low: l("Stock bas", "Low stock", "Estoque baixo"),
+    risk: l("À anticiper", "Order soon", "Repor em breve"),
+    ok: l("Disponible", "Available", "Disponível"),
+  };
+  return {
+    t,
+    l,
+    lang,
+    number,
+    currency,
+    money,
+    unit,
+    qty,
+    days,
+    kinds,
+    category,
+    noGroup,
+    date,
+    cycleName,
+    thresholds,
+    states,
+  };
+}
+export type Text = ReturnType<typeof useInventoryLabels>;
+export const condition = (p: Item) =>
+  !p.is_active ? "off" : +p.current_quantity === 0 ? "zero" : p.lowStock ? "low" : p.urgent ? "risk" : "ok";

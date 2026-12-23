@@ -314,6 +314,7 @@ export const productionCycleOrders = pgTable("production_cycle_orders", {
 ]);
 
 export const inventoryProducts = pgTable("inventory_products", {
+  category: varchar("category", { length: 80 }),
   id: serial("id").primaryKey(),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
   siteId: integer("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
@@ -328,6 +329,7 @@ export const inventoryProducts = pgTable("inventory_products", {
 });
 
 export const inventoryMovements = pgTable("inventory_movements", {
+  isLoss: boolean("is_loss").notNull().default(false),
   id: serial("id").primaryKey(),
   productId: integer("product_id").notNull().references(() => inventoryProducts.id),
   organisationId: integer("organisation_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
