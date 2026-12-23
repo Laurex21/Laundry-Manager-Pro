@@ -6,7 +6,7 @@
   "scripts": {
     "test:consulting-promos": "node --import tsx --test server/lib/consulting-promos.integration.test.ts client/src/lib/consulting-promos.test.tsx",
     "dev:agency-push": "vite build && node --import tsx scripts/preview-agency-push.ts",
-    "test:automations": "node --import tsx server/lib/automations.integration.test.ts",
+    "test:automations": "node --import tsx server/lib/automations.integration.test.ts && node --import tsx server/lib/automation-trigger.test.ts",
     "test:notifications": "node --import tsx server/lib/notification-centre.integration.test.ts && node --import tsx server/lib/agency-alerts.integration.test.ts && npm run test:agency-push",
     "test:agency-push": "node --import tsx server/lib/agency-push.integration.test.ts && node server/lib/agency-push-worker.test.mjs",
     "dev:storefront": "node --import tsx scripts/dev-storefront.ts",
@@ -171,6 +171,7 @@
     "i18next": "26.3.4",
     "i18next-browser-languagedetector": "^8.2.0",
     "input-otp": "^1.4.2",
+    "jose": "^6.1.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.453.0",
     "memoizee": "^0.4.17",

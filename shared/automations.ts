@@ -282,6 +282,10 @@ export type Run = {
   item?: AgencyAlert;
 };
 export type AutomationPage = {
+  background?: {
+    status: "waiting" | "ok" | "late" | "failed" | "paused" | "inactive" | "unavailable";
+    lastSuccess: string | null;
+  };
   siteId: number;
   zone: string;
   canEdit: boolean;

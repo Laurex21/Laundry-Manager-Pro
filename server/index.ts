@@ -4,6 +4,9 @@ import { automaticMaintenanceSuspended } from "./lib/automatic-maintenance";
 import { pawapayPrivateDiagnostic } from "./lib/pawapay-private-diagnostic";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
+import { automationTrigger, triggerPath } from "./lib/automation-trigger";
+import { checkAgencies } from "./lib/automation-runtime";
+import { rateLimit } from "./lib/rate-limit";
 import { runDailyJobsWithLock } from "./lib/daily-jobs";
 import { serveStatic } from "./static";
 import { createServer } from "http";
@@ -96,6 +99,10 @@ app.use((req, res, next) => {
   await syncConfiguredPlatformAdmins();
   await ensureGarmentVerificationSchema();
   await requireExistingColumns("orders", ["order_reference"]);
+  if (process.env.NODE_ENV === "production") {
+    app.post(triggerPath, rateLimit({name: "automation-check", windowMs: 60_000, max: 30}),
+      automationTrigger(checkAgencies));
+  }
   await registerRoutes(httpServer, app);
   if (automaticMaintenanceSuspended()) {
     console.log("[maintenance] Automatic maintenance suspended for release verification.");

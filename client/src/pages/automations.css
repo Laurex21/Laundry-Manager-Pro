@@ -221,6 +221,26 @@
 .xp-auto .short {
   display: none;
 }
+.xp-auto .background-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--sub);
+  font-size: 13px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.xp-auto .background-check span:first-child {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 700;
+  color: var(--tone);
+}
+.xp-auto .background-check svg {
+  flex-shrink: 0;
+}
 .xp-auto .stats,
 .xp-auto .collection,
 .xp-auto .columns,

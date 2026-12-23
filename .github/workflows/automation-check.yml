@@ -1,0 +1,40 @@
+name: XpressPro automation checks
+on:
+  schedule:
+    - cron: "2-59/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: xpresspro-automation-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'Laurex21/Laundry-Manager-Pro' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate due agency rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=https://app.xpressclean.cm/api/internal/automations/check
+          audience=$(jq -nr --arg url "$endpoint" '$url|@uri')
+          for batch in {1..7}; do
+            token=$(curl --fail --silent --show-error --max-time 10 \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -er '.value')
+            echo "::add-mask::$token"
+            status=$(curl --silent --show-error --max-time 55 --request POST \
+              -H "Authorization: Bearer $token" --output /dev/null --write-out '%{http_code}' "$endpoint")
+            case "$status" in
+              204) exit 0 ;;
+              202) continue ;;
+              *) echo "::error::Automation check returned HTTP $status"; exit 1 ;;
+            esac
+          done
+          echo "::error::Automation queue still pending"
+          exit 1

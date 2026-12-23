@@ -2,8 +2,10 @@ import { MachineUnavailable } from "./lib/machine-availability";
 import { assignmentSchema, checkAllSchema } from "@shared/workshop";
 import { assignOrders, AssignmentConflict, cycleCandidates, validLoad, workshopRows } from "./lib/workshop";
 import { pageFilters, readOrderPage } from "./lib/order-page";
-import { readPolicy, saveRule, operationalRule, extraAlerts, recordRuns, automationPage } from "./lib/automation-rules";
-import {allowedKinds, applyAction, clientAlerts, operationalAlerts, notificationRights, withActions} from "./lib/notification-centre";
+import { readPolicy, saveRule, recordRuns, automationPage } from "./lib/automation-rules";
+import { evaluateAutomations } from "./lib/automation-feed";
+import { automationHealth } from "./lib/automation-worker";
+import {applyAction, notificationRights} from "./lib/notification-centre";
 import { readAgencyAlerts, shopAlerts } from "./lib/agency-alerts";
 import { registerPlatformTeamAccess } from "./lib/platform-team-access";
 import { projectTeamOrder } from "./lib/team-access-policy";
@@ -724,18 +726,17 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       return res.sendStatus(status);
     }
     scope.zone=policy.zone;
-    const [shop,work,contacts,extra] = await Promise.all([
-      shopAlerts(db,site,scope.org,storefront), operationalAlerts(pool,scope,cancellationActors),
-      clientAlerts(pool,scope,policy),extraAlerts(pool,scope,policy)
-    ]);
-    const operations=[...work,...shop.map(item=>({...item,canManage:rights.manage}))].filter(a=>operationalRule(a,scope,policy));
-    const items=[...operations,...contacts,...extra.items];
-    const feed = await withActions(pool,{siteId:site,storefront,items,allowedKinds:Array.from(new Set([...allowedKinds(rights,storefront),...policy.allowed.filter(k=>policy.rules[k]?.active)]))});
+    const {feed,failures}=await evaluateAutomations(pool,scope,policy,storefront,
+      () => shopAlerts(db,site,scope.org,storefront), cancellationActors);
     if(req.method==="GET"&&active&&!policy.missing){
-      try{await recordRuns(pool,scope,policy,feed.items,extra.failures)}
+      try{await recordRuns(pool,scope,policy,feed.items,failures)}
       catch(e){ console.error("[automations] journal unavailable",(e as any).code);policy.missing=true;policy.canEdit=false }
     }
-    if(automationView)return res.json(await automationPage(pool,scope,policy,feed.items,extra.failures));
+    if(automationView){
+      const page=await automationPage(pool,scope,policy,feed.items,failures);
+      if(page.canEdit) page.background=await automationHealth(pool,site);
+      return res.json(page);
+    }
     if (req.method === "POST") {
       if (feed.unavailable) return res.sendStatus(503);
       const code = await applyAction(pool,site,req.userId,feed.items,req.body,scope.now);
