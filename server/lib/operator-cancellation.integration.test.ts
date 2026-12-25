@@ -87,7 +87,9 @@ try {
 
   // Exercise the registered route and its auth middleware using only the in-memory database.
   async function call(userId: string, path: string, expected: number, body?: object, site: number | null = 10, query:object={}) {
-    const method = body === undefined ? "get" : path.startsWith("/api/garment-items/") || /^\/api\/machines\/\d+$/.test(path) || path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
+    const method = path.startsWith("/api/inventory/") && body !== undefined
+      ? /^\/api\/inventory\/products\/\d+$/.test(path) ? "patch" : "post"
+      : body === undefined ? "get" : path.startsWith("/api/garment-items/") || /^\/api\/machines\/\d+$/.test(path) || path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
     const routePath = path.replace(/[/]([0-9]+)(?=[/]|$)/, "/:id");
     const route = app.router.stack.find((layer: any) =>
       layer.route?.path === routePath && layer.route.methods[method]
@@ -95,7 +97,7 @@ try {
     assert.ok(route, path);
     const req = {
       session: { userId, currentSiteId: site }, method: method.toUpperCase(), path,
-      params: { id: path.split("/")[3] }, body: body ?? {}, query, headers: {}, get() { return undefined }
+      params: { id: path.split("/")[path.startsWith("/api/inventory/") ? 4 : 3] }, body: body ?? {}, query, headers: {}, get() { return undefined }
     };
     let code = 200, data: any;
     const res = {
@@ -228,6 +230,8 @@ try {
   console.log("Pilotage, site roles, cancellation queue, history, payments and subscription quotas passed");
   const { testWorkshop } = await import("./workshop-checks");
   await testWorkshop(call, pg, pool);
+  const { testInventory } = await import("./inventory-checks");
+  await testInventory(call, pg, pool);
 } finally {
   await pg.close();
   await pool.end();

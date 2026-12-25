@@ -1374,7 +1374,7 @@ const resources = {
       "customers": "Clients",
       "services": "Services",
       "expenses": "Dépenses",
-      "inventory": "Gestion de stock",
+      "inventory": "Stocks",
       "inventory_subtitle": "Suivez les produits, les seuils et les consommations liés à la production.",
       "inventory_products": "Produits actifs", "inventory_low_stock": "Sous le seuil", "inventory_value": "Valeur du stock", "inventory_month_consumption": "Consommation du mois",
       "inventory_add_product": "Ajouter un produit", "inventory_initial_quantity": "Quantité initiale", "inventory_reorder_level": "Seuil d’alerte", "inventory_unit_cost": "Coût unitaire", "inventory_product_created": "Produit ajouté",

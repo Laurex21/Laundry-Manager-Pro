@@ -25,6 +25,7 @@ async function main() {
   await runReviewedMigration(new URL("../migrations/20261118_platform_contacts.sql", import.meta.url));
   await runReviewedMigration(new URL("../migrations/20261119_platform_contact_deliveries.sql", import.meta.url));
   await runReviewedMigration(new URL("../migrations/20261221_order_intake.sql", import.meta.url));
+  await runReviewedMigration(new URL("../migrations/20261223_stock_workspace.sql", import.meta.url));
   console.log("Reviewed application migrations completed.");
 }
 

@@ -40,6 +40,7 @@ jobs:
       - run: npm run test:customer-follow-ups
       - run: npm run test:automations
       - run: npm run test:notifications
+      - run: npm run test:inventory
       - run: npm run test:decision-support
       - run: npm run test:zod-migration
       - run: npm run test:admin-user-access

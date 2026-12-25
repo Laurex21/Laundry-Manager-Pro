@@ -1742,6 +1742,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.get("/api/production-cycles", isAuthenticated, async (req: any, res) => {
     const siteIds = scopedSites(req);
     if (!siteIds.length) return res.json([]);
+    // The stock picker does not need customer or order details.
+    if (req.query.view === "inventory") {
+      const { rows } = await pool.query(
+        `SELECT pc.id, pc.site_id AS "siteId", pc.stage, m.name AS "machineName"
+           FROM production_cycles pc JOIN machines m ON m.id=pc.machine_id AND m.site_id=pc.site_id
+          WHERE pc.site_id = ANY($1::int[]) AND pc.status IN ('preparing','running')
+          ORDER BY pc.created_at DESC, pc.id DESC`, [siteIds]);
+      return res.json(rows);
+    }
     const result = await pool.query(
       `SELECT pc.id, pc.machine_id AS "machineId", pc.site_id AS "siteId",
          pc.stage, pc.status, pc.capacity_kg AS "capacityKg",
