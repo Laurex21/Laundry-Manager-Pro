@@ -38,6 +38,15 @@ export type Cost = {
 };
 export type Movement = Pick<Cost, "productId" | "productName" | "unit" | "productionCycleId" | "quantity" | "unknownUnit"> & {
   id: number;
+  correction?: {
+    originalQuantity: string;
+    stockBefore: string;
+    stockAfter: string;
+    applyDelta: boolean;
+    approvedAt: string;
+    approverName: string;
+    reason: string;
+  } | null;
   inputUnit: Unit | null;
   inputQuantity: string | null;
   movementType: Kind;
@@ -51,7 +60,7 @@ export type Movement = Pick<Cost, "productId" | "productName" | "unit" | "produc
 export type Panel =
   | { type: "product" | "edit" | "status" | "move"; id: number }
   | { type: "plan" }
-  | { type: "event"; event: Movement };
+  | { type: "event" | "correct"; event: Movement };
 export type Change = { path: string; data: object; method?: "PATCH" | "POST"; success: string };
 export const stockAPI = "/api/inventory";
 export const pollStock = { staleTime: 0, refetchInterval: 60000, refetchOnWindowFocus: true };
@@ -118,6 +127,7 @@ export function useInventoryLabels() {
     value,
     price,
     checkUnit,
+    corrected: l("Unité régularisée", "Unit confirmed", "Unidade regularizada"),
     unit,
     qty,
     days,

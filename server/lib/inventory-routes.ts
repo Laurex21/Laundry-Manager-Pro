@@ -1,3 +1,4 @@
+import { correctLegacyUnit } from "./inventory-correction";
 import { permits } from "../../shared/team-access";
 import type { Express } from "express";
 import { z } from "zod";
@@ -38,6 +39,7 @@ const historyFilters = z.object({
   product: z.coerce.number().int().positive().max(2147483647).optional(),
   cycle: z.coerce.number().int().nonnegative().max(2147483647).optional(),
   type: movementType.optional(),
+  review: z.enum(["unknown", "corrected"]).optional(),
   before: z.coerce.number().int().positive().max(2147483647).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
@@ -181,6 +183,14 @@ export function registerInventoryRoutes(app: Express) {
     finally { client.release(); }
   });
 
+  app.post("/api/inventory/movements/:id/unit-correction", isAuthenticated, async (req: any, res) => {
+    const site = writeSiteId(req);
+    if (site === null) return res.status(400).json({ message: "Select a specific site" });
+    if (req.customTeamSite) return res.status(403).json({ message: "Owner approval required" });
+    const { status, ...body } = await correctLegacyUnit(req, site);
+    res.status(status).json(body);
+  });
+
   app.get("/api/inventory/planning", isAuthenticated, async (req: any, res) => {
     const now = new Date();
     const timeZone = validReportingTimeZone(req.get("X-Client-Timezone"));
@@ -188,11 +198,12 @@ export function registerInventoryRoutes(app: Express) {
     const { start } = reportingDateRange(shiftReportingDate(today, -29), today, timeZone);
     const result = await pool.query(`SELECT p.id,p.name,p.unit,p.current_quantity,
       CASE WHEN COUNT(*) FILTER (WHERE im.movement_type='consumption' AND im.created_at >= $2
-                                  AND im.stock_unit IS DISTINCT FROM p.unit) > 0 THEN NULL
-           ELSE COALESCE(SUM(ABS(im.quantity)) FILTER(WHERE im.movement_type='consumption' AND im.created_at >= $2),0)::float8
+                                  AND COALESCE(uc.stock_unit,im.stock_unit) IS DISTINCT FROM p.unit) > 0 THEN NULL
+           ELSE COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity))) FILTER(WHERE im.movement_type='consumption' AND im.created_at >= $2),0)::float8
       END AS consumed,
       LEAST(30, GREATEST(0, EXTRACT(EPOCH FROM ($3::timestamp - MIN(im.created_at)))/86400))::float8 AS "historyDays"
       FROM inventory_products p LEFT JOIN inventory_movements im ON im.product_id=p.id AND im.site_id=p.site_id AND im.created_at<=$3
+      LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
       WHERE p.site_id=ANY($1::int[]) AND p.is_active=true GROUP BY p.id ORDER BY p.name`, [siteScope(req),start.toISOString(),now.toISOString()]);
     res.json({range:{start,end:now,timeZone},rows:result.rows});
   });
@@ -204,8 +215,9 @@ export function registerInventoryRoutes(app: Express) {
       `SELECT COUNT(*)::int AS "productCount",
          COUNT(*) FILTER (WHERE current_quantity <= reorder_level)::int AS "lowStockCount",
          COALESCE(SUM(current_quantity * unit_cost),0)::text AS "stockValue",
-         COALESCE((SELECT SUM(ABS(im.quantity) * im.unit_cost)
+         COALESCE((SELECT SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost)
            FROM inventory_movements im
+           LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
            WHERE im.site_id=ANY($1::int[]) AND im.movement_type='consumption'
              AND im.created_at BETWEEN $2 AND $3),0)::text AS "consumptionCostThisMonth"
        FROM inventory_products WHERE site_id=ANY($1::int[]) AND is_active=true`, [siteScope(req), start?.toISOString() ?? null, now.toISOString()],
@@ -216,20 +228,26 @@ export function registerInventoryRoutes(app: Express) {
   app.get("/api/inventory/movements", isAuthenticated, async (req: any, res) => {
     const parsed = historyFilters.safeParse(req.query);
     if (!parsed.success) return res.status(400).json({ message: "Invalid filters" });
-    const { limit, period, product, cycle, type, before } = parsed.data;
+    const { limit, period, product, cycle, type, before, review } = parsed.data;
     const start = period && period !== "all"
       ? decisionRange(period, new Date(), validReportingTimeZone(req.get("X-Client-Timezone"))).start : null;
     // Seek by (time, id) so new receipts do not shift older pages.
     const result = await pool.query(
       `SELECT im.id, im.product_id AS "productId", im.site_id AS "siteId",
          CASE WHEN im.is_loss THEN 'loss' ELSE im.movement_type END AS "movementType",
-         im.quantity, im.unit_cost AS "unitCost", im.production_cycle_id AS "productionCycleId",
+         COALESCE(uc.corrected_quantity,im.quantity) AS quantity, im.unit_cost AS "unitCost", im.production_cycle_id AS "productionCycleId",
          im.notes, im.created_at AT TIME ZONE 'UTC' AS "createdAt", p.name AS "productName",
-         COALESCE(im.stock_unit,p.unit) AS unit, im.stock_unit IS NULL AS "unknownUnit",
-         im.input_unit AS "inputUnit", im.input_quantity AS "inputQuantity",
+         COALESCE(uc.stock_unit,im.stock_unit,p.unit) AS unit, COALESCE(uc.stock_unit,im.stock_unit) IS NULL AS "unknownUnit",
+         COALESCE(uc.input_unit,im.input_unit) AS "inputUnit",
+         CASE WHEN uc.movement_id IS NULL THEN im.input_quantity ELSE im.quantity END AS "inputQuantity",
+         CASE WHEN uc.movement_id IS NOT NULL THEN json_build_object(
+           'originalQuantity', im.quantity::text, 'stockBefore', uc.stock_before::text, 'stockAfter', uc.stock_after::text,
+           'applyDelta', uc.apply_delta, 'approvedAt', uc.approved_at, 'approverName', uc.approver_name,
+           'reason', uc.reason) END AS correction,
          COALESCE(NULLIF(trim(e.name),''),NULLIF(trim(concat_ws(' ',u.first_name,u.last_name)),'')) AS "authorName",
          m.name AS "machineName"
        FROM inventory_movements im
+       LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
        JOIN inventory_products p ON p.id=im.product_id AND p.site_id=im.site_id
        LEFT JOIN users u ON u.id=im.created_by_user_id
        LEFT JOIN LATERAL (SELECT name FROM employees WHERE site_id=im.site_id
@@ -241,10 +259,12 @@ export function registerInventoryRoutes(app: Express) {
          AND ($4::int IS NULL OR im.product_id=$4)
          AND ($5::int IS NULL OR COALESCE(im.production_cycle_id,0)=$5)
          AND ($6::text IS NULL OR CASE WHEN im.is_loss THEN 'loss' ELSE im.movement_type END=$6)
+         AND ($9::text IS NULL OR ($9='unknown' AND im.stock_unit IS NULL AND uc.movement_id IS NULL)
+              OR ($9='corrected' AND uc.movement_id IS NOT NULL))
          AND ($7::int IS NULL OR (im.created_at,im.id) < (SELECT b.created_at,b.id FROM inventory_movements b
            WHERE b.id=$7 AND b.site_id=ANY($1::int[])))
        ORDER BY im.created_at DESC, im.id DESC LIMIT $2`,
-      [siteScope(req), limit, start?.toISOString() ?? null, product ?? null, cycle ?? null, type ?? null, before ?? null, mayUseCycles(req)],
+      [siteScope(req), limit, start?.toISOString() ?? null, product ?? null, cycle ?? null, type ?? null, before ?? null, mayUseCycles(req), review ?? null],
     );
     res.json(result.rows);
   });
@@ -256,20 +276,21 @@ export function registerInventoryRoutes(app: Express) {
     const start = period.data === "all" ? null : decisionRange(period.data, now, validReportingTimeZone(req.get("X-Client-Timezone"))).start;
     const result = await pool.query(
       `SELECT im.product_id AS "productId", p.name AS "productName",
-         COALESCE(im.stock_unit,p.unit) AS unit, im.stock_unit IS NULL AS "unknownUnit",
+         COALESCE(uc.stock_unit,im.stock_unit,p.unit) AS unit, COALESCE(uc.stock_unit,im.stock_unit) IS NULL AS "unknownUnit",
          im.production_cycle_id AS "productionCycleId",
          CASE WHEN im.production_cycle_id IS NULL THEN 'unassigned'
               WHEN pc.status = 'completed' THEN 'completed'
               ELSE 'in_progress' END AS "cycleCostStatus",
-         COALESCE(SUM(ABS(im.quantity)),0)::text AS quantity,
-         COALESCE(SUM(ABS(im.quantity) * im.unit_cost),0)::text AS cost
+         COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity))),0)::text AS quantity,
+         COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost),0)::text AS cost
        FROM inventory_movements im
+       LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
        JOIN inventory_products p ON p.id=im.product_id AND p.site_id=im.site_id
        LEFT JOIN production_cycles pc ON pc.id=im.production_cycle_id AND pc.site_id=im.site_id
        WHERE im.site_id=ANY($1::int[]) AND im.movement_type='consumption'
          AND ($2::timestamp IS NULL OR im.created_at >= $2) AND im.created_at <= $3
-       GROUP BY im.product_id, p.name, p.unit, im.stock_unit, im.production_cycle_id, pc.status
-       ORDER BY SUM(ABS(im.quantity) * im.unit_cost) DESC`,
+       GROUP BY im.product_id, p.name, COALESCE(uc.stock_unit,im.stock_unit,p.unit), COALESCE(uc.stock_unit,im.stock_unit) IS NULL, im.production_cycle_id, pc.status
+       ORDER BY SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost) DESC`,
       [siteScope(req), start?.toISOString() ?? null, now.toISOString()],
     );
     res.json(result.rows);

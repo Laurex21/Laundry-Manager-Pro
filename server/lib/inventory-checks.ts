@@ -145,7 +145,7 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
     assert.equal(+(await cycleCosts())[0].cost, 500);
     await pg.query(`INSERT INTO inventory_movements(product_id,organisation_id,site_id,production_cycle_id,
       movement_type,quantity,unit_cost,notes,created_by_user_id,created_at)
-      VALUES($1,100,10,$2,'consumption',-50,10000,'50ML','owner',(now() AT TIME ZONE 'UTC') - interval '1 day')`, [detergent.id,cycle]);
+      VALUES($1,100,10,$2,'consumption',-50,10000,'50ML','owner',now() AT TIME ZONE 'UTC')`, [detergent.id,cycle]);
     await pg.exec(unitsSql);
     const legacy = (await page({ product: detergent.id })).find((m: any) => m.unknownUnit);
     assert.equal(legacy.inputUnit, null);
@@ -158,6 +158,89 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
     assert.equal(groups.length, 2);
     assert.equal(+groups.find((c: any) => c.unknownUnit).cost, 500000);
     assert.equal(+groups.find((c: any) => !c.unknownUnit).quantity, 0.05);
+
+    // Reviewed conversion must not mutate the legacy ledger or reprice at today's 10 / L.
+    const correctionsSql = readFileSync("migrations/20261226_inventory_unit_corrections.sql", "utf8");
+    await pg.exec("DROP TABLE inventory_unit_corrections");
+    await pg.exec(correctionsSql);
+    await pg.exec(correctionsSql);
+    const raw = async () => (await pg.query("SELECT * FROM inventory_movements WHERE id=$1", [legacy.id])).rows;
+    const originalRow = await raw();
+    const approve = (id: number) => journal + "/" + id + "/unit-correction";
+    const endpoint = approve(legacy.id);
+    const approval = {
+      confirm: true, applyDelta: true, unit: "ml", reason: "Dose confirmée sur le bon de lavage",
+      expectedStock: "0.95", expectedUnit: "l", expectedCost: "10000", expectedQuantity: "-50",
+    };
+    for (const actor of ["manager","operator","custom"]) await call(actor, endpoint, 403, approval);
+    await call("owner", endpoint, 404, approval, 11);
+    await call("owner", endpoint, 400, approval, null);
+    await call("owner", approve(row.id), 409, { ...approval, expectedQuantity: row.quantity });
+    await call("owner", journal, 400, undefined, 10, { review: "invalid" });
+    for (const invalid of [{ confirm: false }, { applyDelta: "true" }, { unit: "g" }, { reason: " " }, { approvedBy: "other" }])
+      await call("owner", endpoint, 400, { ...approval, ...invalid });
+    for (const stale of [{ expectedStock: "1" }, { expectedCost: "10" }, { expectedQuantity: "50" }, { expectedUnit: "ml" }])
+      await call("owner", endpoint, 409, { ...approval, ...stale });
+    assert.equal((await page({ review: "unknown" })).length, 1);
+    assert.equal((await page({ review: "corrected" })).length, 0);
+    const stock = async () => +(await call("owner", catalog, 200)).find((v: any) => v.id===detergent.id).current_quantity;
+    assert.equal(await stock(), 0.95);
+    const summary = async () => +(await call("owner", root+"/summary", 200)).consumptionCostThisMonth;
+    const prevCost = await summary();
+    // Run the real dashboard aggregation too. A correction stays in the old cycle,
+    // and it must not increase the number or weight of costed cycles.
+    const routes = readFileSync("server/routes.ts", "utf8");
+    const dashboardSql = routes.split("`").find(sql => sql.includes(" AS completed_cycle_weight"));
+    assert.ok(dashboardSql);
+    const dashboard = async () => (await pg.query<Record<string, string>>(dashboardSql, [
+      [10], "2000-01-01", "2100-01-01",
+    ])).rows[0];
+    const beforeApproval = await dashboard();
+    const corrected = await call("owner", endpoint, 201, approval);
+    assert.equal(+corrected.currentQuantity, 50.9);
+    await call("owner", endpoint, 409, { ...approval, expectedStock: "50.9" });
+    assert.equal(await stock(), 50.9);
+    await pg.exec(correctionsSql);
+    assert.deepEqual(await raw(), originalRow);
+    assert.equal((await page({ review: "unknown" })).length, 0);
+    const [reviewed] = await page({ review: "corrected" }, "manager");
+    assert.equal(reviewed.id, legacy.id);
+    assert.equal(reviewed.unknownUnit, false);
+    assert.equal(reviewed.inputUnit, "ml");
+    assert.equal(+reviewed.quantity, -0.05);
+    assert.equal(reviewed.notes, legacy.notes);
+    assert.equal(reviewed.createdAt.toISOString(), legacy.createdAt.toISOString());
+    assert.equal(reviewed.correction.reason, approval.reason);
+    assert.equal(reviewed.correction.approverName, "owner prénom");
+    assert.ok(Date.parse(reviewed.correction.approvedAt));
+    assert.equal(+reviewed.correction.originalQuantity, -50);
+    assert.equal(+reviewed.correction.stockBefore, 0.95);
+    assert.equal(+reviewed.correction.stockAfter, 50.9);
+    assert.equal((await cycleCosts()).length, 1);
+    assert.equal(+(await cycleCosts())[0].cost, 1000);
+    assert.equal((await call("owner", root+"/planning", 200)).rows.find((r:any) => r.id===detergent.id).consumed, 0.1);
+    assert.equal(await summary(), prevCost - 499500);
+    const afterApproval = await dashboard();
+    assert.equal(+afterApproval.product_cost, +beforeApproval.product_cost - 499500);
+    assert.equal(+afterApproval.completed_product_cost, +beforeApproval.completed_product_cost - 499500);
+    assert.equal(afterApproval.costed_cycles, beforeApproval.costed_cycles);
+    assert.equal(afterApproval.completed_cycle_weight, beforeApproval.completed_cycle_weight);
+    // A reconciled receipt must not reduce stock again. Reject a negative balance otherwise.
+    const powder = await call("owner", catalog, 201, { ...product, unit:"kg", currentQuantity: 1 });
+    const { rows: [receipt] } = await pg.query<{ id: number }>(`INSERT INTO inventory_movements
+      (product_id,organisation_id,site_id,movement_type,quantity,unit_cost,created_by_user_id)
+      VALUES($1,100,10,'receipt',250,1500,'operator') RETURNING id`, [powder.id]);
+    const confirmGrams = { ...approval, expectedStock:"1", expectedQuantity:"250", expectedCost:"1500",
+      expectedUnit:"kg", unit:"g", reason:"Stock déjà ajusté après inventaire" };
+    await call("owner", approve(receipt.id), 409, confirmGrams);
+    await call("owner", approve(receipt.id), 201, { ...confirmGrams, applyDelta:false });
+    const [reconciled] = await page({ product:powder.id, review:"corrected" });
+    assert.equal(+reconciled.quantity, 0.25);
+    assert.equal(reconciled.authorName, "Alice Test");
+    assert.equal(reconciled.correction.applyDelta, false);
+    assert.equal(+reconciled.correction.stockAfter, 1);
+    assert.equal(+(await call("owner", catalog, 200)).find((v:any)=> v.id===powder.id).current_quantity, 1);
+    console.log("Stocks: approved unit corrections, preserved records, owner-only access, stale/duplicate protection and reconciled balances passed");
 
     for (const [unit, input, amount, expected] of [
       ["l", "ml", 0.001, 0.000001], ["ml", "l", 1.5, 1500],

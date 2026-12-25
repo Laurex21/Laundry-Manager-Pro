@@ -1,3 +1,4 @@
+import { UnitApproval, UnitAudit } from "./inventory-unit-approval";
 import { compatibleUnits, convertStockQuantity, quantityStep, stockBalance, type Unit } from "@shared/inventory-units";
 import { useState, type ReactNode, type FormEvent } from "react";
 import {
@@ -61,6 +62,7 @@ type Props = {
   writable: Item[];
   permission: (id: number, manage?: boolean) => boolean;
   create: boolean;
+  ownerSite?: number | null;
   history: (id: number) => void;
   displayName: (p: Product) => string;
   categories: string[];
@@ -193,6 +195,24 @@ export function InventoryDialog(props: Props) {
       </Dialog>
     );
   }
+  if (panel.type === "correct") {
+    const m = panel.event;
+    const product = items.find((x) => x.id === m.productId && x.site_id === m.siteId);
+    if (!product || !m.unknownUnit || m.correction || props.ownerSite !== m.siteId || !permission(m.siteId, true))
+      return render(text.checkUnit, cancel);
+    return (
+      <UnitApproval
+        key={product.current_quantity}
+        event={m}
+        product={product}
+        text={text}
+        pending={pending}
+        save={save}
+        error={props.error}
+        close={() => open(null)}
+      />
+    );
+  }
   if (panel.type === "event") {
     const m = panel.event,
       product = items.find((x) => x.id === m.productId);
@@ -221,6 +241,16 @@ export function InventoryDialog(props: Props) {
           [l("Enregistré par", "Recorded by", "Registrado por"), m.authorName || "—"],
           [t("notes"), m.notes || "—"],
         ])}
+        {m.correction && <UnitAudit event={m} text={text} />}
+        {product && m.unknownUnit && !m.correction && permission(m.siteId, true) && (
+          props.ownerSite === m.siteId ? (
+            <button type="button" className="mainAction" onClick={() => open({ type: "correct", event: m })}>
+              {l("Régulariser l’unité", "Confirm unit", "Regularizar unidade")}
+            </button>
+          ) : props.ownerSite === null && (
+            <small>{l("Sélectionnez cette agence pour régulariser l’unité.", "Select this branch to confirm the unit.", "Selecione esta agência para regularizar a unidade.")}</small>
+          )
+        )}
         {product && (
           <button type="button" onClick={() => open({ type: "product", id: product.id })}>
             {t("product")}

@@ -37,7 +37,7 @@ import {
 import { InventoryDialog, ProductName, StockState, StockArt } from "./inventory-dialog";
 import "./inventory.css";
 
-const allFilters = { period: "month", product: "", type: "", cycle: "" };
+const allFilters = { period: "month", product: "", type: "", cycle: "", review: "" };
 const baseCatalog = { search: "", status: "", category: "" };
 const root = stockAPI + "/movements";
 
@@ -213,6 +213,7 @@ function StockWorkspace({ scope }: { scope: string }) {
     onSuccess: async (_, change) => {
       setPanel(null);
       if (change.path.endsWith("/movements")) go(2);
+      if (change.path.endsWith("/unit-correction")) go(2, { period: "all", review: "corrected" });
       if (change.path === "/products") setCatalog(baseCatalog);
       toast({ title: change.success });
       await refresh();
@@ -287,6 +288,7 @@ function StockWorkspace({ scope }: { scope: string }) {
         {m.unknownUnit ? text.number(+m.quantity) : qty(m.unit, +m.quantity)}
         {m.unknownUnit ? <small className="amber">{text.checkUnit}</small> :
           m.inputUnit && m.inputUnit !== m.unit && m.inputQuantity && <small>{qty(m.inputUnit, +m.inputQuantity)}</small>}
+        {m.correction && <small className="teal">{text.corrected}</small>}
       </b>
       {!simple && <span className="value">{text.value(+m.quantity, m.unitCost)}</span>}
       <ChevronRight size={17} />
@@ -569,7 +571,11 @@ function StockWorkspace({ scope }: { scope: string }) {
       <select
         aria-label={label}
         value={filters[key]}
-        onChange={(e) => setFilters({ ...filters, [key]: e.target.value })}
+        onChange={(e) => setFilters({
+          ...filters,
+          ...(key === "review" && e.target.value ? { period: "all" } : {}),
+          [key]: e.target.value,
+        })}
       >
         {options.map(([v, n]) => (
           <option key={v} value={v}>
@@ -589,7 +595,7 @@ function StockWorkspace({ scope }: { scope: string }) {
                 aria-pressed={costs === !!i}
                 onClick={() => {
                   setCosts(!!i);
-                  setFilters({ ...filters, type: "" });
+                  setFilters({ ...filters, type: "", review: "" });
                 }}
               >
                 {v}
@@ -619,6 +625,11 @@ function StockWorkspace({ scope }: { scope: string }) {
             [0, cycleName(null)],
             ...cycleIds.map((id): [number, string] => [id, cycleName(id)]),
           ])}
+          {!costs && selects("review", l("Vérification des unités", "Unit review", "Revisão de unidades"), [
+            ["", l("Toutes les unités", "All units", "Todas as unidades")],
+            ["unknown", l("Unités à vérifier", "Units to verify", "Unidades a verificar")],
+            ["corrected", l("Unités régularisées", "Confirmed units", "Unidades regularizadas")],
+          ])}
         </div>
         {costs ? (
           <Load query={breakdown}>
@@ -639,6 +650,7 @@ function StockWorkspace({ scope }: { scope: string }) {
                     product: String(r.productId),
                     cycle: String(r.productionCycleId ?? 0),
                     type: "consumption",
+                    review: r.unknownUnit ? "unknown" : "",
                   });
                 }}
               >
@@ -692,6 +704,10 @@ function StockWorkspace({ scope }: { scope: string }) {
     ? ""
     : problem instanceof ApiResponseError && problem.status === 403
       ? copy.forbidden
+      : panel?.type === "correct"
+        ? l("Validation non confirmée. Fermez la fiche et vérifiez le stock et le journal avant de réessayer.",
+            "Approval not confirmed. Close this form and check the stock and log before retrying.",
+            "Validação não confirmada. Feche a ficha e confira o estoque e o diário antes de tentar novamente.")
       : problem instanceof ApiResponseError && problem.status === 409
         ? l(
             "Stock insuffisant ou produit inactif. Vérifiez la quantité.",
@@ -795,6 +811,7 @@ function StockWorkspace({ scope }: { scope: string }) {
             machines,
             error,
           }}
+          ownerSite={userRole === "owner" ? activeSite?.id ?? null : undefined}
           cycles={cycles.data ?? []}
           cycleError={cycles.isError}
           retryCycles={cycles.refetch}

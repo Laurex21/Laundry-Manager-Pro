@@ -38,3 +38,18 @@ export function quantityStep(from: Unit, to: Unit) {
 export function movementValue(quantity: number, cost: string) {
   return new Decimal(quantity).abs().times(cost).toNumber();
 }
+
+// Interpret the original signed number in the confirmed unit. The historical price
+// remains per stock unit. Never reapply the full movement to the current balance.
+export function unitCorrection(original: string, input: Unit, stock: Unit, current: string) {
+  const quantity = convertStockQuantity(Number(original), input, stock);
+  if (quantity === null || quantity === 0) return null;
+  const delta = new Decimal(quantity).minus(original);
+  const after = new Decimal(current).plus(delta);
+  return {
+    quantity,
+    delta: delta.toNumber(),
+    after: after.toNumber(),
+    validBalance: after.gte(0) && after.lte(max),
+  };
+}
