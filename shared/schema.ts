@@ -346,6 +346,24 @@ export const inventoryMovements = pgTable("inventory_movements", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// The original movement keeps its signed quantity, historical cost, author, site and date.
+export const inventoryUnitCorrections = pgTable("inventory_unit_corrections", {
+  movementId: integer("movement_id").primaryKey().references(() => inventoryMovements.id, { onDelete: "cascade" }),
+  inputUnit: varchar("input_unit", { length: 20 }).notNull(),
+  stockUnit: varchar("stock_unit", { length: 20 }).notNull(),
+  correctedQuantity: decimal("corrected_quantity", { precision: 14, scale: 6 }).notNull(),
+  stockBefore: decimal("stock_before", { precision: 14, scale: 6 }).notNull(),
+  stockAfter: decimal("stock_after", { precision: 14, scale: 6 }).notNull(),
+  applyDelta: boolean("apply_delta").notNull(),
+  reason: text("reason").notNull(),
+  approvedBy: varchar("approved_by").notNull(),
+  approverName: text("approver_name").notNull(),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull().defaultNow(),
+}, (c) => [
+  check("inventory_correction_valid", sql`${c.correctedQuantity} <> 0 AND ${c.stockBefore} >= 0 AND ${c.stockAfter} >= 0
+    AND (${c.applyDelta} OR ${c.stockBefore} = ${c.stockAfter}) AND length(trim(${c.reason})) BETWEEN 8 AND 1000`),
+]);
+
 export const plans = pgTable("plans", {
   id: serial("id").primaryKey(),
   name: varchar("name", { length: 100 }).notNull(),

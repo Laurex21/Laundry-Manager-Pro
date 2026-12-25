@@ -177,3 +177,8 @@
 .stock-modal .stock-preview div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .stock-modal .stock-preview strong{color:var(--violet);font-size:17px}
 .stock-space .qty small{margin-top:3px;max-width:14ch}
+.stock-modal .stock-preview{grid-template-columns:minmax(0,1fr)}
+.stock-modal .stock-preview p{white-space:pre-wrap}
+@container (max-width:680px){
+ .stock-space .filters select:nth-child(5):last-child{grid-column:1/-1}
+}

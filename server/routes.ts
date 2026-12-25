@@ -2435,10 +2435,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       ),
       pool.query(
         `SELECT
-           COALESCE(SUM(ABS(im.quantity) * im.unit_cost),0)::text AS product_cost,
-           COALESCE(SUM(ABS(im.quantity) * im.unit_cost) FILTER (WHERE pc.status = 'completed'),0)::text AS completed_product_cost,
-           COALESCE(SUM(ABS(im.quantity) * im.unit_cost) FILTER (WHERE pc.status IS NOT NULL AND pc.status <> 'completed'),0)::text AS in_progress_product_cost,
-           COALESCE(SUM(ABS(im.quantity) * im.unit_cost) FILTER (WHERE im.production_cycle_id IS NULL),0)::text AS unassigned_product_cost,
+           COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost),0)::text AS product_cost,
+           COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost) FILTER (WHERE pc.status = 'completed'),0)::text AS completed_product_cost,
+           COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost) FILTER (WHERE pc.status IS NOT NULL AND pc.status <> 'completed'),0)::text AS in_progress_product_cost,
+           COALESCE(SUM(ABS(COALESCE(uc.corrected_quantity,im.quantity)) * im.unit_cost) FILTER (WHERE im.production_cycle_id IS NULL),0)::text AS unassigned_product_cost,
            COUNT(DISTINCT im.production_cycle_id) FILTER (WHERE pc.status = 'completed')::int AS costed_cycles,
            COUNT(DISTINCT im.production_cycle_id) FILTER (WHERE pc.status IS NOT NULL AND pc.status <> 'completed')::int AS in_progress_costed_cycles,
            COALESCE((SELECT SUM(completed_cycles.total_weight_kg)
@@ -2448,6 +2448,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
                WHERE im2.site_id=ANY($1::int[]) AND im2.movement_type='consumption'
                  AND im2.created_at >= $2 AND im2.created_at <= $3 AND pc2.status='completed') completed_cycles),0)::text AS completed_cycle_weight
          FROM inventory_movements im
+         LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
          LEFT JOIN production_cycles pc ON pc.id = im.production_cycle_id AND pc.site_id = im.site_id
          WHERE im.site_id = ANY($1::int[]) AND im.movement_type='consumption'
            AND im.created_at >= $2 AND im.created_at <= $3`,
