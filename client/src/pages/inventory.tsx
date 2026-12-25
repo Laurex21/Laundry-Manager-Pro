@@ -284,9 +284,11 @@ function StockWorkspace({ scope }: { scope: string }) {
       )}
       <b className={+m.quantity > 0 ? "qty positive" : "qty"}>
         {+m.quantity > 0 ? "+" : ""}
-        {qty(m.unit, +m.quantity)}
+        {m.unknownUnit ? text.number(+m.quantity) : qty(m.unit, +m.quantity)}
+        {m.unknownUnit ? <small className="amber">{text.checkUnit}</small> :
+          m.inputUnit && m.inputUnit !== m.unit && m.inputQuantity && <small>{qty(m.inputUnit, +m.inputQuantity)}</small>}
       </b>
-      {!simple && <span className="value">{money(Math.abs(+m.quantity) * +m.unitCost)}</span>}
+      {!simple && <span className="value">{text.value(+m.quantity, m.unitCost)}</span>}
       <ChevronRight size={17} />
     </button>
   );
@@ -547,8 +549,7 @@ function StockWorkspace({ scope }: { scope: string }) {
                 {qty(p.unit, +p.reorder_level)}
               </span>
               <span className="unitprice">
-                <span className="phone">{t("unit")} · </span>
-                {money(+p.unit_cost)}
+                {text.price(+p.unit_cost, p.unit)}
               </span>
               <span className="value">
                 <span className="phone">{t("inventory_value")} · </span>
@@ -630,7 +631,7 @@ function StockWorkspace({ scope }: { scope: string }) {
             {groups.map((r) => (
               <button
                 className="line crow"
-                key={r.productId + "-" + r.productionCycleId}
+                key={r.productId + "-" + r.productionCycleId + "-" + (r.unknownUnit ? "legacy" : r.unit)}
                 onClick={() => {
                   setCosts(false);
                   setFilters({
@@ -656,7 +657,7 @@ function StockWorkspace({ scope }: { scope: string }) {
                       : ""}
                   </small>
                 </span>
-                <b>{qty(r.unit, +r.quantity)}</b>
+                <b>{r.unknownUnit ? <>{text.number(+r.quantity)}<small className="amber">{text.checkUnit}</small></> : qty(r.unit, +r.quantity)}</b>
                 <b>{money(+r.cost)}</b>
               </button>
             ))}

@@ -329,6 +329,9 @@ export const inventoryProducts = pgTable("inventory_products", {
 });
 
 export const inventoryMovements = pgTable("inventory_movements", {
+  stockUnit: varchar("stock_unit", { length: 20 }),
+  inputUnit: varchar("input_unit", { length: 20 }),
+  inputQuantity: decimal("input_quantity", { precision: 14, scale: 6 }),
   isLoss: boolean("is_loss").notNull().default(false),
   id: serial("id").primaryKey(),
   productId: integer("product_id").notNull().references(() => inventoryProducts.id),

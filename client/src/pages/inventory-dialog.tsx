@@ -1,3 +1,4 @@
+import { compatibleUnits, convertStockQuantity, quantityStep, stockBalance, type Unit } from "@shared/inventory-units";
 import { useState, type ReactNode, type FormEvent } from "react";
 import {
   ArrowRight,
@@ -100,8 +101,14 @@ export function InventoryDialog(props: Props) {
     [note, setNote] = useState("");
   const manage = target ? permission(target.site_id, true) : writable.some((x) => permission(x.site_id, true));
   const reason = type === "adjustment" || type === "loss";
-  const delta = type === "consumption" || type === "loss" ? -Math.abs(+amount) : Number(amount);
-  const after = target ? Math.round((+target.current_quantity + delta) * 1e6) / 1e6 : 0;
+  const [selectedUnit, setSelectedUnit] = useState<Unit | null>(null);
+  const base = target?.unit ?? "ml";
+  const inputUnit = selectedUnit ?? base;
+  const step = quantityStep(inputUnit, base);
+  const maxInput = step === 1 ? 99999999 : step === 0.001 ? 99999999.999 : numeric.max;
+  const converted = convertStockQuantity(+amount, inputUnit, base);
+  const delta = converted === null ? 0 : type === "consumption" || type === "loss" ? -Math.abs(converted) : converted;
+  const after = target ? stockBalance(target.current_quantity, delta) : 0;
   const [category, setCategory] = useState(p?.category ?? "");
   const [name, setName] = useState(p?.name ?? "");
   const [unit, setUnit] = useState(p?.unit ?? "ml");
@@ -116,7 +123,7 @@ export function InventoryDialog(props: Props) {
       {t("cancel")}
     </button>
   );
-  const invalid = after < 0 || after >= 1e8;
+  const invalid = converted === null || after < 0 || after >= 1e8 || (type !== "adjustment" && +amount < 0);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (pending) return;
@@ -136,6 +143,7 @@ export function InventoryDialog(props: Props) {
         data: {
           movementType: type,
           quantity: Number(amount),
+          unit: inputUnit,
           notes: note.trim(),
           productionCycleId: props.machines && fields.get("cycle") ? Number(fields.get("cycle")) : null,
         },
@@ -192,10 +200,23 @@ export function InventoryDialog(props: Props) {
       kinds[m.movementType],
       <>
         <ProductName p={product} name={product ? displayName(product) : m.productName} sub={text.date(m.createdAt)} />
+        {m.unknownUnit && (
+          <div className="notice amber">
+            <b>{text.checkUnit}</b>
+            <small>{l(
+              "L’unité d’origine n’a pas été enregistrée. Vérifiez la note et le coût historique avant toute correction.",
+              "The original unit was not recorded. Check the note and historical cost before making corrections.",
+              "A unidade original não foi registrada. Confira a nota e o custo histórico antes de corrigir.",
+            )}</small>
+          </div>
+        )}
+        {m.inputUnit && m.inputQuantity && m.inputUnit !== m.unit && pairs([
+          [l("Quantité saisie", "Entered quantity", "Quantidade informada"), qty(m.inputUnit, +m.inputQuantity)],
+        ])}
         {pairs([
-          [t("quantity"), qty(m.unit, +m.quantity)],
-          [t("inventory_unit_cost"), money(+m.unitCost)],
-          [l("Valeur", "Value", "Valor"), money(Math.abs(+m.quantity) * +m.unitCost)],
+          [t("quantity"), m.unknownUnit ? text.number(+m.quantity) : qty(m.unit, +m.quantity)],
+          [t("inventory_unit_cost"), m.unknownUnit ? text.number(+m.unitCost) + " " + text.currency : text.price(+m.unitCost, m.unit)],
+          [l("Valeur", "Value", "Valor"), text.value(+m.quantity, m.unitCost)],
           [t("production_cycle"), [cycleName(m.productionCycleId), m.machineName].filter(Boolean).join(" · ")],
           [l("Enregistré par", "Recorded by", "Registrado por"), m.authorName || "—"],
           [t("notes"), m.notes || "—"],
@@ -255,6 +276,11 @@ export function InventoryDialog(props: Props) {
                   x.buy === null ? "—" : money(x.buy * +x.unit_cost),
                 ],
               ])}
+              {x.unknownConsumptionUnit && <small className="amber">{l(
+                "Prévision suspendue. Une consommation des 30 derniers jours n’a pas d’unité confirmée.",
+                "Forecast unavailable. A consumption in the past 30 days has no confirmed unit.",
+                "Previsão suspensa. Há consumo sem unidade confirmada nos últimos 30 dias.",
+              )}</small>}
               {x.days !== null && x.days <= props.lead && <small className="amber">{t("stock_order_now")}</small>}
             </section>
           ))}
@@ -275,6 +301,7 @@ export function InventoryDialog(props: Props) {
             onChange={(e) => {
               const next = +e.target.value;
               setId(next);
+              setSelectedUnit(null);
               setAmount("");
               const x = writable.find((x) => x.id === next);
               if (x && !permission(x.site_id, true)) setType("consumption");
@@ -290,43 +317,49 @@ export function InventoryDialog(props: Props) {
             ))}
           </select>
         </label>
+        <label>
+          {t("movement_type")}
+          <select
+            value={type}
+            onChange={(e) => {
+              setType(e.target.value as Kind);
+              setAmount("");
+            }}
+          >
+            {Object.entries(kinds)
+              .filter(([k]) => manage || k === "consumption")
+              .map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+          </select>
+        </label>
         <div className="cols">
           <label>
-            {t("movement_type")}
-            <select
-              value={type}
-              onChange={(e) => {
-                setType(e.target.value as Kind);
-                setAmount("");
-              }}
-            >
-              {Object.entries(kinds)
-                .filter(([k]) => manage || k === "consumption")
-                .map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
             {t("quantity")}
-            {target ? " (" + text.unit(target.unit, 1) + ")" : ""}
             <input
               {...numeric}
-              min={
-                type === "adjustment"
-                  ? target?.unit === "piece"
-                    ? -99999999
-                    : -numeric.max
-                  : target?.unit === "piece"
-                    ? 1
-                    : 0.000001
-              }
-              step={target?.unit === "piece" ? 1 : numeric.step}
+              disabled={!target}
+              min={type === "adjustment" ? -maxInput : step}
+              step={step}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
             />
+          </label>
+          <label>
+            {l("Unité de saisie", "Input unit", "Unidade de entrada")}
+            <select
+              name="unit"
+              value={target ? inputUnit : ""}
+              disabled={!target || base === "piece"}
+              onChange={(e) => setSelectedUnit(e.target.value as Unit)}
+            >
+              {!target && <option value="">—</option>}
+              {target && compatibleUnits(base).map((u) => (
+                <option key={u} value={u}>{text.unit(u, 1)}</option>
+              ))}
+            </select>
           </label>
         </div>
         {type === "adjustment" && (
@@ -339,11 +372,21 @@ export function InventoryDialog(props: Props) {
           </small>
         )}
         {target && (
-          <div aria-live="polite" className={"notice " + (invalid ? "negative" : "")}>
-            {qty(target.unit, +target.current_quantity)}
-            <ArrowRight size={18} />
-            <b>{qty(target.unit, after)}</b>
-            {after < 0 && l("Stock insuffisant", "Insufficient stock", "Estoque insuficiente")}
+          <div aria-live="polite" className={"notice stock-preview " + (invalid ? "negative" : "")}>
+            <small>{l("Coût unitaire", "Unit cost", "Custo unitário")} · {text.price(+target.unit_cost, base)}</small>
+            {converted === null ? (
+              <b>{l("Quantité hors limite ou trop précise.", "Quantity out of range or too precise.", "Quantidade fora do limite ou precisa demais.")}</b>
+            ) : (
+              <>
+                {amount && inputUnit !== base && (
+                  <strong>{qty(inputUnit, +amount)} = {qty(base, converted)}</strong>
+                )}
+                <div>{qty(base, +target.current_quantity)} <ArrowRight size={17} /> <b>{qty(base, after)}</b></div>
+                {!!delta && !invalid && <small>{l("Valeur du mouvement", "Movement value", "Valor da movimentação")} · {text.value(delta, target.unit_cost)}</small>}
+                {after < 0 && l("Stock insuffisant", "Insufficient stock", "Estoque insuficiente")}
+                {after >= 1e8 && l("Limite de stock dépassée", "Stock limit exceeded", "Limite de estoque excedido")}
+              </>
+            )}
           </div>
         )}
         {props.machines && (
@@ -425,16 +468,16 @@ export function InventoryDialog(props: Props) {
           </label>
           {!p && (
             <label>
-              {t("inventory_initial_quantity")}
+              {t("inventory_initial_quantity")} ({text.unit(unit, 1)})
               <input {...numeric} step={unit === "piece" ? 1 : numeric.step} name="initial" defaultValue="0" />
             </label>
           )}
           <label>
-            {t("inventory_reorder_level")}
+            {t("inventory_reorder_level")} ({text.unit(unit, 1)})
             <input {...numeric} name="threshold" defaultValue={Number(p?.reorder_level || 0)} />
           </label>
           <label>
-            {t("inventory_unit_cost")} ({text.currency})
+            {t("inventory_unit_cost")} ({text.currency}/{text.unit(unit, 1)})
             <input {...numeric} name="cost" defaultValue={Number(p?.unit_cost || 0)} />
           </label>
         </div>
@@ -472,7 +515,7 @@ export function InventoryDialog(props: Props) {
       {pairs([
         [t("stock"), qty(p.unit, +p.current_quantity)],
         [t("inventory_reorder_level"), qty(p.unit, +p.reorder_level)],
-        [t("inventory_unit_cost"), money(+p.unit_cost)],
+        [t("inventory_unit_cost"), text.price(+p.unit_cost, p.unit)],
         [t("inventory_value"), money(+p.stockValue)],
       ])}
       {p.is_active &&

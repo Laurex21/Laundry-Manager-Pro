@@ -52,7 +52,9 @@ try {
  await db.exec(`CREATE TABLE inventory_products(id int PRIMARY KEY,site_id int,name text,unit text,current_quantity numeric,reorder_level numeric,unit_cost numeric,is_active boolean);
  CREATE TABLE inventory_movements(product_id int,site_id int,movement_type text,quantity numeric,unit_cost numeric,created_at timestamp);
  INSERT INTO inventory_products VALUES(1,1,'QA SOAP','l',20,10,100,true),(2,2,'OTHER','l',999,10,100,true),(3,1,'NEW','piece',10,2,5,true);
- INSERT INTO inventory_movements VALUES(1,1,'receipt',100,100,'2026-09-01'),(1,1,'consumption',-60,100,'2026-10-24'),(2,2,'consumption',-999,100,'2026-10-24');`);
+ INSERT INTO inventory_movements VALUES(1,1,'receipt',100,100,'2026-09-01'),(1,1,'consumption',-60,100,'2026-10-24'),(2,2,'consumption',-999,100,'2026-10-24');
+ ALTER TABLE inventory_movements ADD COLUMN stock_unit text;
+ UPDATE inventory_movements SET stock_unit='l';`);
  const planningSql=inventory.slice(inventory.indexOf('app.get("/api/inventory/planning"')).match(/pool.query\(`([\s\S]+?)`/)! [1];
  const planning=await db.query<any>(planningSql,[[1],new Date('2026-09-24T23:00:00Z'),now]);
  assert.equal(planning.rows.length,2);

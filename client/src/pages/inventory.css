@@ -173,3 +173,7 @@
  .stock-modal form button{padding-inline:10px;font-size:13px}
  .stock-modal{padding:17px}
 }
+.stock-modal .stock-preview{display:grid;gap:6px}
+.stock-modal .stock-preview div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stock-modal .stock-preview strong{color:var(--violet);font-size:17px}
+.stock-space .qty small{margin-top:3px;max-width:14ch}
