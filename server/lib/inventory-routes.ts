@@ -7,12 +7,13 @@ import { db, pool } from "../db";
 import { isAuthenticated } from "../replit_integrations/auth";
 import { and, eq } from "drizzle-orm";
 import { organisations, siteMembers } from "@shared/schema";
+import { convertStockQuantity, stockBalance, units } from "../../shared/inventory-units";
 
 const stockNumber = z.coerce.number().min(0).max(99_999_999.999999).multipleOf(0.000001);
 const productSchema = z.object({
   category: z.string().trim().max(80).nullish(),
   name: z.string().trim().min(2).max(255),
-  unit: z.enum(["ml", "l", "g", "kg", "piece"]),
+  unit: z.enum(units),
   currentQuantity: stockNumber.default(0),
   reorderLevel: stockNumber.default(0),
   unitCost: stockNumber.default(0),
@@ -21,7 +22,12 @@ const productSchema = z.object({
 const movementType = z.enum(["receipt", "consumption", "adjustment", "loss"]);
 const movementSchema = z.object({
   movementType,
-  quantity: z.coerce.number().min(-99_999_999.999999).max(99_999_999.999999).multipleOf(0.000001).refine((value) => value !== 0 && Number.isFinite(value), "Quantity must be non-zero"),
+  // Older clients send quantities in the product's fixed stock unit.
+  unit: z.enum(units).optional(),
+  quantity: z.union([
+    z.number(),
+    z.string().trim().regex(/^[+-]?(?:\d+(?:[.,]\d{0,6})?|[.,]\d{1,6})$/).transform(v => Number(v.replace(",", "."))),
+  ]).refine((value) => value !== 0 && Number.isFinite(value), "Quantity must be non-zero"),
   productionCycleId: z.coerce.number().int().positive().nullish(),
   notes: z.string().trim().max(1000).optional().default(""),
 });
@@ -111,6 +117,9 @@ export function registerInventoryRoutes(app: Express) {
     const parsed = productSchema.safeParse(req.body);
     const siteId = writeSiteId(req);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid product" });
+    if (parsed.data.unit === "piece" && !Number.isInteger(parsed.data.currentQuantity)) {
+      return res.status(400).json({ message: "Whole pieces required" });
+    }
     if (siteId === null) return res.status(400).json({ message: "Select a specific site before saving" });
     if (!(await requireManager(req, res, siteId))) return;
     const organisationId = Number(req.organisationId);
@@ -150,15 +159,21 @@ export function registerInventoryRoutes(app: Express) {
       if (parsed.data.movementType === "receipt" && parsed.data.quantity < 0) {
         await client.query("ROLLBACK"); return res.status(400).json({ message: "Receipt quantity must be positive" });
       }
-      const signedQuantity = loss || parsed.data.movementType === "consumption" ? -Math.abs(parsed.data.quantity) : parsed.data.quantity;
-      const nextQuantity = (Math.round(Number(product.current_quantity) * 1e6) + Math.round(signedQuantity * 1e6)) / 1e6;
+      const inputUnit = parsed.data.unit ?? product.unit;
+      const entered = loss || parsed.data.movementType === "consumption" ? -Math.abs(parsed.data.quantity) : parsed.data.quantity;
+      const signedQuantity = convertStockQuantity(entered, inputUnit, product.unit);
+      if (signedQuantity === null) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ message: "Incompatible unit or invalid quantity precision" });
+      }
+      const nextQuantity = stockBalance(product.current_quantity, signedQuantity);
       if (nextQuantity >= 1e8) { await client.query("ROLLBACK"); return res.status(400).json({ message: "Stock limit exceeded" }); }
       if (nextQuantity < 0) { await client.query("ROLLBACK"); return res.status(409).json({ message: "Insufficient stock" }); }
       await client.query(`UPDATE inventory_products SET current_quantity=$2, updated_at=NOW() WHERE id=$1`, [productId, nextQuantity]);
       const movement = await client.query(
-        `INSERT INTO inventory_movements (product_id, organisation_id, site_id, production_cycle_id, movement_type, quantity, unit_cost, notes, created_by_user_id, is_loss, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW() AT TIME ZONE 'UTC') RETURNING *`,
-        [productId, product.organisation_id, product.site_id, parsed.data.productionCycleId || null, loss ? "adjustment" : parsed.data.movementType, signedQuantity, product.unit_cost, parsed.data.notes || null, req.userId, loss],
+        `INSERT INTO inventory_movements (product_id, organisation_id, site_id, production_cycle_id, movement_type, quantity, unit_cost, notes, created_by_user_id, is_loss, stock_unit, input_unit, input_quantity, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW() AT TIME ZONE 'UTC') RETURNING *`,
+        [productId, product.organisation_id, product.site_id, parsed.data.productionCycleId || null, loss ? "adjustment" : parsed.data.movementType, signedQuantity, product.unit_cost, parsed.data.notes || null, req.userId, loss, product.unit, inputUnit, parsed.data.quantity],
       );
       await client.query("COMMIT");
       res.status(201).json({ movement: movement.rows[0], currentQuantity: String(nextQuantity) });
@@ -172,7 +187,10 @@ export function registerInventoryRoutes(app: Express) {
     const today = reportingDateString(now, timeZone);
     const { start } = reportingDateRange(shiftReportingDate(today, -29), today, timeZone);
     const result = await pool.query(`SELECT p.id,p.name,p.unit,p.current_quantity,
-      COALESCE(SUM(ABS(im.quantity)) FILTER(WHERE im.movement_type='consumption' AND im.created_at >= $2),0)::float8 AS consumed,
+      CASE WHEN COUNT(*) FILTER (WHERE im.movement_type='consumption' AND im.created_at >= $2
+                                  AND im.stock_unit IS DISTINCT FROM p.unit) > 0 THEN NULL
+           ELSE COALESCE(SUM(ABS(im.quantity)) FILTER(WHERE im.movement_type='consumption' AND im.created_at >= $2),0)::float8
+      END AS consumed,
       LEAST(30, GREATEST(0, EXTRACT(EPOCH FROM ($3::timestamp - MIN(im.created_at)))/86400))::float8 AS "historyDays"
       FROM inventory_products p LEFT JOIN inventory_movements im ON im.product_id=p.id AND im.site_id=p.site_id AND im.created_at<=$3
       WHERE p.site_id=ANY($1::int[]) AND p.is_active=true GROUP BY p.id ORDER BY p.name`, [siteScope(req),start.toISOString(),now.toISOString()]);
@@ -206,7 +224,9 @@ export function registerInventoryRoutes(app: Express) {
       `SELECT im.id, im.product_id AS "productId", im.site_id AS "siteId",
          CASE WHEN im.is_loss THEN 'loss' ELSE im.movement_type END AS "movementType",
          im.quantity, im.unit_cost AS "unitCost", im.production_cycle_id AS "productionCycleId",
-         im.notes, im.created_at AT TIME ZONE 'UTC' AS "createdAt", p.name AS "productName", p.unit,
+         im.notes, im.created_at AT TIME ZONE 'UTC' AS "createdAt", p.name AS "productName",
+         COALESCE(im.stock_unit,p.unit) AS unit, im.stock_unit IS NULL AS "unknownUnit",
+         im.input_unit AS "inputUnit", im.input_quantity AS "inputQuantity",
          COALESCE(NULLIF(trim(e.name),''),NULLIF(trim(concat_ws(' ',u.first_name,u.last_name)),'')) AS "authorName",
          m.name AS "machineName"
        FROM inventory_movements im
@@ -235,7 +255,8 @@ export function registerInventoryRoutes(app: Express) {
     if (!period.success) return res.status(400).json({ message: "Invalid period" });
     const start = period.data === "all" ? null : decisionRange(period.data, now, validReportingTimeZone(req.get("X-Client-Timezone"))).start;
     const result = await pool.query(
-      `SELECT im.product_id AS "productId", p.name AS "productName", p.unit,
+      `SELECT im.product_id AS "productId", p.name AS "productName",
+         COALESCE(im.stock_unit,p.unit) AS unit, im.stock_unit IS NULL AS "unknownUnit",
          im.production_cycle_id AS "productionCycleId",
          CASE WHEN im.production_cycle_id IS NULL THEN 'unassigned'
               WHEN pc.status = 'completed' THEN 'completed'
@@ -247,7 +268,7 @@ export function registerInventoryRoutes(app: Express) {
        LEFT JOIN production_cycles pc ON pc.id=im.production_cycle_id AND pc.site_id=im.site_id
        WHERE im.site_id=ANY($1::int[]) AND im.movement_type='consumption'
          AND ($2::timestamp IS NULL OR im.created_at >= $2) AND im.created_at <= $3
-       GROUP BY im.product_id, p.name, p.unit, im.production_cycle_id, pc.status
+       GROUP BY im.product_id, p.name, p.unit, im.stock_unit, im.production_cycle_id, pc.status
        ORDER BY SUM(ABS(im.quantity) * im.unit_cost) DESC`,
       [siteScope(req), start?.toISOString() ?? null, now.toISOString()],
     );
