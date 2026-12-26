@@ -142,6 +142,14 @@ export function registerInventoryRoutes(app: Express) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // Serialize direct usage with a dosage approval, always before the product lock.
+      if (parsed.data.productionCycleId && parsed.data.movementType === "consumption") {
+        if (!mayUseCycles(req)) { await client.query("ROLLBACK"); return res.sendStatus(403); }
+        const args = [parsed.data.productionCycleId, siteScope(req)];
+        await client.query("SELECT id FROM production_cycles WHERE id=$1 AND site_id=ANY($2::int[]) FOR UPDATE", args);
+        const approval = await client.query("SELECT 1 FROM cycle_dose_events WHERE cycle_id=$1 AND site_id=ANY($2::int[]) AND kind='approve'", args);
+        if (approval.rows.length) { await client.query("ROLLBACK"); return res.status(409).json({code:"CYCLE_APPROVED", message:"Cycle already approved"}); }
+      }
       const productResult = await client.query(`SELECT * FROM inventory_products WHERE id=$1 AND site_id=ANY($2::int[]) FOR UPDATE`, [productId, siteScope(req)]);
       const product = productResult.rows[0];
       if (!product) { await client.query("ROLLBACK"); return res.status(404).json({ message: "Product not found" }); }

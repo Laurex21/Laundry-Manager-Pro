@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -20,6 +20,7 @@ import { normalizeSearch as normalize, WorkshopChecks, Workload, type Phase } fr
 import "./workshop.css";
 import "./workshop-follow-up.css";
 
+const CycleDosing=lazy(()=>import("./cycle-dosing"));
 const stages = [
   ["received",Inbox],["sorting",Layers],["washing",Droplets],["drying",Wind],
   ["ironing",Shirt],["packaging",Package],["ready",CheckCircle2],
@@ -43,6 +44,10 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   const {toast}=useToast();
   const readOnly=historicalSite(user,site)||user?.saasSuspended||user?.agencyAccessRevoked;
   const machines=!readOnly && (userRole==="owner"||userRole==="manager") && canAccess("machines") && canWrite("machines") && hasFeature("machines");
+  const [dosing,setDosing]=useState<number|null>(null);
+  const doseAccess=!readOnly && !!user?.currentSite && canAccess("inventory") && hasFeature("machines") &&
+    (userRole==="operator" || canAccess("machines"));
+  const doseLabel=label("Dosages","Dosing","Dosagens");
   const board=useQuery<WorkshopBoard>({
     queryKey:["/api/workshop",scope],
     queryFn:async({signal})=>{
@@ -133,12 +138,16 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   const cycleLabel=label("Nouveau cycle","New cycle","Novo ciclo");
   const clear=()=>{setStage("");setQuery("");changeFilter("all")};
   const reload=label("Actualiser","Refresh","Atualizar");
+  if(doseAccess&&dosing!==null)return <Suspense fallback={<p>{t("loading")}</p>}>
+    <CycleDosing site={site} scope={scope} branch={branch} cycle={dosing||undefined} exit={()=>setDosing(null)}/>
+  </Suspense>;
   if(board.isError) return <div className="p-6" role="alert">{label("Atelier indisponible.","Workshop unavailable.","Oficina indisponível.")} <Button onClick={refresh}>{reload}</Button></div>;
   if(!board.data)return <div className="m-6 h-32 animate-pulse rounded-xl bg-muted" role="status" aria-label={t("loading")}/>;
   return <div className="workshop">
     <div className="ws-heading">
       <div><h1>{t("workshop")}</h1><p>{current==="team"?label("Équipe","Team","Equipe"):current==="controls"?label("Contrôles","Checks","Controlos"):label("Production","Production","Produção")} · {branch}</p></div>
       <button aria-label={reload} title={reload} onClick={refresh}><RefreshCw size={18} className={board.isFetching?"animate-spin":""}/></button>
+      {doseAccess && current==="production" && <Button variant="outline" data-testid="workshop-dosing" onClick={()=>setDosing(0)}><Droplets size={16}/>{machines?label("Dosages et coûts","Dosing and costs","Dosagens e custos"):doseLabel}</Button>}
       {machines && current==="production" && <Button onClick={()=>setCycle(0)}><Plus size={16}/>{cycleLabel}</Button>}
     </div>
     {showChecks&&<nav className="ws-nav" aria-label={t("workshop")}>
@@ -204,13 +213,14 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
         {machines && <section className="ws-card"><h2>{label("Cycles machine","Machine cycles","Ciclos")}<Link href="/machines">{label("Voir tout","See all","Ver tudo")} →</Link></h2>
           {active.map(c=>{
             const left=c.startedAt ? Math.ceil(c.plannedDurationMinutes-(now.getTime()-Date.parse(c.startedAt))/60000):null;
-            return <button key={c.id} onClick={()=>setCycle(c.id)} className="ws-machine">
+            return <div className="ws-cycle-links" key={c.id}><button onClick={()=>setCycle(c.id)} className="ws-machine">
               <WashingMachine size={34}/><span><b>{c.machineName}</b>
                 {Number(c.totalWeightKg)} / {Number(c.capacityKg)} kg · {c.orders.length} {label("cmd.","ord.","ped.")}
                 <progress value={Number(c.totalWeightKg)} max={Number(c.capacityKg)}/>
                 {left===null?label("En préparation","Preparing","Em preparação"):left>0?left+" min":label("Durée atteinte","Time elapsed","Tempo esgotado")}
               </span><ChevronRight size={15}/>
-            </button>;
+            </button>
+            {doseAccess&&<button className="ws-dose" onClick={()=>{setDosing(c.id);window.scrollTo({top:0})}}><Droplets size={15}/>{doseLabel} · № {c.id}</button>}</div>;
           })}
           {!active.length&&<p>{cycles.isError?t("error"):cycles.isLoading?t("loading"):t("no_active_cycles")}</p>}
         </section>}
