@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { membershipShares, orderMargin, type Use, type Payment } from "./margin-allocation";
-import { serviceResults, totals, type MarginReport } from "@shared/production-margins";
+import { estimateMonth } from "./margin-estimates";
+import { marginBasis, serviceResults, totals, type MarginReport } from "@shared/production-margins";
 
 type Call = (
   actor: string,
@@ -56,6 +57,99 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
   const peers = (await query("manager", { cycle })).orders;
   assert.deepEqual(peers.map((o) => o.id).sort(), [7001, 7002]);
   assert.equal((await query("manager", { cycle: 2147483647 })).orders.length, 0);
+  // Original tariff and quantities come from this order, never the sibling catalogue price.
+  await pg.exec(`INSERT INTO organisations(id,owner_id,name) VALUES(7800,'outside','Other');
+    INSERT INTO sites(id,organisation_id,name) VALUES(7800,7800,'Private');
+    INSERT INTO services(id,site_id,name,unit,price,category,active) VALUES
+      (7701,11,'Lavage historique','kg',9999,'',false),(7702,11,'Shorts','piece',800,'',true),
+      (7703,7800,'Never reveal','kg',2000,'',true);
+    INSERT INTO orders(id,site_id,customer_id,status,total_amount,entry_date,created_at) VALUES
+      (7701,10,1,'delivered',1500,'2025-07-18','2025-07-18'),
+      (7702,10,1,'delivered',3000,'2025-07-18','2025-07-18'),
+      (7703,10,1,'delivered',4500,'2025-07-18','2025-07-18'),
+      (7704,10,1,'cancelled',2000,'2025-07-18','2025-07-18'),
+      (7705,10,1,'delivered',1800,'2025-08-18','2025-08-18'),
+      (7706,11,1,'delivered',1000,'2025-07-18','2025-07-18');
+    INSERT INTO order_items(service_id,order_id,quantity,price_at_order) VALUES
+      (7701,7701,2,1000),(7701,7702,2.5,1000),(7702,7702,2,250),(7701,7703,2,1000),
+      (7703,7703,1,2500),(7701,7704,2,1000),(7701,7705,2,900),(7701,7706,1,1000),
+      (7701,7003,5,1500)`);
+  const month = "2025-07",
+    write = path + "/estimates";
+  const july = async (actor = "owner") => query(actor, { month });
+  const old = await july();
+  assert.equal(old.orders.length, 4);
+  assert.equal(old.rates.length, 2);
+  assert.equal(JSON.stringify(old).includes("Never reveal"), false);
+  assert.equal(old.orders.find((o) => o.id === 7703)!.lines[0].serviceId, 0);
+  const kg = { serviceId: 7701, unit: "kg", manual: 300.25, revision: 0 };
+  const piece = { serviceId: 7702, unit: "piece", manual: 100, revision: 0 };
+  const save = { site: 10, month, changes: [kg] };
+  for (const role of ["manager", "custom", "operator"]) await call(role, write, 403, save);
+  await call("owner", write, 403, { ...save, site: 11 });
+  for (const v of [0, -1, 0.005, "20"]) await call("owner", write, 400, { ...save, changes: [{ ...kg, manual: v }] });
+  await call("owner", write, 400, { ...save, changes: [kg, kg] });
+  await call("owner", write, 409, { ...save, changes: [kg, { ...kg, serviceId: 7703 }] });
+  assert.equal((await pg.query("SELECT * FROM margin_unit_cost_events")).rows.length, 0);
+  await call("owner", write, 200, save);
+  await call("owner", write, 409, save);
+  const view = await july("manager");
+  assert.equal(view.canEdit, false);
+  const estimated = view.orders.find((o) => o.id === 7701)!;
+  assert.equal(estimated.lines[0].name, "Lavage historique");
+  assert.equal(estimated.lines[0].quantity, 2);
+  assert.equal(totals(estimated.lines).margin, 899.5);
+  assert.equal(marginBasis(estimated), "estimated");
+  assert.equal(marginBasis(view.orders.find((o) => o.id === 7702)!), "pending");
+  assert.equal(marginBasis(view.orders.find((o) => o.id === 7704)!), "pending");
+  await call("owner", write, 200, { ...save, changes: [piece] });
+  const full = (await july()).orders.find((o) => o.id === 7702)!;
+  assert.equal(totals(full.lines).cost, 950.63);
+  assert.equal(marginBasis((await query("owner", { month: "2025-08" })).orders[0]), "pending");
+  await call("owner", write, 200, { ...save, changes: [{ ...kg, revision: 1, manual: null }] });
+  assert.equal(marginBasis((await july()).orders.find((o) => o.id === 7701)!), "pending");
+  assert.equal((await pg.query("SELECT * FROM margin_unit_cost_events WHERE actor='owner'")).rows.length, 3);
+  const ref = {
+    ...estimated,
+    cycles: mixed.cycles,
+    lines: [{ ...estimated.lines[0], cost: 800, estimate: undefined }],
+  };
+  const ref2 = { ...ref, id: 7730, lines: [{ ...ref.lines[0], quantity: 3, cost: 700 }] };
+  const hist = { ...old.orders.find((o) => o.id === 7701)!, issues: ["cycle" as const] };
+  const simulated = estimateMonth([ref, ref2, hist, mixed, voided], [], "2026-12-09");
+  assert.equal(simulated.orders[2].lines[0].estimate?.unitCost, 300);
+  assert.equal(simulated.orders[2].lines[0].estimate?.samples, 2);
+  assert.equal(simulated.orders[2].lines[0].cost, 600);
+  assert.equal(marginBasis(simulated.orders[0]), "actual");
+  assert.equal(marginBasis({ ...ref, provisional: true }), "estimated");
+  assert.equal(serviceResults(simulated.orders.slice(0, 3)).length, 2);
+  assert.equal(
+    estimateMonth([{ ...hist, issues: ["approval"], cycles: mixed.cycles }], [kg], "2026-12-09").orders[0].lines[0]
+      .cost,
+    null,
+  );
+  await call("owner", write, 200, { ...save, month: "2026-10" });
+  const member = (await query("owner", { month: "2026-10" })).orders.find((o) => o.id === 7003)!;
+  assert.equal(member.lines[0].membership, 5000);
+  assert.equal(member.lines[0].cost, 1501.25);
+  assert.equal(member.lines[0].direct, 0);
+  const before = await pg.query("SELECT count(*) AS n FROM inventory_movements");
+  await pg.exec(`INSERT INTO production_cycles(id,site_id,machine_id,stage,status,total_weight_kg,capacity_kg,completed_at)
+    VALUES (9600,10,201,'washing','completed',5,10,'2026-10-16 10:00:00');
+    INSERT INTO production_cycle_orders(cycle_id,order_id,weight_kg) VALUES(9600,7003,5);`);
+  const octoberOrder = async () => (await query("owner", { month: "2026-10" })).orders.find((o) => o.id === 7003)!;
+  assert.equal(marginBasis(await octoberOrder()), "pending");
+  await pg.exec(`INSERT INTO cycle_dose_events(site_id,cycle_id,revision,kind,actor,snapshot)
+    VALUES (10,9600,1,'approve','owner','{"total":"1950","costs":{"power":1950,"water":0,"labor":0,"packaging":0,"overhead":0},"productCost":"0"}')`);
+  const verified = await octoberOrder();
+  assert.equal(marginBasis(verified), "actual");
+  assert.equal(verified.lines[0].cost, 1950);
+  assert.equal(verified.lines[0].estimate, undefined);
+  assert.equal(totals(verified.lines).margin, 3050);
+  assert.deepEqual((await pg.query("SELECT count(*) AS n FROM inventory_movements")).rows, before.rows);
+  console.log(
+    "Historical margins: same organisation, manual rates, auto estimates, real cycle replacement, access and revisions passed",
+  );
   // A second step must not count either the membership or the sold weight twice.
   await pg.exec(`INSERT INTO production_cycles(id,site_id,machine_id,stage,status,total_weight_kg,capacity_kg,completed_at)
  VALUES(9500,10,201,'drying','completed',5,10,'2026-12-01 07:00:00');

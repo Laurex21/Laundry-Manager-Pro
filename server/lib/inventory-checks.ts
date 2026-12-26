@@ -32,6 +32,9 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
     INSERT INTO inventory_movements(product_id,organisation_id,site_id,movement_type,quantity,unit_cost,created_by_user_id)
       VALUES(9001,100,11,'adjustment',1,500,'owner')`);
     await pg.exec(readFileSync("migrations/20261228_cycle_dosing.sql","utf8"));
+    const marginsSql = readFileSync("migrations/20261229_margin_estimates.sql", "utf8");
+    await pg.exec(marginsSql);
+    await pg.exec(marginsSql);
     await pg.exec(sql);
     await pg.exec(sql);
     await pg.exec(unitsSql);
