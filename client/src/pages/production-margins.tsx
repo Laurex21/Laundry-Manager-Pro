@@ -32,7 +32,12 @@ import { MarginRates } from "./margin-rates";
 import "./production-margins.css";
 import { MarginWorkspace, type MarginView } from "./margin-workspace";
 
-type Props = { site: { id: number; name: string } | null; cycle: string | null };
+type Props = {
+  site: { id: number; name: string } | null;
+  cycle: string | null;
+  initialMonth?: string;
+  initialFilter?: string;
+};
 function useMarginLabels() {
   const labels = useInventoryLabels(),
     { l, number } = labels;
@@ -69,16 +74,16 @@ function useMarginLabels() {
 }
 const tone = (n: number) => (n < 0 ? "pm-loss" : "pm-green");
 const voided = (o: MarginOrder) => ["cancelled", "canceled"].includes(o.status);
-export default function Margins({ site, cycle }: Props) {
+export default function Margins({ site, cycle, initialMonth = "", initialFilter = "" }: Props) {
   const { l, lang, money, margin, real, rate, cost, included, revenue, missing, quantity, provisional } =
     useMarginLabels();
   const { user, userRole } = useAuth();
   const client = useQueryClient();
   const [view, show] = useState<MarginView>("overview");
-  const [month, setMonth] = useState("");
-  const [ordersView, setOrdersView] = useState(!!cycle);
+  const [month, setMonth] = useState(initialMonth);
+  const [ordersView, setOrdersView] = useState(!!cycle || !!initialFilter);
   const [segment, segmentBy] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialFilter);
   const [service, setService] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("margin");

@@ -101,6 +101,36 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
   await call("owner", planPath, 200, { ...input, revision: 1, settings: { ...input.settings, receipts: 12500 } });
   assert.equal((await plan()).settings.receipts, 12500);
   assert.equal((await pg.query("SELECT actor FROM financial_plan_events WHERE actor='owner'")).rows.length, 2);
+  const reviewPath = planPath + "/reviews",
+    scope = { site: "10", month: planMonth };
+  const reviewMigration = readFileSync("migrations/20261231_financial_advice_reviews.sql", "utf8");
+  await pg.exec(reviewMigration);
+  await pg.exec(reviewMigration);
+  const mark = { rule: "costs", fingerprint: "b".repeat(64), reviewed: true };
+  const reviews = (actor: string, body?: object, code = 200, args = scope, site = 10) =>
+    call(actor, reviewPath, code, body, site, args);
+  for (const actor of ["operator", "custom"]) {
+    await reviews(actor, undefined, 403);
+    await reviews(actor, mark, 403);
+  }
+  await reviews("owner", mark, 403, { ...scope, site: "11" });
+  await reviews("manager", mark, 403, { ...scope, site: "11" }, 11);
+  await reviews("owner", { ...mark, actor: "manager" }, 400);
+  await reviews("manager", { ...mark, rule: "other" }, 400);
+  await reviews("owner", mark, 400, { ...scope, month: "2026-13" });
+  assert.deepEqual(await reviews("manager", mark), { costs: mark.fingerprint });
+  assert.deepEqual(await reviews("owner"), {});
+  assert.deepEqual(await reviews("manager", undefined, 200, { ...scope, month: "2026-10" }), {});
+  assert.deepEqual(await reviews("owner", mark), { costs: mark.fingerprint });
+  assert.deepEqual(await reviews("owner", undefined, 200, { ...scope, site: "11" }, 11), {});
+  assert.deepEqual(await reviews("owner", { ...mark, reviewed: false }), {});
+  assert.deepEqual(await reviews("manager"), { costs: mark.fingerprint });
+  assert.equal((await plan()).revision, 2);
+  await pg.exec(`INSERT INTO expenditures(site_id,amount,category,description,date) VALUES
+    (10,110,'electricity','A','2025-03-02'),(10,100,'Électricité','B','2025-02-06'),
+    (10,900,'electricity','C','2025-03-31'),(11,800,'electricity','D','2025-03-02')`);
+  assert.deepEqual((await plan("owner", 10, "2025-03")).energy, { current: 110, previous: 100, days: 28 });
+  assert.equal(savedPlan.activity.losses.actual.count, 0);
   const report = await query();
   const find = (id: number) => report.orders.find((o) => o.id === id)!;
   const mixed = find(7001),

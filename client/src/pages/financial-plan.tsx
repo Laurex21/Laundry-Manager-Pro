@@ -1,6 +1,16 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, Pencil, Scale, Target, RefreshCw, TrendingUp, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  CalendarDays,
+  Pencil,
+  Scale,
+  Target,
+  RefreshCw,
+  Sparkles,
+  TrendingUp,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { financialRefresh } from "@/lib/financial-queries";
 import { apiRequest } from "@/lib/queryClient";
@@ -8,24 +18,22 @@ import { ApiResponseError } from "@/lib/access-feedback";
 import { type FinancialPlan, type Settings } from "@shared/financial-plan";
 import { useInventoryLabels } from "./inventory-model";
 import { Goals, Threshold } from "./financial-results";
-import { Forecast } from "./financial-forecast";
+import { Assistant, useAssistant } from "./financial-assistant";
+import { Forecast, useForecast } from "./financial-forecast";
 import { PlanForm } from "./financial-settings";
 import "./production-margins.css";
 import "./margin-workspace.css";
 import "./financial-plan.css";
 
+type View = "goals" | "threshold" | "forecast" | "assistant";
 const endpoint = "/api/reports/financial-plan";
 export default function Planning({ site }: { site: { id: number; name: string } | null }) {
   const { user, userRole } = useAuth();
   const { l } = useInventoryLabels();
-  const top = useRef<HTMLDivElement>(null);
   const [month, select] = useState("");
-  const [view, setView] = useState<"goals" | "threshold" | "forecast">("goals");
-  const threshold = view === "threshold";
+  const [view, setView] = useState<View>("goals");
   const [basis, setBasis] = useState<"sales" | "receipts">("sales");
   const [editing, edit] = useState<FinancialPlan | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, notify] = useState("");
   const path = endpoint + (month ? "?month=" + month : "");
   const query = useQuery<FinancialPlan>({
     queryKey: [path, site?.id, user?.id, userRole],
@@ -64,11 +72,54 @@ export default function Planning({ site }: { site: { id: number; name: string } 
       </div>
     );
   if (!report) return <p role="status">{l("Chargement des objectifs…", "Loading goals…", "A carregar metas…")}</p>;
+  return (
+    <MonthlyPlan
+      key={report.month}
+      {...{ site, report, editing, edit, view, setView, basis, setBasis, select, refresh: query.refetch }}
+    />
+  );
+}
+function MonthlyPlan({
+  site,
+  report,
+  editing,
+  edit,
+  view,
+  setView,
+  basis,
+  setBasis,
+  select,
+  refresh,
+}: {
+  site: { id: number; name: string };
+  report: FinancialPlan;
+  editing: FinancialPlan | null;
+  edit: (plan: FinancialPlan | null) => void;
+  view: View;
+  setView: (view: View) => void;
+  basis: "sales" | "receipts";
+  setBasis: (b: "sales" | "receipts") => void;
+  select: (m: string) => void;
+  refresh: () => Promise<unknown>;
+}) {
+  const { l } = useInventoryLabels();
+  const [busy, setBusy] = useState(false);
+  const [message, notify] = useState("");
+  const top = useRef<HTMLDivElement>(null);
   const p = editing ?? report;
+  const threshold = view === "threshold";
+  const model = useForecast(report);
+  const assistant = useAssistant(report, model);
+  const navigate = (v: View) => {
+    setView(v);
+    notify("");
+    requestAnimationFrame(() => top.current?.scrollIntoView({ block: "start" }));
+  };
   const tabs = [
     ["goals", Target, l("Objectifs", "Goals", "Metas")],
     ["threshold", Scale, l("Seuil de rentabilité", "Break-even point", "Ponto de equilíbrio")],
     ["forecast", TrendingUp, l("Prévisions", "Forecasts", "Previsões")],
+    ["assistant", Sparkles, l("Assistant", "Assistant", "Assistente")],
   ] as const;
   const changeMonth = (m: string) => {
     if (/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) {
@@ -83,7 +134,7 @@ export default function Planning({ site }: { site: { id: number; name: string } 
     setBusy(true);
     try {
       await apiRequest("POST", endpoint, { site: p.site, month: p.month, revision: p.revision, settings });
-      await query.refetch();
+      await refresh();
       edit(null);
       if ((top.current?.getBoundingClientRect().top ?? 0) < 0) top.current?.scrollIntoView({ block: "start" });
       notify(
@@ -95,7 +146,7 @@ export default function Planning({ site }: { site: { id: number; name: string } 
       );
     } catch (err) {
       if (err instanceof ApiResponseError && err.status === 409) {
-        await query.refetch();
+        await refresh();
         throw new Error(
           l(
             "Les réglages ont changé. Annulez pour consulter la nouvelle version avant de réessayer.",
@@ -153,7 +204,7 @@ export default function Planning({ site }: { site: { id: number; name: string } 
           </button>
         </div>
       </div>
-      <div className="mw-tabs">
+      <div className="mw-tabs fp-nav">
         {tabs.map(([key, Icon, label]) => (
           <button
             key={key}
@@ -166,6 +217,11 @@ export default function Planning({ site }: { site: { id: number; name: string } 
           >
             <Icon />
             {label}
+            {key === "assistant" && assistant.count > 0 && (
+              <span aria-hidden="true" className="fp-count">
+                {assistant.count}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -177,7 +233,19 @@ export default function Planning({ site }: { site: { id: number; name: string } 
       {editing && report.canEdit ? (
         <PlanForm plan={editing} threshold={threshold} busy={busy} cancel={() => edit(null)} save={save} />
       ) : view === "forecast" ? (
-        <Forecast key={report.month} plan={report} onNavigate={setView} />
+        <Forecast plan={report} model={model} onNavigate={navigate} />
+      ) : view === "assistant" ? (
+        <Assistant
+          plan={report}
+          model={model}
+          inbox={assistant}
+          navigate={(v) => {
+            if (v === "sales" || v === "receipts") {
+              setBasis(v);
+              navigate("goals");
+            } else navigate(v);
+          }}
+        />
       ) : (
         <>
           <div className="mw-row fp-head">

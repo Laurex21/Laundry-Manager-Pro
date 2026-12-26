@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { totals, type MarginOrder } from "./production-margins";
+import { marginBasis, totals, type MarginOrder } from "./production-margins";
 
 export const monthKey = z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/);
 const value = z
@@ -62,6 +62,15 @@ export function activity(month: string, today: string, orders: MarginOrder[], ca
     received = 0,
     members = 0,
     advances = 0;
+  let uncosted = 0,
+    pendingRevenue = 0;
+  const losses: {
+    actual: { count: number; worst: number; number: number };
+    estimated: { count: number; worst: number; number: number };
+  } = {
+    actual: { count: 0, worst: 0, number: 0 },
+    estimated: { count: 0, worst: 0, number: 0 },
+  };
   for (const o of orders) {
     const d = +o.date.slice(8);
     if (!o.date.startsWith(month + "-") || d > elapsed || !days[d - 1] || ["cancelled", "canceled"].includes(o.status))
@@ -73,6 +82,18 @@ export function activity(month: string, today: string, orders: MarginOrder[], ca
     if (o.issues.some((issue) => issue === "subscription" || issue === "pricing")) incomplete++;
     if (o.provisional) provisional++;
     const t = totals(o.lines);
+    const basis = marginBasis(o);
+    if (basis === "pending") {
+      uncosted++;
+      pendingRevenue += t.revenue;
+    } else if (t.margin < 0) {
+      const group = losses[basis];
+      group.count++;
+      if (t.margin < group.worst) {
+        group.worst = t.margin;
+        group.number = o.number;
+      }
+    }
     direct += t.direct;
     membership += t.membership;
     days[d - 1].sales = roundMoney(days[d - 1].sales + t.revenue);
@@ -87,6 +108,9 @@ export function activity(month: string, today: string, orders: MarginOrder[], ca
   return {
     days,
     elapsed,
+    uncosted,
+    pendingRevenue: roundMoney(pendingRevenue),
+    losses,
     pending,
     incomplete,
     provisional,
@@ -108,6 +132,7 @@ export type FinancialPlan = {
   settings: Settings;
   activity: ReturnType<typeof activity>;
   categories: Category[];
+  energy?: { current: number; previous: number; days: number };
 };
 export function progress(p: FinancialPlan, basis: "sales" | "receipts") {
   const a = p.activity,

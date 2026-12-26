@@ -88,8 +88,7 @@ function Investment({ site }: { site: number }) {
   );
 }
 
-export function Forecast({ plan: p, onNavigate }: Props) {
-  const { l, money, currency, number } = useInventoryLabels();
+export function useForecast(p: FinancialPlan) {
   const code = useCurrency((s) => s.currency);
   const [draft, setDraft] = useState(defaults);
   const { amounts, variation, collection } = draft;
@@ -141,6 +140,66 @@ export function Forecast({ plan: p, onNavigate }: Props) {
     equipment: read("equipment")!,
   };
   const result = error ? null : forecast(p, scenario);
+  const balance =
+    scenario.balance !== null
+      ? "ready"
+      : future
+        ? "opening"
+        : book.isLoading
+          ? "loading"
+          : book.isError
+            ? "error"
+            : ledger?.unallocated.count
+              ? "unallocated"
+              : ledger && ledger.currency !== code
+                ? "currency"
+                : "unavailable";
+  const custom =
+    variation !== defaults.variation ||
+    collection !== defaults.collection ||
+    Object.values(amounts).some((x) => !!x?.trim());
+  return {
+    custom,
+    balance,
+    loading: future && reference.isLoading,
+    error,
+    draft,
+    setDraft,
+    month,
+    closed,
+    future,
+    remaining,
+    used,
+    book,
+    ledger,
+    code,
+    available,
+    fallback,
+    invalid,
+    scenario,
+    result,
+  } as const;
+}
+export function Forecast({ plan: p, onNavigate, model }: Props & { model: ReturnType<typeof useForecast> }) {
+  const { l, money, currency, number } = useInventoryLabels();
+  const {
+    draft,
+    setDraft,
+    month,
+    closed,
+    future,
+    remaining,
+    used,
+    book,
+    ledger,
+    code,
+    available,
+    fallback,
+    invalid,
+    scenario,
+    result,
+  } = model;
+  const { amounts, variation, collection } = draft;
   const outflow = (n: number | null) => (n === null ? "—" : money(0 - n));
   const display = (v: number | null | undefined) => (v == null ? "—" : money(v));
   const signed = (v: number | null | undefined) => (v == null ? "—" : (v > 0 ? "+" : "") + money(v));

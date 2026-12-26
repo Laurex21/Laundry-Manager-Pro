@@ -4,6 +4,7 @@ import { reportingDateString } from "./reporting-date";
 import {
   planInput,
   monthKey,
+  daysIn,
   activity,
   defaultSettings,
   type FinancialPlan,
@@ -35,6 +36,23 @@ month_flows AS (
 )
 SELECT (SELECT json_agg(r ORDER BY day) FROM receipts r) AS cash,
  (SELECT json_agg(e ORDER BY amount DESC,category) FROM expenses e) AS categories`;
+
+// Compare the same local calendar days, even for a 31-day month after February.
+// Only count recorded electricity expenses, never cycle estimates or initial equipment.
+const energySql = `WITH span AS (
+ SELECT ($2::date - interval '1 month')::date AS prev, $2::date AS first
+), bills AS (
+ SELECT ((e.date AT TIME ZONE 'UTC') AT TIME ZONE $3)::date AS day,e.amount
+ FROM expenditures e CROSS JOIN span
+ WHERE e.site_id=$1 AND e.date >= (prev::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC'
+ AND e.date < ((first+$4::int)::timestamp AT TIME ZONE $3) AT TIME ZONE 'UTC'
+ AND e.date <= now() AT TIME ZONE 'UTC'
+ AND lower(trim(e.category)) IN ('electricity','electricite','électricité','eletricidade','energia elétrica')
+ AND NOT EXISTS (SELECT 1 FROM site_investment_costs i WHERE i.site_id=$1 AND i.expense_id=e.id)
+)
+SELECT coalesce(sum(amount) FILTER(WHERE day>=first),0)::float8 AS current,
+ coalesce(sum(amount) FILTER(WHERE day < prev+$4::int),0)::float8 AS previous
+ FROM bills CROSS JOIN span`;
 
 type Options = {
   transaction: TreasuryTransaction;
@@ -90,6 +108,10 @@ export async function financialPlanRequest(opt: Options): Promise<Result> {
     }
     const orders = month > today.slice(0, 7) ? [] : await opt.orders(db, month);
     const [data] = (await db.query(flows, [site, org, month + "-01", zone])).rows;
+    const stats = activity(month, today, orders, (data.cash ?? []) as CashDay[]);
+    const previous = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5) - 2, 1)).toISOString().slice(0, 7);
+    const days = Math.min(stats.elapsed, daysIn(previous));
+    const [energy] = days ? (await db.query(energySql, [site, month + "-01", zone, days])).rows : [];
     return {
       data: {
         site,
@@ -98,7 +120,8 @@ export async function financialPlanRequest(opt: Options): Promise<Result> {
         canEdit,
         revision,
         settings: saved?.settings ?? defaultSettings(month),
-        activity: activity(month, today, orders, (data.cash ?? []) as CashDay[]),
+        activity: stats,
+        energy: energy ? { current: energy.current, previous: energy.previous, days } : undefined,
         categories: (data.categories ?? []) as Category[],
       },
     };
