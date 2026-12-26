@@ -20,10 +20,15 @@ import {
   type MarginReport,
   type MarginOrder,
   type MarginIssue,
+  marginBasis,
+  marginSteps,
+  type MarginStep,
   serviceKey,
   serviceResults,
   totals,
 } from "@shared/production-margins";
+import { MarginGuidance, stepLabel } from "./margin-guidance";
+import { MarginRates } from "./margin-rates";
 import "./production-margins.css";
 
 type Props = { site: { id: number; name: string } | null; cycle: string | null };
@@ -31,6 +36,7 @@ function useMarginLabels() {
   const labels = useInventoryLabels(),
     { l, number } = labels;
   const reasons: Record<MarginIssue, string> = {
+    estimate: l("Coût unitaire manquant", "Missing unit cost", "Custo unitário em falta"),
     cycle: l("Aucun cycle associé", "No linked cycle", "Sem ciclo associado"),
     inProgress: l("Cycle non terminé", "Cycle unfinished", "Ciclo não concluído"),
     approval: l("Dosages à valider", "Dosing pending approval", "Dosagens por validar"),
@@ -48,6 +54,7 @@ function useMarginLabels() {
     direct: l("Hors formule et suppléments", "Direct sales and extras", "Fora do plano e adicionais"),
     included: l("Part des abonnements", "Membership share", "Parte das assinaturas"),
     cost: l("Coût de production", "Production cost", "Custo de produção"),
+    real: l("Marge réelle", "Actual margin", "Margem real"),
     margin: l("Marge estimée", "Estimated margin", "Margem estimada"),
     missing: l("À compléter", "Incomplete", "A completar"),
     canceled: l("Annulée", "Cancelled", "Cancelado"),
@@ -62,7 +69,8 @@ function useMarginLabels() {
 const tone = (n: number) => (n < 0 ? "pm-loss" : "pm-green");
 const voided = (o: MarginOrder) => ["cancelled", "canceled"].includes(o.status);
 export default function Margins({ site, cycle }: Props) {
-  const { l, lang, money, margin, rate, cost, included, revenue, missing, quantity, provisional } = useMarginLabels();
+  const { l, lang, money, margin, real, rate, cost, included, revenue, missing, quantity, provisional } =
+    useMarginLabels();
   const { user, userRole } = useAuth();
   const [month, setMonth] = useState("");
   const [ordersView, setOrdersView] = useState(!!cycle);
@@ -103,9 +111,10 @@ export default function Margins({ site, cycle }: Props) {
   const orders = valid ? report.orders : [];
   const matched = orders.filter((o) => {
     if ((segment === "member" && !o.plan) || (segment === "direct" && o.plan)) return false;
-    if (status === "pending") return !!o.issues.length;
-    if (status === "loss") return !o.issues.length && totals(o.lines).margin < 0;
-    if (status === "done") return !o.issues.length;
+    const basis = marginBasis(o);
+    if (["actual", "estimated", "pending"].includes(status)) return basis === status;
+    if (status === "loss") return basis !== "pending" && totals(o.lines).margin < 0;
+    if (status === "done") return basis !== "pending";
     return true;
   });
   const svc = serviceResults(matched).sort((a, b) => {
@@ -113,6 +122,7 @@ export default function Margins({ site, cycle }: Props) {
     if (sort === "rate") return (b.result.rate ?? -Infinity) - (a.result.rate ?? -Infinity);
     return (b.result.margin - a.result.margin) * (sort === "low" ? -1 : 1);
   });
+  const choices = Array.from(new Map(svc.map((s) => [s.key, s])).values());
   const detailed = matched.filter(
     (o) =>
       (!service || o.lines.some((i) => serviceKey(i) === service)) &&
@@ -122,12 +132,15 @@ export default function Margins({ site, cycle }: Props) {
           .includes(search.trim().toLowerCase()),
       ),
   );
+  if (status === "pending") detailed.sort((a, b) => Number(voided(a)) - Number(voided(b)));
   const rows = ordersView ? detailed : matched;
-  const ready = rows.filter((o) => !o.issues.length);
-  const summary = totals(ready.flatMap((o) => o.lines));
+  const rateMap = new Map(report?.rates?.map((r) => [serviceKey(r), r]));
+  const steps = marginSteps(rows, rateMap);
+  const ready = rows.filter((o) => marginBasis(o) !== "pending");
   const pending = rows.length - ready.length;
-  const partialRevenue = totals(rows.filter((o) => o.issues.length).flatMap((o) => o.lines)).revenue;
-  const display = (v: number) => (ready.length ? money(v) : "—");
+  const bases = ready.length ? ["actual", "estimated"] : [status === "estimated" ? "estimated" : "actual"];
+  const partialRevenue = totals(rows.filter((o) => marginBasis(o) === "pending").flatMap((o) => o.lines)).revenue;
+
   const orderTitle = l("Par commande", "By order", "Por pedido");
   const top = () => document.getElementById("pm-results")?.scrollIntoView({ block: "start" });
   const selectTab = (orders: boolean, key = "") => {
@@ -231,6 +244,8 @@ export default function Margins({ site, cycle }: Props) {
           }}
         >
           <option value="">{l("Tous les états", "All orders", "Todos os pedidos")}</option>
+          <option value="actual">{l("Marges réelles", "Actual margins", "Margens reais")}</option>
+          <option value="estimated">{l("Marges estimées", "Estimated margins", "Margens estimadas")}</option>
           <option value="done">{l("Calculées", "Calculated margins", "Margens calculadas")}</option>
           <option value="loss">{l("À perte", "Losses", "Com prejuízo")}</option>
           <option value="pending">{missing}</option>
@@ -248,63 +263,86 @@ export default function Margins({ site, cycle }: Props) {
         </p>
       ) : (
         <>
-          <div className="pm-cards">
-            <div className="pm-main">
-              <div>
-                {margin}
-                <TrendingUp />
+          {bases.map((basis) => {
+            const actual = basis === "actual";
+            const group = ready.filter((o) => marginBasis(o) === basis);
+            if (!group.length && ready.length) return null;
+            const summary = totals(group.flatMap((o) => o.lines));
+            const display = (value: number) => (group.length ? money(value) : "—");
+            return (
+              <div key={basis} className={"pm-cards pm-" + basis}>
+                <div className="pm-main">
+                  <div>
+                    {actual ? real : margin}
+                    <TrendingUp />
+                  </div>
+                  <strong>{display(summary.margin)}</strong>
+                  <small>
+                    {group.length && summary.rate != null ? rate(summary.rate) + " · " : ""}
+                    {group.length} / {rows.length}{" "}
+                    {rows.length === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
+                  </small>
+                </div>
+                <div>
+                  <div>{revenue}</div>
+                  <strong>{display(summary.revenue)}</strong>
+                  <small>
+                    {included} · {display(summary.membership)}
+                  </small>
+                </div>
+                <div>
+                  <div>{cost}</div>
+                  <strong>{display(summary.cost)}</strong>
+                  <small>
+                    {actual
+                      ? l(
+                          "Cycles terminés et validés",
+                          "Completed and approved cycles",
+                          "Ciclos concluídos e validados",
+                        )
+                      : l(
+                          "Coûts estimés ou formule provisoire",
+                          "Estimated costs or provisional plan",
+                          "Custos estimados ou plano provisório",
+                        )}
+                  </small>
+                </div>
               </div>
-              <strong>{display(summary.margin)}</strong>
-              <small>
-                {ready.length > 0 && summary.rate != null ? rate(summary.rate) + " · " : ""}
-                {ready.length} / {rows.length}{" "}
-                {rows.length === 1
-                  ? l("commande calculée", "order costed", "pedido calculado")
-                  : l("commandes calculées", "orders costed", "pedidos calculados")}
-              </small>
-            </div>
-            <div>
-              <div>{revenue}</div>
-              <strong>{display(summary.revenue)}</strong>
-              <small>
-                {included} · {display(summary.membership)}
-              </small>
-            </div>
-            <div>
-              <div>{cost}</div>
-              <strong>{display(summary.cost)}</strong>
-              <small>
-                {l("Cycles terminés et validés", "Completed and approved cycles", "Ciclos concluídos e validados")}
-              </small>
-            </div>
-          </div>
+            );
+          })}
+          {report.rates?.length > 0 && <MarginRates key={report.month} report={report} />}
           {!!pending && (
-            <div className="pm-note">
-              <AlertCircle />
-              <div>
-                <b>
-                  {missing} · {pending}
-                </b>
-                <br />
-                {l(
-                  "Revenus identifiés exclus du calcul",
-                  "Known revenue excluded from calculation",
-                  "Receita identificada excluída do cálculo",
-                )}{" "}
-                · {money(partialRevenue)}
+            <section className="pm-pending">
+              <div className="pm-note">
+                <AlertCircle aria-hidden="true" />
+                <div>
+                  <b role="status">
+                    {missing} · {pending}
+                  </b>
+                  <br />
+                  {l(
+                    "Revenus identifiés exclus du calcul",
+                    "Known revenue excluded from calculation",
+                    "Receita identificada excluída do cálculo",
+                  )}{" "}
+                  · {money(partialRevenue)}
+                </div>
+                <button
+                  onClick={() => {
+                    if (!ordersView) reset();
+                    const pendingRows = rows.filter((o) => marginBasis(o) === "pending");
+                    setOpen((pendingRows.find((o) => !voided(o)) ?? pendingRows[0])?.id ?? null);
+                    setStatus("pending");
+                    setOrdersView(true);
+                    requestAnimationFrame(top);
+                  }}
+                >
+                  {l("Examiner", "Review", "Rever")}
+                  <ArrowRight />
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  reset();
-                  setStatus("pending");
-                  setOrdersView(true);
-                  requestAnimationFrame(top);
-                }}
-              >
-                {l("Examiner", "Review", "Rever")}
-                <ArrowRight />
-              </button>
-            </div>
+              <MarginGuidance steps={steps} owner={userRole === "owner"} site={site.id} compact />
+            </section>
           )}
           {ready.some((o) => o.provisional) && (
             <small>
@@ -321,6 +359,13 @@ export default function Margins({ site, cycle }: Props) {
               <CircleHelp />
               {l("Comment lire les marges ?", "How are margins calculated?", "Como interpretar as margens?")}
             </summary>
+            <p>
+              {l(
+                "Les marges réelles utilisent les coûts de tous les cycles terminés et validés. Les estimations restent séparées, même pour un même service. Elles concernent les commandes sans cycle des jours précédents ou déjà prêtes ou livrées, et les parts de formule provisoires. Une commande annulée sans cycle reste sans estimation.",
+                "Actual margins use completed, approved cycles only. Estimates are separate, even within a service. They cover cycle-free orders from previous days or already ready or delivered, and provisional membership shares. Cancelled orders without cycles are never estimated.",
+                "Margens reais usam ciclos concluídos e validados. Estimativas separadas cobrem pedidos sem ciclo de dias anteriores ou prontos ou entregues e planos provisórios. Pedidos cancelados sem ciclo não são estimados.",
+              )}
+            </p>
             <p>
               {l(
                 "Marge = services facturés après remises + part des abonnements − coûts de production. Les encaissements, le transport et les frais d’activation sont exclus. Le taux divise la marge par le revenu des services.",
@@ -379,7 +424,7 @@ export default function Margins({ site, cycle }: Props) {
                   aria-label={serviceLabel}
                 >
                   <option value="">{l("Tous les services", "All services", "Todos os serviços")}</option>
-                  {svc.map((s) => (
+                  {choices.map((s) => (
                     <option key={s.key} value={s.key}>
                       {s.name}
                     </option>
@@ -426,13 +471,26 @@ export default function Margins({ site, cycle }: Props) {
                 {!ordersView &&
                   svc.map((s) => {
                     const v = s.result;
+                    const hints = marginSteps(s.pendingOrders, rateMap);
                     return (
-                      <button key={s.key} className="pm-service" onClick={() => selectTab(true, s.key)}>
+                      <button
+                        key={s.id}
+                        className="pm-service"
+                        onClick={() => {
+                          if (status !== "loss" && svc.some((x) => x.key === s.key && x.basis !== s.basis))
+                            setStatus(s.basis);
+                          selectTab(true, s.key);
+                          if (s.missing) {
+                            setStatus("pending");
+                            setOpen((s.pendingOrders.find((o) => !voided(o)) ?? s.pendingOrders[0]).id);
+                          }
+                        }}
+                      >
                         <span>
                           <b>{s.name}</b>
                           <small>
-                            {v ? quantity(s.unit, s.quantity) + " · " : ""}
-                            {s.count - s.missing}/{s.count}{" "}
+                            {s.quantity > 0 ? quantity(s.unit, s.quantity) + " · " : ""}
+                            {s.count}{" "}
                             {s.count === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
                           </small>
                           {s.missing > 0 && (
@@ -464,6 +522,7 @@ export default function Margins({ site, cycle }: Props) {
                         <span className={v ? tone(v.margin) : ""}>
                           {v ? (
                             <>
+                              <small className={"pm-kind pm-" + s.basis}>{s.basis === "actual" ? real : margin}</small>
                               <b>{money(v.margin)}</b>
                               <small>{rate(v.rate)}</small>
                               <span className="pm-meter">
@@ -471,7 +530,15 @@ export default function Margins({ site, cycle }: Props) {
                               </span>
                             </>
                           ) : (
-                            missing
+                            <span className="pm-warn">
+                              <b>{missing}</b>
+                              {hints.length > 0 && (
+                                <small>
+                                  {stepLabel(hints[0], l)}
+                                  {hints.length > 1 ? " + " + (hints.length - 1) : ""}
+                                </small>
+                              )}
+                            </span>
                           )}
                         </span>
                         <ArrowRight />
@@ -485,6 +552,8 @@ export default function Margins({ site, cycle }: Props) {
                       <OrderDetail
                         key={o.id}
                         order={o}
+                        steps={opened === o.id ? marginSteps([o], rateMap) : []}
+                        owner={userRole === "owner"}
                         site={site.id}
                         open={opened === o.id}
                         onClick={() => setOpen(opened === o.id ? null : o.id)}
@@ -506,19 +575,41 @@ export default function Margins({ site, cycle }: Props) {
 
 function OrderDetail({
   order: o,
+  steps,
+  owner,
   open,
   onClick,
   site,
 }: {
   site: number;
   order: MarginOrder;
+  steps: MarginStep[];
+  owner: boolean;
   open: boolean;
   onClick: () => void;
 }) {
-  const { l, money, quantity, reasons, revenue, direct, cost, included, margin, rate, canceled, provisional } =
-    useMarginLabels();
+  const {
+    l,
+    money,
+    number,
+    currency,
+    quantity,
+    reasons,
+    revenue,
+    direct,
+    cost,
+    included,
+    margin: estimated,
+    real,
+    rate,
+    canceled,
+    provisional,
+  } = useMarginLabels();
   const result = totals(o.lines),
-    complete = o.issues.length === 0;
+    basis = marginBasis(o),
+    complete = basis !== "pending",
+    margin = basis === "actual" ? real : estimated,
+    simulated = o.lines.some((line) => line.estimate);
   const date = o.date?.split("-").reverse().join("/");
   return (
     <article>
@@ -537,6 +628,7 @@ function OrderDetail({
         <span className={complete ? tone(result.margin) : "pm-warn"}>
           {complete ? (
             <>
+              <small className={"pm-kind pm-" + basis}>{margin}</small>
               <b>{money(result.margin)}</b>
               <small>{rate(result.rate)}</small>
             </>
@@ -548,12 +640,9 @@ function OrderDetail({
       </button>
       {open && (
         <div className="pm-detail">
+          <MarginGuidance steps={steps} site={site} owner={owner} />
           <div className="pm-account">
-            {o.issues.map((i) => (
-              <p key={i} className="pm-warn">
-                {reasons[i]}
-              </p>
-            ))}
+            {(simulated || o.issues.includes("estimate")) && <small>{reasons.cycle}</small>}
             <div>
               <span>{direct}</span>
               <b>{money(result.direct)}</b>
@@ -562,7 +651,7 @@ function OrderDetail({
               <span>{included}</span>
               <b>{money(result.membership)}</b>
             </div>
-            {o.planStatus === "cancelled" && (
+            {(o.planStatus === "cancelled" || o.planStatus === "canceled") && (
               <small>{l("Abonnement annulé", "Cancelled membership", "Assinatura cancelada")}</small>
             )}
             {o.provisional && <small>{provisional}</small>}
@@ -581,7 +670,7 @@ function OrderDetail({
               </small>
             )}
             <div>
-              <b>{cost}</b>
+              <b>{simulated ? l("Coût estimé", "Estimated cost", "Custo estimado") : cost}</b>
               <b>{o.lines.every((i) => i.cost != null) ? money(result.cost) : "—"}</b>
             </div>
             {o.cycles.map((c) => (
@@ -598,7 +687,7 @@ function OrderDetail({
               </div>
             ))}
             <div className="pm-balance">
-              <b>{margin}</b>
+              <b>{complete ? margin : l("Marge", "Margin", "Margem")}</b>
               <b>{complete ? money(result.margin) : "—"}</b>
             </div>
           </div>
@@ -608,8 +697,20 @@ function OrderDetail({
               return (
                 <section key={i}>
                   <b>
-                    {line.name} · {quantity(line.unit, line.quantity)}
+                    {line.serviceId
+                      ? line.name + " · " + quantity(line.unit, line.quantity)
+                      : l("Service à vérifier", "Check service", "Verificar serviço")}
                   </b>
+                  {line.estimate && (
+                    <small className="pm-source">
+                      {line.estimate.source === "manual"
+                        ? l("Coût saisi", "Entered cost", "Custo manual")
+                        : l("Moyenne du mois", "Monthly average", "Média mensal") + " (" + line.estimate.samples + ")"}
+                      {" · "}
+                      {number(line.estimate.unitCost)} {currency.trim()}/
+                      {line.unit === "kg" ? "kg" : l("pièce", "piece", "peça")} × {number(line.quantity)}
+                    </small>
+                  )}
                   {line.covered > 0 && (
                     <small>
                       {l("Quantité incluse à la commande", "Included at intake", "Incluído no pedido")} ·{" "}
@@ -631,7 +732,7 @@ function OrderDetail({
                 </section>
               );
             })}
-            {o.lines.length > 1 && (
+            {o.lines.length > 1 && !simulated && o.cycles.length > 0 && (
               <small>
                 {o.mixedBasis
                   ? l(
@@ -645,7 +746,7 @@ function OrderDetail({
             {o.legacy && (
               <small>
                 {l(
-                  "Ancienne commande. Ventilation estimée d’après les tarifs enregistrés.",
+                  "Ancienne commande. Revenus répartis selon les tarifs enregistrés au dépôt.",
                   "Older order. Allocation estimated from historical prices.",
                   "Pedido antigo. Rateio pelos preços registrados.",
                 )}

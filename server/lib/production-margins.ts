@@ -2,7 +2,8 @@ import type { Express, Request, RequestHandler } from "express";
 import { z } from "zod";
 import type { TreasuryTransaction } from "./site-treasury";
 import { reportingDateString } from "./reporting-date";
-import type { MarginReport } from "@shared/production-margins";
+import { serviceKey, type MarginReport } from "@shared/production-margins";
+import { estimateMonth, type SavedCost } from "./margin-estimates";
 import {
   cycleShares,
   membershipShares,
@@ -13,12 +14,10 @@ import {
   type Use,
 } from "./margin-allocation";
 
+const monthKey = z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/);
 const filters = z
   .object({
-    month: z
-      .string()
-      .regex(/^20\d\d-(0[1-9]|1[0-2])$/)
-      .optional(),
+    month: monthKey.optional(),
     cycle: z.coerce.number().int().positive().max(2147483647).optional(),
   })
   .strict()
@@ -43,8 +42,13 @@ const salesSql = `WITH numbered AS (
  SELECT 1 FROM production_cycle_orders co JOIN production_cycles c ON c.id=co.cycle_id
  WHERE c.site_id=$1 AND c.id=$4 AND co.order_id=n.id) END
 ), historical AS (
- SELECT i.order_id, jsonb_agg(jsonb_build_object('name',s.name,'unit',s.unit,'serviceId',s.id,'price',i.price_at_order::text,
- 'quantity',i.quantity::text) ORDER BY i.id) AS lines FROM order_items i JOIN services s ON s.id=i.service_id AND s.site_id=$1
+ -- Recover only the service named on a local order, even when its catalogue
+ -- belongs to a sibling site. A broken or foreign line invalidates the entire
+ -- fallback instead of assigning its revenue to the remaining services.
+ SELECT i.order_id, CASE WHEN count(*)=count(branch.id) THEN jsonb_agg(jsonb_build_object('name',s.name,'unit',s.unit,'serviceId',s.id,'price',i.price_at_order::text,
+ 'quantity',i.quantity::text) ORDER BY i.id) END AS lines FROM order_items i
+ LEFT JOIN services s ON s.id=i.service_id
+ LEFT JOIN sites branch ON branch.id=s.site_id AND branch.organisation_id=$5
  JOIN selected n ON i.order_id=n.id GROUP BY i.order_id
 )
 SELECT id,reference,status,total,transport,discount,number,day AS date,
@@ -82,6 +86,34 @@ const usesSql = `SELECT t.id,t.order_id AS "orderId",cs.id AS subscription,cs.st
 const paymentsSql = `SELECT subscription_id AS subscription, amount::text AS amount,status,extract(epoch FROM created_at)::float8 AS at
  FROM membership_subscription_payments WHERE organisation_id=$1 AND subscription_id=ANY($2::int[]) ORDER BY created_at,id`;
 
+const writeSchema = z
+  .object({
+    site: z.number().int().positive(),
+    month: monthKey,
+    changes: z
+      .array(
+        z
+          .object({
+            serviceId: z.number().int().positive().max(2147483647),
+            unit: z.enum(["piece", "kg"]),
+            revision: z.number().int().nonnegative().max(2147483646),
+            manual: z
+              .number()
+              .finite()
+              .positive()
+              .max(999999999)
+              .refine((v) => Number(v.toFixed(2)) === v)
+              .nullable(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(500),
+  })
+  .strict()
+  .refine((v) => new Set(v.changes.map(serviceKey)).size === v.changes.length);
+class RateConflict extends Error {}
+
 export function registerProductionMargins(
   app: Express,
   opt: {
@@ -91,7 +123,7 @@ export function registerProductionMargins(
     zone: (req: Request, sites: number[]) => Promise<string>;
   },
 ) {
-  app.get("/api/reports/production-margins", opt.auth, async (req: any, res) => {
+  const handle: RequestHandler = async (req: any, res) => {
     res.set("Cache-Control", "private, no-store");
     try {
       const site = req.siteId,
@@ -103,39 +135,80 @@ export function registerProductionMargins(
         !req.managedSiteIds?.includes(site) ||
         req.customTeamSite ||
         (req.saas && (req.saas.plan === "starter" || !req.saas.activeSiteIds?.includes(site))) ||
-        !["owner", "manager"].includes((await opt.role(req, site)) ?? "")
+        !req.session?.userId
       )
         return res.sendStatus(403);
-      const parsed = filters.safeParse(req.query);
+      const role = await opt.role(req, site);
+      const writing = req.method === "POST";
+      if (role !== "owner" && (writing || role !== "manager")) return res.sendStatus(403);
+      const change = writing ? writeSchema.safeParse(req.body) : null;
+      if (change && (!change.success || Object.keys(req.query).length)) return res.sendStatus(400);
+      const update = change?.success ? change.data : null;
+      if (update && update.site !== site) return res.sendStatus(403);
+      const parsed = filters.safeParse(update ? { month: update.month } : req.query);
       if (!parsed.success) return res.sendStatus(400);
       const zone = await opt.zone(req, [site]),
         today = reportingDateString(new Date(), zone);
       const currentMonth = today.slice(0, 7),
         month = parsed.data.month ?? currentMonth;
       const report = await opt.transaction<MarginReport | null>(async (db) => {
-        await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", []);
+        await db.query(
+          update
+            ? "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+            : "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+          [],
+        );
         if (!(await db.query("SELECT id FROM sites WHERE id=$1 AND organisation_id=$2", [site, org])).rows.length)
           return null;
-        const rows = (await db.query(salesSql, [site, zone, month, parsed.data.cycle ?? null])).rows as OrderRow[];
+        const rows = (await db.query(salesSql, [site, zone, month, parsed.data.cycle ?? null, org])).rows as OrderRow[];
         const ids = rows.map((r) => r.id);
-        if (!ids.length) return { month, currentMonth, site, orders: [] };
+        const canEdit = role === "owner" && !parsed.data.cycle;
+        if (!ids.length) {
+          if (update) throw new RateConflict();
+          return { month, currentMonth, site, orders: [], rates: [], canEdit };
+        }
         const cycles = cycleShares((await db.query(cyclesSql, [site, ids])).rows as CycleRow[]);
         const uses = (await db.query(usesSql, [org, ids])).rows as Use[];
         const subs = Array.from(new Set(uses.map((u) => u.subscription)));
         const payments = subs.length ? ((await db.query(paymentsSql, [org, subs])).rows as Payment[]) : [];
         const shares = membershipShares(uses, payments, today);
-        return {
-          month,
-          currentMonth,
-          site,
-          orders: rows.map((r) => orderMargin(r, cycles.get(r.id) ?? [], shares.get(r.id))),
-        };
+        const orders = rows.map((r) => orderMargin(r, cycles.get(r.id) ?? [], shares.get(r.id)));
+        if (parsed.data.cycle) return { month, currentMonth, site, orders, rates: [], canEdit: false };
+        const saved = (
+          await db.query(
+            `SELECT DISTINCT ON (service_id,unit)
+          service_id AS "serviceId", unit, revision, unit_cost::float8 AS manual
+          FROM margin_unit_cost_events WHERE site_id=$1 AND month_key=$2
+          ORDER BY service_id,unit,revision DESC`,
+            [site, month],
+          )
+        ).rows;
+        const estimates = estimateMonth(orders, saved as SavedCost[], today);
+        if (update) {
+          const active = new Map(estimates.rates.map((r) => [serviceKey(r), r]));
+          for (const row of update.changes.sort((a, b) => serviceKey(a).localeCompare(serviceKey(b)))) {
+            const existing = active.get(serviceKey(row));
+            if (!existing || existing.revision !== row.revision) throw new RateConflict();
+            if (existing.manual === row.manual) continue;
+            await db.query(
+              `INSERT INTO margin_unit_cost_events
+              (site_id,month_key,service_id,unit,revision,unit_cost,actor)
+              VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+              [site, month, row.serviceId, row.unit, row.revision + 1, row.manual, req.session.userId],
+            );
+          }
+        }
+        return { month, currentMonth, site, canEdit, ...estimates };
       });
       if (!report) return res.sendStatus(403);
-      res.json(report);
+      res.json(update ? { ok: true } : report);
     } catch (error) {
+      if (error instanceof RateConflict || ["23505", "40001"].includes((error as { code?: string }).code ?? ""))
+        return res.sendStatus(409);
       console.error("Production margins unavailable", (error as { code?: string }).code);
       res.sendStatus(500);
     }
-  });
+  };
+  app.get("/api/reports/production-margins", opt.auth, handle);
+  app.post("/api/reports/production-margins/estimates", opt.auth, handle);
 }
