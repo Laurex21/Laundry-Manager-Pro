@@ -182,3 +182,7 @@
 @container (max-width:680px){
  .stock-space .filters select:nth-child(5):last-child{grid-column:1/-1}
 }
+@container (max-width: 730px) {
+ .stock-space nav.stock-four {display:grid;grid-template-columns:1fr 1fr 1.25fr 1fr;gap:3px}
+ .stock-space nav.stock-four button {flex-direction:column;font-size:12px;overflow-wrap:anywhere;min-width:0}
+}

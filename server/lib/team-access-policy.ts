@@ -62,6 +62,11 @@ export function customTeamRoute(profile: unknown, method: string, path: string, 
   const parsed = profileSchema.safeParse(profile);
   if (!parsed.success) return false;
   const allowed = (module: TeamModule, write = false) => permits(parsed.data, module, write);
+  if (/^\/api\/inventory\/purchases\/\d+(?:\/photos\/\d+)?$/.test(path)) {
+    if (method === "GET") return allowed("inventory") && allowed("purchases");
+    return method === "POST" && allowed("inventory",true) && allowed("purchases",true)
+      && ["supplier","category","product","submit","receive"].includes(body?.action?.kind) && !body.action.payment;
+  }
   if (method === "POST" && /^\/api\/orders\/\d+\/request-cancellation$/.test(path))
     return orderActions(parsed.data).requestCancellation;
   if (method === "POST" && /^\/api\/orders\/\d+\/whatsapp$/.test(path))

@@ -6,7 +6,7 @@
   "scripts": {
     "test:consulting-promos": "node --import tsx --test server/lib/consulting-promos.integration.test.ts client/src/lib/consulting-promos.test.tsx",
     "dev:agency-push": "vite build && node --import tsx scripts/preview-agency-push.ts",
-    "test:inventory": "node --import tsx tests/inventory-consumption.test.ts && node --import tsx server/lib/analytics-cycle-cost-status.test.ts && node --import tsx server/lib/operator-cancellation.integration.test.ts",
+    "test:inventory": "node --import tsx --test server/lib/inventory-purchases.integration.test.ts && node --import tsx tests/inventory-consumption.test.ts && node --import tsx server/lib/analytics-cycle-cost-status.test.ts && node --import tsx server/lib/operator-cancellation.integration.test.ts",
     "test:automations": "node --import tsx server/lib/automations.integration.test.ts && node --import tsx server/lib/automation-trigger.test.ts",
     "test:notifications": "node --import tsx server/lib/notification-centre.integration.test.ts && node --import tsx server/lib/agency-alerts.integration.test.ts && npm run test:agency-push",
     "test:agency-push": "node --import tsx server/lib/agency-push.integration.test.ts && node server/lib/agency-push-worker.test.mjs",

@@ -343,8 +343,8 @@ function ExpenseTable({ expenses, loading, symbol, language, categoryLabel, onEd
             <div className="flex items-center justify-between gap-2 md:justify-end">
               <span className="text-sm font-semibold tabular-nums text-[#082D5B] dark:text-slate-100">−{Number(expense.amount).toLocaleString(language, { maximumFractionDigits: 2 })} {symbol}</span>
               <div className="flex items-center">
-                <Button variant="ghost" size="icon" className="h-9 w-9" disabled={!canWrite("expenses")} onClick={() => onEdit(expense)} aria-label={t("edit")} data-testid={`button-edit-expense-${expense.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
-                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" disabled={userRole === "custom"} onClick={() => onDelete(expense)} aria-label={t("delete")} data-testid={`button-delete-expense-${expense.id}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
+                <Button variant="ghost" size="icon" className="h-9 w-9" disabled={!canWrite("expenses") || "purchasePayment" in expense} onClick={() => onEdit(expense)} aria-label={t("edit")} data-testid={`button-edit-expense-${expense.id}`}><Pencil className="h-4 w-4" aria-hidden="true" /></Button>
+                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-destructive" disabled={userRole === "custom" || "purchasePayment" in expense} onClick={() => onDelete(expense)} aria-label={t("delete")} data-testid={`button-delete-expense-${expense.id}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
               </div>
             </div>
           </article>

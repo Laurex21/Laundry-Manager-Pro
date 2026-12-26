@@ -1,3 +1,4 @@
+import { purchasePlanning } from "./inventory-purchases";
 import { correctLegacyUnit } from "./inventory-correction";
 import { permits } from "../../shared/team-access";
 import type { Express } from "express";
@@ -205,7 +206,13 @@ export function registerInventoryRoutes(app: Express) {
       FROM inventory_products p LEFT JOIN inventory_movements im ON im.product_id=p.id AND im.site_id=p.site_id AND im.created_at<=$3
       LEFT JOIN inventory_unit_corrections uc ON uc.movement_id=im.id
       WHERE p.site_id=ANY($1::int[]) AND p.is_active=true GROUP BY p.id ORDER BY p.name`, [siteScope(req),start.toISOString(),now.toISOString()]);
-    res.json({range:{start,end:now,timeZone},rows:result.rows});
+    const site = writeSiteId(req);
+    const canPlan = site && (req.customTeamSite
+      ? req.customTeamSite === site && permits(req.teamProfile,"purchases")
+      : ["owner","manager"].includes((await siteRole(req,site)) ?? ""));
+    const purchase = site && canPlan ? await purchasePlanning(pool,site) : null;
+    res.json({range:{start,end:now,timeZone},categories:purchase?.categories ?? [],
+      rows:result.rows.map(p=>({...p,pending:purchase?.pending.get(p.id) ?? 0}))});
   });
 
   app.get("/api/inventory/summary", isAuthenticated, async (req: any, res) => {
