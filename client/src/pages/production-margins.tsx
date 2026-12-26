@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
   ArrowRight,
@@ -30,6 +30,7 @@ import {
 import { MarginGuidance, stepLabel } from "./margin-guidance";
 import { MarginRates } from "./margin-rates";
 import "./production-margins.css";
+import { MarginWorkspace, type MarginView } from "./margin-workspace";
 
 type Props = { site: { id: number; name: string } | null; cycle: string | null };
 function useMarginLabels() {
@@ -72,6 +73,8 @@ export default function Margins({ site, cycle }: Props) {
   const { l, lang, money, margin, real, rate, cost, included, revenue, missing, quantity, provisional } =
     useMarginLabels();
   const { user, userRole } = useAuth();
+  const client = useQueryClient();
+  const [view, show] = useState<MarginView>("overview");
   const [month, setMonth] = useState("");
   const [ordersView, setOrdersView] = useState(!!cycle);
   const [segment, segmentBy] = useState("");
@@ -169,7 +172,12 @@ export default function Margins({ site, cycle }: Props) {
         </div>
         <button
           disabled={query.isFetching}
-          onClick={() => void query.refetch()}
+          onClick={() => {
+            void query.refetch();
+            void client.invalidateQueries({
+              predicate: (q) => String(q.queryKey[0]).startsWith("/api/reports/production-margins/context?"),
+            });
+          }}
           aria-label={l("Actualiser", "Refresh", "Atualizar")}
         >
           <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
@@ -223,33 +231,6 @@ export default function Margins({ site, cycle }: Props) {
             </select>
           </div>
         )}
-        <select
-          aria-label={l("Abonnements", "Memberships", "Assinaturas")}
-          value={segment}
-          onChange={(e) => {
-            segmentBy(e.target.value);
-            reset();
-          }}
-        >
-          <option value="">{l("Tous les clients", "All customers", "Todos os clientes")}</option>
-          <option value="member">{l("Abonnés", "With membership", "Com assinatura")}</option>
-          <option value="direct">{l("Non-abonnés", "No plan", "Sem assinatura")}</option>
-        </select>
-        <select
-          aria-label={l("État de la marge", "Margin status", "Estado da margem")}
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            reset();
-          }}
-        >
-          <option value="">{l("Tous les états", "All orders", "Todos os pedidos")}</option>
-          <option value="actual">{l("Marges réelles", "Actual margins", "Margens reais")}</option>
-          <option value="estimated">{l("Marges estimées", "Estimated margins", "Margens estimadas")}</option>
-          <option value="done">{l("Calculées", "Calculated margins", "Margens calculadas")}</option>
-          <option value="loss">{l("À perte", "Losses", "Com prejuízo")}</option>
-          <option value="pending">{missing}</option>
-        </select>
       </div>
       {query.isLoading ? (
         <p role="status">{l("Calcul des marges…", "Calculating margins…", "Calculando margens…")}</p>
@@ -263,310 +244,365 @@ export default function Margins({ site, cycle }: Props) {
         </p>
       ) : (
         <>
-          {bases.map((basis) => {
-            const actual = basis === "actual";
-            const group = ready.filter((o) => marginBasis(o) === basis);
-            if (!group.length && ready.length) return null;
-            const summary = totals(group.flatMap((o) => o.lines));
-            const display = (value: number) => (group.length ? money(value) : "—");
-            return (
-              <div key={basis} className={"pm-cards pm-" + basis}>
-                <div className="pm-main">
-                  <div>
-                    {actual ? real : margin}
-                    <TrendingUp />
+          {!cycle && (
+            <MarginWorkspace
+              key={report.month}
+              report={report}
+              name={site.name}
+              view={view}
+              show={show}
+              detail={(filter, key) => {
+                show("overview");
+                segmentBy("");
+                setStatus(filter);
+                selectTab(true, key);
+                if (filter === "pending")
+                  requestAnimationFrame(() =>
+                    document.querySelector(".pm-pending")?.scrollIntoView({ block: "center" }),
+                  );
+              }}
+            />
+          )}
+          <div style={{ display: cycle || view === "overview" ? "contents" : "none" }}>
+            {!cycle && <h3>{l("Détail des marges", "Margin details", "Detalhe das margens")}</h3>}
+            <div className="pm-filters">
+              <select
+                aria-label={l("Abonnements", "Memberships", "Assinaturas")}
+                value={segment}
+                onChange={(e) => {
+                  segmentBy(e.target.value);
+                  reset();
+                }}
+              >
+                <option value="">{l("Tous les clients", "All customers", "Todos os clientes")}</option>
+                <option value="member">{l("Abonnés", "With membership", "Com assinatura")}</option>
+                <option value="direct">{l("Non-abonnés", "No plan", "Sem assinatura")}</option>
+              </select>
+              <select
+                aria-label={l("État de la marge", "Margin status", "Estado da margem")}
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  reset();
+                }}
+              >
+                <option value="">{l("Tous les états", "All orders", "Todos os pedidos")}</option>
+                <option value="actual">{l("Marges réelles", "Actual margins", "Margens reais")}</option>
+                <option value="estimated">{l("Marges estimées", "Estimated margins", "Margens estimadas")}</option>
+                <option value="done">{l("Calculées", "Calculated margins", "Margens calculadas")}</option>
+                <option value="loss">{l("À perte", "Losses", "Com prejuízo")}</option>
+                <option value="pending">{missing}</option>
+              </select>
+            </div>
+            {bases.map((basis) => {
+              const actual = basis === "actual";
+              const group = ready.filter((o) => marginBasis(o) === basis);
+              if (!group.length && ready.length) return null;
+              const summary = totals(group.flatMap((o) => o.lines));
+              const display = (value: number) => (group.length ? money(value) : "—");
+              return (
+                <div key={basis} className={"pm-cards pm-" + basis}>
+                  <div className="pm-main">
+                    <div>
+                      {actual ? real : margin}
+                      <TrendingUp />
+                    </div>
+                    <strong>{display(summary.margin)}</strong>
+                    <small>
+                      {group.length && summary.rate != null ? rate(summary.rate) + " · " : ""}
+                      {group.length} / {rows.length}{" "}
+                      {rows.length === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
+                    </small>
                   </div>
-                  <strong>{display(summary.margin)}</strong>
-                  <small>
-                    {group.length && summary.rate != null ? rate(summary.rate) + " · " : ""}
-                    {group.length} / {rows.length}{" "}
-                    {rows.length === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
-                  </small>
+                  <div>
+                    <div>{revenue}</div>
+                    <strong>{display(summary.revenue)}</strong>
+                    <small>
+                      {included} · {display(summary.membership)}
+                    </small>
+                  </div>
+                  <div>
+                    <div>{cost}</div>
+                    <strong>{display(summary.cost)}</strong>
+                    <small>
+                      {actual
+                        ? l(
+                            "Cycles terminés et validés",
+                            "Completed and approved cycles",
+                            "Ciclos concluídos e validados",
+                          )
+                        : l(
+                            "Coûts estimés ou formule provisoire",
+                            "Estimated costs or provisional plan",
+                            "Custos estimados ou plano provisório",
+                          )}
+                    </small>
+                  </div>
                 </div>
-                <div>
-                  <div>{revenue}</div>
-                  <strong>{display(summary.revenue)}</strong>
-                  <small>
-                    {included} · {display(summary.membership)}
-                  </small>
+              );
+            })}
+            {report.rates?.length > 0 && <MarginRates key={report.month} report={report} />}
+            {!!pending && (
+              <section className="pm-pending">
+                <div className="pm-note">
+                  <AlertCircle aria-hidden="true" />
+                  <div>
+                    <b role="status">
+                      {missing} · {pending}
+                    </b>
+                    <br />
+                    {l(
+                      "Revenus identifiés exclus du calcul",
+                      "Known revenue excluded from calculation",
+                      "Receita identificada excluída do cálculo",
+                    )}{" "}
+                    · {money(partialRevenue)}
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (!ordersView) reset();
+                      const pendingRows = rows.filter((o) => marginBasis(o) === "pending");
+                      setOpen((pendingRows.find((o) => !voided(o)) ?? pendingRows[0])?.id ?? null);
+                      setStatus("pending");
+                      setOrdersView(true);
+                      requestAnimationFrame(top);
+                    }}
+                  >
+                    {l("Examiner", "Review", "Rever")}
+                    <ArrowRight />
+                  </button>
                 </div>
-                <div>
-                  <div>{cost}</div>
-                  <strong>{display(summary.cost)}</strong>
-                  <small>
-                    {actual
-                      ? l(
-                          "Cycles terminés et validés",
-                          "Completed and approved cycles",
-                          "Ciclos concluídos e validados",
-                        )
-                      : l(
-                          "Coûts estimés ou formule provisoire",
-                          "Estimated costs or provisional plan",
-                          "Custos estimados ou plano provisório",
-                        )}
-                  </small>
-                </div>
-              </div>
-            );
-          })}
-          {report.rates?.length > 0 && <MarginRates key={report.month} report={report} />}
-          {!!pending && (
-            <section className="pm-pending">
-              <div className="pm-note">
-                <AlertCircle aria-hidden="true" />
-                <div>
-                  <b role="status">
-                    {missing} · {pending}
-                  </b>
-                  <br />
-                  {l(
-                    "Revenus identifiés exclus du calcul",
-                    "Known revenue excluded from calculation",
-                    "Receita identificada excluída do cálculo",
-                  )}{" "}
-                  · {money(partialRevenue)}
-                </div>
-                <button
-                  onClick={() => {
-                    if (!ordersView) reset();
-                    const pendingRows = rows.filter((o) => marginBasis(o) === "pending");
-                    setOpen((pendingRows.find((o) => !voided(o)) ?? pendingRows[0])?.id ?? null);
-                    setStatus("pending");
-                    setOrdersView(true);
-                    requestAnimationFrame(top);
-                  }}
-                >
-                  {l("Examiner", "Review", "Rever")}
-                  <ArrowRight />
+                <MarginGuidance steps={steps} owner={userRole === "owner"} site={site.id} compact />
+              </section>
+            )}
+            {ready.some((o) => o.provisional) && (
+              <small>
+                {provisional} ·{" "}
+                {l(
+                  "La répartition peut évoluer jusqu’à la clôture.",
+                  "Shares may change until closing.",
+                  "A divisão pode mudar até ao fecho.",
+                )}
+              </small>
+            )}
+            <details className="pm-help">
+              <summary>
+                <CircleHelp />
+                {l("Comment lire les marges ?", "How are margins calculated?", "Como interpretar as margens?")}
+              </summary>
+              <p>
+                {l(
+                  "Les marges réelles utilisent les coûts de tous les cycles terminés et validés. Les estimations restent séparées, même pour un même service. Elles concernent les commandes sans cycle des jours précédents ou déjà prêtes ou livrées, et les parts de formule provisoires. Une commande annulée sans cycle reste sans estimation.",
+                  "Actual margins use completed, approved cycles only. Estimates are separate, even within a service. They cover cycle-free orders from previous days or already ready or delivered, and provisional membership shares. Cancelled orders without cycles are never estimated.",
+                  "Margens reais usam ciclos concluídos e validados. Estimativas separadas cobrem pedidos sem ciclo de dias anteriores ou prontos ou entregues e planos provisórios. Pedidos cancelados sem ciclo não são estimados.",
+                )}
+              </p>
+              <p>
+                {l(
+                  "Marge = services facturés après remises + part des abonnements − coûts de production. Les encaissements, le transport et les frais d’activation sont exclus. Le taux divise la marge par le revenu des services.",
+                  "Margin = net service sales plus membership allocation less production costs. Collections, transport and activation fees are excluded. The rate is margin divided by revenue.",
+                  "Margem = serviços líquidos mais parcela dos planos menos custos de produção. Sem recebimentos, transporte ou ativação. Taxa sobre a receita.",
+                )}
+              </p>
+              <p>
+                {l(
+                  "Chaque commande est comptée une fois, au dernier cycle terminé, sinon au dépôt. Lavage, séchage et reprises sont cumulés au prorata du poids. Sans coût complet, la commande reste à compléter. Les annulations gardent leurs coûts.",
+                  "Each order is counted once at last cycle completion or otherwise at deposit. Washing, drying and rework are added by weight. Incomplete costs are excluded. Cancelled orders retain costs.",
+                  "Cada pedido conta uma vez, no último ciclo concluído ou no depósito. Soma de lavagem, secagem e retrabalho por peso. Custos incompletos ficam de fora. Cancelamentos mantêm custos.",
+                )}
+              </p>
+              <p>
+                {l(
+                  "Seules les périodes de formule réglées sont réparties, selon les quotas du plan. Si la formule limite kilos et pièces, chaque quota pèse 50 %. Une formule illimitée est répartie selon la valeur couverte sur la période. Les conditions actuelles servent d’estimation pour les anciens forfaits.",
+                  "Only settled membership periods are allocated using plan quotas. Weight and piece limits each count for half when combined. Unlimited plans use covered value over the period. Current terms estimate older plans.",
+                  "Só períodos pagos são distribuídos pelas cotas. Peso e peças valem metade cada quando combinados. Planos ilimitados usam o valor coberto no período. Condições atuais estimam planos antigos.",
+                )}
+              </p>
+            </details>
+            <section id="pm-results" className="pm-box">
+              <nav>
+                <button aria-pressed={!ordersView} onClick={() => selectTab(false)}>
+                  <Layers />
+                  {serviceLabel}
                 </button>
-              </div>
-              <MarginGuidance steps={steps} owner={userRole === "owner"} site={site.id} compact />
-            </section>
-          )}
-          {ready.some((o) => o.provisional) && (
-            <small>
-              {provisional} ·{" "}
-              {l(
-                "La répartition peut évoluer jusqu’à la clôture.",
-                "Shares may change until closing.",
-                "A divisão pode mudar até ao fecho.",
-              )}
-            </small>
-          )}
-          <details className="pm-help">
-            <summary>
-              <CircleHelp />
-              {l("Comment lire les marges ?", "How are margins calculated?", "Como interpretar as margens?")}
-            </summary>
-            <p>
-              {l(
-                "Les marges réelles utilisent les coûts de tous les cycles terminés et validés. Les estimations restent séparées, même pour un même service. Elles concernent les commandes sans cycle des jours précédents ou déjà prêtes ou livrées, et les parts de formule provisoires. Une commande annulée sans cycle reste sans estimation.",
-                "Actual margins use completed, approved cycles only. Estimates are separate, even within a service. They cover cycle-free orders from previous days or already ready or delivered, and provisional membership shares. Cancelled orders without cycles are never estimated.",
-                "Margens reais usam ciclos concluídos e validados. Estimativas separadas cobrem pedidos sem ciclo de dias anteriores ou prontos ou entregues e planos provisórios. Pedidos cancelados sem ciclo não são estimados.",
-              )}
-            </p>
-            <p>
-              {l(
-                "Marge = services facturés après remises + part des abonnements − coûts de production. Les encaissements, le transport et les frais d’activation sont exclus. Le taux divise la marge par le revenu des services.",
-                "Margin = net service sales plus membership allocation less production costs. Collections, transport and activation fees are excluded. The rate is margin divided by revenue.",
-                "Margem = serviços líquidos mais parcela dos planos menos custos de produção. Sem recebimentos, transporte ou ativação. Taxa sobre a receita.",
-              )}
-            </p>
-            <p>
-              {l(
-                "Chaque commande est comptée une fois, au dernier cycle terminé, sinon au dépôt. Lavage, séchage et reprises sont cumulés au prorata du poids. Sans coût complet, la commande reste à compléter. Les annulations gardent leurs coûts.",
-                "Each order is counted once at last cycle completion or otherwise at deposit. Washing, drying and rework are added by weight. Incomplete costs are excluded. Cancelled orders retain costs.",
-                "Cada pedido conta uma vez, no último ciclo concluído ou no depósito. Soma de lavagem, secagem e retrabalho por peso. Custos incompletos ficam de fora. Cancelamentos mantêm custos.",
-              )}
-            </p>
-            <p>
-              {l(
-                "Seules les périodes de formule réglées sont réparties, selon les quotas du plan. Si la formule limite kilos et pièces, chaque quota pèse 50 %. Une formule illimitée est répartie selon la valeur couverte sur la période. Les conditions actuelles servent d’estimation pour les anciens forfaits.",
-                "Only settled membership periods are allocated using plan quotas. Weight and piece limits each count for half when combined. Unlimited plans use covered value over the period. Current terms estimate older plans.",
-                "Só períodos pagos são distribuídos pelas cotas. Peso e peças valem metade cada quando combinados. Planos ilimitados usam o valor coberto no período. Condições atuais estimam planos antigos.",
-              )}
-            </p>
-          </details>
-          <section id="pm-results" className="pm-box">
-            <nav>
-              <button aria-pressed={!ordersView} onClick={() => selectTab(false)}>
-                <Layers />
-                {serviceLabel}
-              </button>
-              <button aria-pressed={ordersView} onClick={() => selectTab(true)}>
-                <ReceiptText />
-                {orderTitle}
-              </button>
-            </nav>
-            {ordersView ? (
-              <div className="pm-filters pm-pad">
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setLimit(20);
-                  }}
-                  placeholder={l(
-                    "N°, référence, service ou formule",
-                    "No., reference, service or plan",
-                    "Nº, referência, serviço ou plano",
+                <button aria-pressed={ordersView} onClick={() => selectTab(true)}>
+                  <ReceiptText />
+                  {orderTitle}
+                </button>
+              </nav>
+              {ordersView ? (
+                <div className="pm-filters pm-pad">
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setLimit(20);
+                    }}
+                    placeholder={l(
+                      "N°, référence, service ou formule",
+                      "No., reference, service or plan",
+                      "Nº, referência, serviço ou plano",
+                    )}
+                    aria-label={l("Rechercher", "Search", "Pesquisar")}
+                  />
+                  <select
+                    value={service}
+                    onChange={(e) => {
+                      setService(e.target.value);
+                      setLimit(20);
+                    }}
+                    aria-label={serviceLabel}
+                  >
+                    <option value="">{l("Tous les services", "All services", "Todos os serviços")}</option>
+                    {choices.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  {service && (
+                    <small>
+                      {l(
+                        "Commandes contenant ce service, tous leurs articles inclus.",
+                        "Whole orders containing this service.",
+                        "Pedidos completos com este serviço.",
+                      )}
+                    </small>
                   )}
-                  aria-label={l("Rechercher", "Search", "Pesquisar")}
-                />
-                <select
-                  value={service}
-                  onChange={(e) => {
-                    setService(e.target.value);
-                    setLimit(20);
-                  }}
-                  aria-label={serviceLabel}
-                >
-                  <option value="">{l("Tous les services", "All services", "Todos os serviços")}</option>
-                  {choices.map((s) => (
-                    <option key={s.key} value={s.key}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-                {service && (
+                </div>
+              ) : (
+                <div className="pm-pad pm-title">
+                  <h3>{l("Résultats par service", "Service results", "Resultados por serviço")}</h3>
+                  <select
+                    value={sort}
+                    aria-label={l("Trier", "Sort", "Ordenar")}
+                    onChange={(e) => setSort(e.target.value)}
+                  >
+                    <option value="margin">{l("Marge décroissante", "Highest margin", "Maior margem")}</option>
+                    <option value="low">{l("Marge croissante", "Lowest margin", "Menor margem")}</option>
+                    <option value="rate">{l("Marge en %", "Margin %", "Margem %")}</option>
+                  </select>
+                </div>
+              )}
+              {rows.length === 0 ? (
+                <div className="pm-empty">
+                  <ReceiptText />
+                  <h3>
+                    {l("Aucune commande sur cette sélection", "No matching orders", "Nenhum pedido nesta seleção")}
+                  </h3>
                   <small>
                     {l(
-                      "Commandes contenant ce service, tous leurs articles inclus.",
-                      "Whole orders containing this service.",
-                      "Pedidos completos com este serviço.",
+                      "Changez la période ou les filtres.",
+                      "Change the period or filters.",
+                      "Altere o período ou filtros.",
                     )}
                   </small>
-                )}
-              </div>
-            ) : (
-              <div className="pm-pad pm-title">
-                <h3>{l("Résultats par service", "Service results", "Resultados por serviço")}</h3>
-                <select
-                  value={sort}
-                  aria-label={l("Trier", "Sort", "Ordenar")}
-                  onChange={(e) => setSort(e.target.value)}
-                >
-                  <option value="margin">{l("Marge décroissante", "Highest margin", "Maior margem")}</option>
-                  <option value="low">{l("Marge croissante", "Lowest margin", "Menor margem")}</option>
-                  <option value="rate">{l("Marge en %", "Margin %", "Margem %")}</option>
-                </select>
-              </div>
-            )}
-            {rows.length === 0 ? (
-              <div className="pm-empty">
-                <ReceiptText />
-                <h3>{l("Aucune commande sur cette sélection", "No matching orders", "Nenhum pedido nesta seleção")}</h3>
-                <small>
-                  {l(
-                    "Changez la période ou les filtres.",
-                    "Change the period or filters.",
-                    "Altere o período ou filtros.",
-                  )}
-                </small>
-              </div>
-            ) : (
-              <>
-                {!ordersView &&
-                  svc.map((s) => {
-                    const v = s.result;
-                    const hints = marginSteps(s.pendingOrders, rateMap);
-                    return (
-                      <button
-                        key={s.id}
-                        className="pm-service"
-                        onClick={() => {
-                          if (status !== "loss" && svc.some((x) => x.key === s.key && x.basis !== s.basis))
-                            setStatus(s.basis);
-                          selectTab(true, s.key);
-                          if (s.missing) {
-                            setStatus("pending");
-                            setOpen((s.pendingOrders.find((o) => !voided(o)) ?? s.pendingOrders[0]).id);
-                          }
-                        }}
-                      >
-                        <span>
-                          <b>{s.name}</b>
-                          <small>
-                            {s.quantity > 0 ? quantity(s.unit, s.quantity) + " · " : ""}
-                            {s.count}{" "}
-                            {s.count === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
-                          </small>
-                          {s.missing > 0 && (
-                            <small className="pm-warn">
-                              {l("Revenu à vérifier", "Revenue to check", "Receita a verificar")} ·{" "}
-                              {money(s.pendingRevenue)}
-                            </small>
-                          )}
-                          {v && s.quantity > 0 && (
+                </div>
+              ) : (
+                <>
+                  {!ordersView &&
+                    svc.map((s) => {
+                      const v = s.result;
+                      const hints = marginSteps(s.pendingOrders, rateMap);
+                      return (
+                        <button
+                          key={s.id}
+                          className="pm-service"
+                          onClick={() => {
+                            if (status !== "loss" && svc.some((x) => x.key === s.key && x.basis !== s.basis))
+                              setStatus(s.basis);
+                            selectTab(true, s.key);
+                            if (s.missing) {
+                              setStatus("pending");
+                              setOpen((s.pendingOrders.find((o) => !voided(o)) ?? s.pendingOrders[0]).id);
+                            }
+                          }}
+                        >
+                          <span>
+                            <b>{s.name}</b>
                             <small>
-                              {l("Marge", "Margin", "Margem")} / {s.unit === "kg" ? "kg" : l("pièce", "piece", "peça")}{" "}
-                              · {money(v.margin / s.quantity)}
+                              {s.quantity > 0 ? quantity(s.unit, s.quantity) + " · " : ""}
+                              {s.count}{" "}
+                              {s.count === 1 ? l("commande", "order", "pedido") : l("commandes", "orders", "pedidos")}
                             </small>
-                          )}
-                        </span>
-                        <span>
-                          <small>{revenue}</small>
-                          <b>{v ? money(v.revenue) : "—"}</b>
-                        </span>
-                        <span>
-                          <small>{cost}</small>
-                          <b>{v ? money(v.cost) : "—"}</b>
-                          {v && s.quantity > 0 && (
-                            <small>
-                              {money(v.cost / s.quantity)} / {s.unit === "kg" ? "kg" : l("pièce", "piece", "peça")}
-                            </small>
-                          )}
-                        </span>
-                        <span className={v ? tone(v.margin) : ""}>
-                          {v ? (
-                            <>
-                              <small className={"pm-kind pm-" + s.basis}>{s.basis === "actual" ? real : margin}</small>
-                              <b>{money(v.margin)}</b>
-                              <small>{rate(v.rate)}</small>
-                              <span className="pm-meter">
-                                <i style={{ width: Math.min(100, Math.abs(v.rate ?? 0)) + "%" }} />
-                              </span>
-                            </>
-                          ) : (
-                            <span className="pm-warn">
-                              <b>{missing}</b>
-                              {hints.length > 0 && (
-                                <small>
-                                  {stepLabel(hints[0], l)}
-                                  {hints.length > 1 ? " + " + (hints.length - 1) : ""}
+                            {s.missing > 0 && (
+                              <small className="pm-warn">
+                                {l("Revenu à vérifier", "Revenue to check", "Receita a verificar")} ·{" "}
+                                {money(s.pendingRevenue)}
+                              </small>
+                            )}
+                            {v && s.quantity > 0 && (
+                              <small>
+                                {l("Marge", "Margin", "Margem")} /{" "}
+                                {s.unit === "kg" ? "kg" : l("pièce", "piece", "peça")} · {money(v.margin / s.quantity)}
+                              </small>
+                            )}
+                          </span>
+                          <span>
+                            <small>{revenue}</small>
+                            <b>{v ? money(v.revenue) : "—"}</b>
+                          </span>
+                          <span>
+                            <small>{cost}</small>
+                            <b>{v ? money(v.cost) : "—"}</b>
+                            {v && s.quantity > 0 && (
+                              <small>
+                                {money(v.cost / s.quantity)} / {s.unit === "kg" ? "kg" : l("pièce", "piece", "peça")}
+                              </small>
+                            )}
+                          </span>
+                          <span className={v ? tone(v.margin) : ""}>
+                            {v ? (
+                              <>
+                                <small className={"pm-kind pm-" + s.basis}>
+                                  {s.basis === "actual" ? real : margin}
                                 </small>
-                              )}
-                            </span>
-                          )}
-                        </span>
-                        <ArrowRight />
-                      </button>
-                    );
-                  })}
-                {ordersView &&
-                  rows
-                    .slice(0, limit)
-                    .map((o) => (
-                      <OrderDetail
-                        key={o.id}
-                        order={o}
-                        steps={opened === o.id ? marginSteps([o], rateMap) : []}
-                        owner={userRole === "owner"}
-                        site={site.id}
-                        open={opened === o.id}
-                        onClick={() => setOpen(opened === o.id ? null : o.id)}
-                      />
-                    ))}
-                {ordersView && rows.length > limit && (
-                  <button className="pm-more" onClick={() => setLimit(limit + 20)}>
-                    {l("Voir plus", "Show more", "Ver mais")} · {rows.length - limit}
-                  </button>
-                )}
-              </>
-            )}
-          </section>
+                                <b>{money(v.margin)}</b>
+                                <small>{rate(v.rate)}</small>
+                                <span className="pm-meter">
+                                  <i style={{ width: Math.min(100, Math.abs(v.rate ?? 0)) + "%" }} />
+                                </span>
+                              </>
+                            ) : (
+                              <span className="pm-warn">
+                                <b>{missing}</b>
+                                {hints.length > 0 && (
+                                  <small>
+                                    {stepLabel(hints[0], l)}
+                                    {hints.length > 1 ? " + " + (hints.length - 1) : ""}
+                                  </small>
+                                )}
+                              </span>
+                            )}
+                          </span>
+                          <ArrowRight />
+                        </button>
+                      );
+                    })}
+                  {ordersView &&
+                    rows
+                      .slice(0, limit)
+                      .map((o) => (
+                        <OrderDetail
+                          key={o.id}
+                          order={o}
+                          steps={opened === o.id ? marginSteps([o], rateMap) : []}
+                          owner={userRole === "owner"}
+                          site={site.id}
+                          open={opened === o.id}
+                          onClick={() => setOpen(opened === o.id ? null : o.id)}
+                        />
+                      ))}
+                  {ordersView && rows.length > limit && (
+                    <button className="pm-more" onClick={() => setLimit(limit + 20)}>
+                      {l("Voir plus", "Show more", "Ver mais")} · {rows.length - limit}
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
         </>
       )}
     </div>

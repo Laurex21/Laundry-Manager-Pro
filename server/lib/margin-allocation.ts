@@ -1,4 +1,5 @@
 import { Decimal } from "decimal.js";
+import { expenseKeys, type ExpenseKey } from "@shared/production-margins";
 import { allocateCycleCost, type Sheet } from "@shared/cycle-dosing";
 import type { IntakeSnapshot } from "@shared/order-intake";
 import type { MarginCycle, MarginIssue, MarginOrder } from "@shared/production-margins";
@@ -168,9 +169,33 @@ export function cycleShares(rows: CycleRow[]) {
               : c.unpriced
                 ? "price"
                 : null;
+    // Use the order's share, not the whole batch. Reconcile the final cent
+    // against the amount allocated to this order, including cross-month batches.
+    const fields = c.sheet?.costs;
+    const keys = expenseKeys.filter((k) => k !== "other");
+    const weights = keys.map((k) => positive(d(k === "products" ? c.sheet?.productCost : fields?.[k])));
+    const known = c.sheet?.productCost != null && cents(sum(weights)).eq(cents(d(c.sheet?.total)));
     parts.forEach((p, i) => {
+      const expenses: Partial<Record<ExpenseKey, number>> = {};
+      if (!issue && amounts) {
+        if (known) {
+          const values = split(d(amounts[i]), weights);
+          keys.forEach((key, j) => {
+            expenses[key] = values[j];
+          });
+        } else expenses.other = amounts[i];
+      }
       if (!result.has(p.orderId)) result.set(p.orderId, []);
-      result.get(p.orderId)!.push({ id, stage: c.stage, kg: Number(p.kg), cost: amounts?.[i] ?? null, issue });
+      result
+        .get(p.orderId)!
+        .push({
+          ...(!issue ? { expenses } : {}),
+          id,
+          stage: c.stage,
+          kg: Number(p.kg),
+          cost: amounts?.[i] ?? null,
+          issue,
+        });
     });
   }
   return result;

@@ -4,6 +4,7 @@ import { membershipShares, orderMargin, type Use, type Payment } from "./margin-
 import { estimateMonth } from "./margin-estimates";
 import {
   marginBasis,
+  marginPoint,
   marginSteps,
   serviceKey,
   serviceResults,
@@ -191,6 +192,28 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
   const verified = await octoberOrder();
   assert.equal(marginBasis(verified), "actual");
   assert.equal(verified.lines[0].cost, 1950);
+  assert.equal(verified.cycles[0].expenses?.power, 1950);
+  const context = path + "/context";
+  for (const role of ["operator", "custom"]) await call(role, context, 403);
+  await call("owner", context, 400, undefined, 10, { cycle });
+  await call("owner", context, 400, undefined, 10, { site: 11 });
+  const history = await call("manager", context, 200, undefined, 10, { month: "2026-11" });
+  assert.deepEqual(history.branches, []);
+  assert.equal(history.history.length, 5);
+  for (const point of history.history) {
+    assert.deepEqual(point, marginPoint(point.month, (await query("manager", { month: point.month })).orders));
+  }
+  const comparison = await call("owner", context, 200, undefined, 10, { month: "2026-11" });
+  assert.deepEqual(comparison.history, history.history);
+  assert.deepEqual(
+    comparison.branches.map((b: any) => b.id),
+    [11],
+  );
+  const reverse = await call("owner", context, 200, undefined, 11, { month: "2026-10" });
+  assert.equal(reverse.branches[0].id, 10);
+  assert.equal(reverse.branches[0].value.margin, history.history[4].actual);
+  assert.ok(comparison.branches.every((b: any) => b.id !== 10 && !b.orders));
+
   assert.equal(verified.lines[0].estimate, undefined);
   assert.equal(totals(verified.lines).margin, 3050);
   assert.deepEqual((await pg.query("SELECT count(*) AS n FROM inventory_movements")).rows, before.rows);
