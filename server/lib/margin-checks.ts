@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { defaultSettings, type FinancialPlan } from "@shared/financial-plan";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { membershipShares, orderMargin, type Use, type Payment } from "./margin-allocation";
@@ -44,6 +46,61 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
  (7001,100,3000,'2026-10-08','partial'),(7001,100,7500,'2026-10-09','completed');
  INSERT INTO subscription_transactions(customer_subscription_id,order_id,transaction_date,kg_consumed,amount_covered) VALUES
  (7001,7001,'2026-10-30',5,7500),(7001,7003,'2026-10-15',5,7500)`);
+  const planPath = "/api/reports/financial-plan",
+    planMonth = "2026-11";
+  await pg.exec(readFileSync("migrations/20261215_site_investment.sql", "utf8"));
+  const migration = readFileSync("migrations/20261230_financial_plans.sql", "utf8");
+  await pg.exec(migration);
+  await pg.exec(migration);
+  await pg.exec(`INSERT INTO payments(order_id,amount,method,date) VALUES
+    (7001,600,'Cash','2026-11-05'),(7001,800,'Client Credit','2026-11-05'),(7002,400,'Cash','2026-11-06');
+    UPDATE membership_subscription_payments SET payment_date='2026-11-08' WHERE subscription_id=7001;
+    INSERT INTO credit_transactions(organisation_id,site_id,customer_id,type,amount,reason,balance_before,balance_after,idempotency_key,created_at)
+    VALUES (100,10,1,'credit',300,'overpayment',0,300,'plan-credit','2026-11-04');
+    INSERT INTO site_investment_projects(site_id,started_on,reporting_timezone) VALUES(10,'2026-01-01','Africa/Douala');
+    INSERT INTO expenditures(id,site_id,amount,category,description,date) VALUES(97971,10,500000,'Equipment','Initial purchase','2026-11-08');
+    INSERT INTO site_investment_costs(site_id,id,category,label,expense_id) VALUES(10,'00000000-0000-0000-0000-000000097971','equipment','Initial purchase',97971);
+    INSERT INTO expenditures(site_id,amount,category,description,date) VALUES
+    (10,3490,'Rent','Test','2026-11-03'),(11,6500,'Other','Private','2026-11-03');`);
+  const plan = async (actor = "owner", site = 10, month = planMonth): Promise<FinancialPlan> =>
+    call(actor, planPath, 200, undefined, site, { month });
+  for (const role of ["custom", "operator"]) await call(role, planPath, 403);
+  await call("manager", planPath, 403, undefined, 11);
+  await call("owner", planPath, 403, undefined, null);
+  await call("owner", planPath, 400, undefined, 10, { month: "2026-13" });
+  await call("owner", planPath, 400, undefined, 10, { site: 11 });
+  const input = {
+    site: 10,
+    month: planMonth,
+    revision: 0,
+    settings: {
+      ...defaultSettings(planMonth),
+      sales: 10000,
+      receipts: 9000,
+      costs: { fixed: [3500, 0, 0, 0], variable: 40 },
+      rules: [{ category: "Rent", kind: "rent" }],
+    },
+  };
+  await call("manager", planPath, 403, input);
+  await call("owner", planPath, 403, { ...input, site: 11 });
+  await call("owner", planPath, 400, { ...input, settings: { ...input.settings, open: [31] } });
+  assert.equal((await plan()).revision, 0);
+  await call("owner", planPath, 200, input);
+  await call("owner", planPath, 409, input);
+  const savedPlan = await plan("manager");
+  assert.equal(savedPlan.canEdit, false);
+  assert.equal(savedPlan.revision, 1);
+  assert.deepEqual(savedPlan.settings, input.settings);
+  assert.equal(savedPlan.activity.sales, 6800);
+  assert.equal(savedPlan.activity.receipts, 11400);
+  assert.equal(savedPlan.activity.advances, 300);
+  assert.equal(savedPlan.activity.days[4].receipts, 600);
+  assert.deepEqual(savedPlan.categories, [{ category: "Rent", amount: 3490 }]);
+  assert.equal((await plan("owner", 11)).revision, 0);
+  assert.equal((await plan("owner", 10, "2025-03")).settings.sales, null);
+  await call("owner", planPath, 200, { ...input, revision: 1, settings: { ...input.settings, receipts: 12500 } });
+  assert.equal((await plan()).settings.receipts, 12500);
+  assert.equal((await pg.query("SELECT actor FROM financial_plan_events WHERE actor='owner'")).rows.length, 2);
   const report = await query();
   const find = (id: number) => report.orders.find((o) => o.id === id)!;
   const mixed = find(7001),

@@ -30,12 +30,7 @@ class TreasuryError extends Error {
 
 // Keep a single canonical reference for sales, subscriptions, overpayments and
 // expenses. Allocating a source changes its account, never creates cash.
-const sourceLedger = `
-  book AS (
-    SELECT t.*, (t.opened_at AT TIME ZONE 'UTC') AS cutoff
-    FROM public.site_treasury_books t JOIN public.sites s ON s.id=t.site_id
-    WHERE t.site_id=$1 AND s.organisation_id=$2
-  ),
+export const businessFlows = `
   business AS (
     SELECT 'order_payment'::text AS source, p.id AS source_id, 'receipt'::text AS kind, p.amount AS signed,
            p.date AS occurred_at, p.method, ''::text AS description
@@ -58,7 +53,15 @@ const sourceLedger = `
     UNION ALL
     SELECT 'expense', e.id, 'expense', -e.amount, e.date, NULL::text, left(e.description,160)
     FROM book b JOIN public.expenditures e ON e.site_id=b.site_id AND e.date>=b.cutoff
+  )`;
+
+const sourceLedger = `
+  book AS (
+    SELECT t.*, (t.opened_at AT TIME ZONE 'UTC') AS cutoff
+    FROM public.site_treasury_books t JOIN public.sites s ON s.id=t.site_id
+    WHERE t.site_id=$1 AND s.organisation_id=$2
   ),
+  ${businessFlows},
   allocated AS (
     SELECT v.*, COALESCE(a.account, CASE
       WHEN lower(trim(v.method)) IN ('cash','espèces','especes') THEN 'cash'
