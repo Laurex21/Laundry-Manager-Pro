@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { ClipboardCheck, Users, LayoutGrid, AlarmClock, CheckCircle2, ChevronRight, Droplets, Inbox, Layers, Package, Plus, RefreshCw, Search, Shirt, TriangleAlert, UserPlus, UserRound, WashingMachine, Wind, Zap } from "lucide-react";
 import { normalizeProductionStatus } from "@shared/production-workflow";
 import { orderIdentity } from "@shared/order-identifiers";
@@ -44,7 +44,13 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   const {toast}=useToast();
   const readOnly=historicalSite(user,site)||user?.saasSuspended||user?.agencyAccessRevoked;
   const machines=!readOnly && (userRole==="owner"||userRole==="manager") && canAccess("machines") && canWrite("machines") && hasFeature("machines");
-  const [dosing,setDosing]=useState<number|null>(null);
+  const [,navigate]=useLocation();
+  const params=new URLSearchParams(useSearch());
+  const target=Number(params.get("dosing"));
+  const linkedCycle=Number.isInteger(target) && target>0 && target<=2147483647 && params.get("site")===String(site) ? target : null;
+  const [chosenCycle,setDosing]=useState<number|null>(null);
+  const dosing=linkedCycle??chosenCycle;
+  const exitDosing=()=>{setDosing(null);if(linkedCycle)navigate("/atelier",{replace:true})};
   const doseAccess=!readOnly && !!user?.currentSite && canAccess("inventory") && hasFeature("machines") &&
     (userRole==="operator" || canAccess("machines"));
   const doseLabel=label("Dosages","Dosing","Dosagens");
@@ -139,7 +145,7 @@ function Production({site,branch,scope}:{site:number;branch:string;scope:string}
   const clear=()=>{setStage("");setQuery("");changeFilter("all")};
   const reload=label("Actualiser","Refresh","Atualizar");
   if(doseAccess&&dosing!==null)return <Suspense fallback={<p>{t("loading")}</p>}>
-    <CycleDosing site={site} scope={scope} branch={branch} cycle={dosing||undefined} exit={()=>setDosing(null)}/>
+    <CycleDosing site={site} scope={scope} branch={branch} cycle={dosing||undefined} costs={!!linkedCycle && machines} exit={exitDosing}/>
   </Suspense>;
   if(board.isError) return <div className="p-6" role="alert">{label("Atelier indisponible.","Workshop unavailable.","Oficina indisponível.")} <Button onClick={refresh}>{reload}</Button></div>;
   if(!board.data)return <div className="m-6 h-32 animate-pulse rounded-xl bg-muted" role="status" aria-label={t("loading")}/>;

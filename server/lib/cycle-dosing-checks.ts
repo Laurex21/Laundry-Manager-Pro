@@ -1,3 +1,4 @@
+import { checkMargins } from "./margin-checks";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import type { DoseBoard } from "@shared/cycle-dosing";
@@ -108,6 +109,7 @@ export async function checkCycleDosing(call: Call, pg: PGlite, rights: (p: objec
     assert(!JSON.stringify(board).match(/"(price|cost|costs|ordersWithPrices|total|productCost)"/));
     assert.equal(board.rights.finance, false);
   }
+  await checkMargins(call, pg, cycleId);
   console.log(
     "Cycle dosing: real permissions, recipe, previous usage, isolation, unit conversion, approval and frozen costs passed",
   );
