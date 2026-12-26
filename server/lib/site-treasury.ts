@@ -76,11 +76,7 @@ const sourceLedger = `
   )
 `;
 
-export async function readTreasury(
-  db: TreasuryDb, siteId: number, org: number, {offset, filter, month, account, kind}: TreasuryHistoryQuery,
-): Promise<TreasuryReport | null> {
-  const {rows} = await db.query(`
-    WITH ${sourceLedger},
+export const treasuryEntries = `${sourceLedger},
     entries AS (
       SELECT a.source||':'||a.source_id AS id, a.kind, a.source, a.source_id AS "sourceId",
              CASE WHEN a.signed<0 THEN a.account END AS debit,
@@ -102,7 +98,13 @@ export async function readTreasury(
       FROM book b JOIN public.site_treasury_loan_transactions event ON event.site_id=b.site_id
       JOIN public.site_treasury_loans loan ON loan.site_id=event.site_id AND loan.id=event.loan_id
       WHERE event.occurred_at>=b.opened_at AND event.occurred_at<=now()
-    ),
+    )`;
+
+export async function readTreasury(
+  db: TreasuryDb, siteId: number, org: number, {offset, filter, month, account, kind}: TreasuryHistoryQuery,
+): Promise<TreasuryReport | null> {
+  const {rows} = await db.query(`
+    WITH ${treasuryEntries},
     balances AS (
       SELECT a.account,a.opening,
              a.opening + COALESCE((SELECT sum(CASE WHEN e.credit=a.account THEN e.amount ELSE -e.amount END)

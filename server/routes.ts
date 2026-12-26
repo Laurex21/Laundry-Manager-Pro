@@ -62,6 +62,7 @@ import { cashResult } from "../shared/decision-support";
 import { previousReportingPeriod, shiftReportingDate, reportingDateRange, reportingDateString, validReportingTimeZone } from "./lib/reporting-date";
 import { getBusinessEvolution } from "./lib/business-evolution";
 import { registerSiteInvestmentRoutes } from "./lib/site-investment";
+import { registerCashControl } from "./lib/cash-control";
 import { registerSiteTreasuryRoutes, type TreasuryTransaction } from "./lib/site-treasury";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { hasSaasFeature } from "@shared/saas-plans";
@@ -402,6 +403,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerPurchaseRoutes(app, {
     db: pool, auth: isAuthenticated, role: effectiveSiteRole, transaction: treasuryTransaction,
     reports: async req => ["pro", "business", "enterprise"].includes(await effectivePlanSlug(req)),
+  });
+  registerCashControl(app, {
+    auth:isAuthenticated, siteIds:orgScopedSites, role:effectiveSiteRole, transaction:treasuryTransaction,
+    reports:async req => ["pro","business","enterprise"].includes(await effectivePlanSlug(req)),
   });
   registerSiteTreasuryRoutes(app, {
     db: pool, auth: isAuthenticated, siteIds: orgScopedSites,

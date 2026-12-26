@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 
-export function DailySiteReportCard({ item, onEdit, readOnly = false }: { item: any; onEdit: (report: any) => void; readOnly?: boolean }) {
+export function DailySiteReportCard({ item, onEdit, readOnly = false, cashControl }: { cashControl?:React.ReactNode; item: any; onEdit: (report: any) => void; readOnly?: boolean }) {
   const { t } = useTranslation(); const { userRole } = useAuth(); const queryClient = useQueryClient(); const [comment, setComment] = useState("");
   const report = item.report; const metrics = report.metricsSnapshot ?? {}; const canManage = !readOnly && (userRole === "owner" || userRole === "manager");
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/daily-site-reports"] });
@@ -18,6 +18,7 @@ export function DailySiteReportCard({ item, onEdit, readOnly = false }: { item: 
   const metricKeys = ["ordersCreated", "ordersDelivered", "pendingOrders", "paymentsCollected", "expensesRecorded", "outstandingBalance", "returnsCreated", "returnsOpen", "returnsDecided"];
 
   return <Card><CardHeader className="pb-3"><div className="flex items-start justify-between gap-3"><div><CardTitle className="text-sm">{item.site.name} · {report.reportDate}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{t("daily_report_version", { version: report.version })}</p></div><Badge variant={report.status === "draft" ? "outline" : "secondary"}>{t(`daily_report_status_${report.status}`)}</Badge></div></CardHeader><CardContent className="space-y-4">
+    {cashControl}
     {report.metricsSnapshot && userRole !== "operator" && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label={t("daily_report_metrics")}>
       {metricKeys.map((key) => <div key={key} className="rounded-md bg-muted/40 p-2"><dt className="text-[11px] text-muted-foreground">{t(`daily_report_metric_${key}`)}</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{Number(metrics[key] ?? 0).toLocaleString()}</dd></div>)}
     </dl>}
