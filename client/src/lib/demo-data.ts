@@ -517,6 +517,7 @@ export function getDemoFixture(url: string, selectedSiteId: number | null = null
   if (path === "/api/subscriptions/notifications/due") return [];
 
   // Analytics
+  if (/^\/api\/reports\/cash-control\/\d+$/.test(path)) return url.includes("history=1") ? [] : null;
   if (/^\/api\/reports\/treasury\/\d+$/.test(path)) return null;
   if (path === "/api/analytics/dashboard") return makeDashboard(selectedSiteId);
   if (path.startsWith("/api/analytics/kpis")) return makeKpis(selectedSiteId);

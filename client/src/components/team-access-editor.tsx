@@ -84,7 +84,7 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
         }}>
         <option value="none" disabled={minimalRead}>{copy.none}</option>
         <option value="read">{copy.read}</option>
-        {!readOnlyTeamModules.includes(module) && <option value="write">{copy.write}</option>}
+        {!readOnlyTeamModules.includes(module) && <option value="write">{module==="cashControl" ? (i18n.language.startsWith("fr")?"Compter et transmettre":i18n.language.startsWith("pt")?"Contar e enviar":"Count and submit") : copy.write}</option>}
       </select>
     </label>;
   }
@@ -104,6 +104,10 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
       {teamModuleGroups.map((modules, index) => <fieldset key={modules[0]}>
         <legend className="text-sm font-semibold">{copy.groups[index]}</legend>
         {modules.map(permissionRow)}
+        {index===2 && <p className="py-2 text-xs text-muted-foreground">{i18n.language.startsWith("fr")
+          ? "Le contrôle de caisse donne accès aux soldes Espèces et Mobile Money de l’agence et à ses propres comptages. Seuls le propriétaire et le responsable peuvent valider."
+          : i18n.language.startsWith("pt") ? "O controlo mostra os saldos de caixa e Mobile Money da agência e as próprias contagens. Apenas o proprietário ou gestor pode validar."
+          : "Cash control shows site cash and mobile balances and the employee’s own counts. Only owners and managers can approve."}</p>}
         {index===0 && <fieldset className="my-3 rounded-lg bg-muted/50 px-3 py-1">
           <legend className="text-sm font-semibold">{copy.actions}</legend>
           {options.map(([key,title,hint,enabled])=><label key={key} className="flex min-h-12 items-start gap-3 py-2">

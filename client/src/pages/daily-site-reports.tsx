@@ -1,3 +1,7 @@
+import { historicalSite } from "@/lib/access-feedback";
+import { Link, useSearch } from "wouter";
+import { useCashHistory, useCashLabels } from "@/lib/cash-control";
+import { hasGap } from "@shared/cash-control";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -14,10 +18,17 @@ import { DailySiteReportCard } from "@/components/daily-site-report-card";
 import { useAuth } from "@/hooks/use-auth";
 
 export default function DailySiteReports({ embedded = false }: { embedded?: boolean }) {
-  const { t } = useTranslation(); const { currentSite, allSites, isOwner, user, canWrite } = useAuth();
+  const { t } = useTranslation(); const { currentSite, allSites, isOwner, user, canWrite, canAccess } = useAuth();
   const readOnly = user?.saas?.plan === "starter" || !canWrite("dailyReports");
-  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
-  const [siteId, setSiteId] = useState(String(currentSite?.id ?? allSites[0]?.id ?? ""));
+  const params = new URLSearchParams(useSearch());
+  const day = params.get("day");
+  const selected = isOwner && allSites.some(s=>String(s.id)===params.get("site")) ? params.get("site") : null;
+  const [date, setDate] = useState(day && /^20\d\d-\d\d-\d\d$/.test(day) ? day : format(new Date(), "yyyy-MM-dd"));
+  const [siteId, setSiteId] = useState(String(selected ?? currentSite?.id ?? allSites[0]?.id ?? ""));
+  const history=useCashHistory(Number(siteId));
+  const {status,tr,signed}=useCashLabels();
+  const records=new Map(history.data?.map(row=>[row.day,row]));
+  const [filtered,setFiltered]=useState(Boolean(day));
   const [editing, setEditing] = useState<any>(null);
   const querySuffix = siteId ? `?siteId=${siteId}` : "";
   const { data = [], isLoading, isError } = useQuery<any[]>({ queryKey: ["/api/daily-site-reports", siteId], queryFn: async () => { const response = await fetch(`/api/daily-site-reports${querySuffix}`, { credentials: "include" }); if (!response.ok) throw new Error(); return response.json(); }, refetchOnWindowFocus: true });
@@ -29,6 +40,16 @@ export default function DailySiteReports({ embedded = false }: { embedded?: bool
     {isLoading && <div className="space-y-2"><Skeleton className="h-48" /><Skeleton className="h-48" /></div>}
     {isError && <p role="alert" className="text-sm text-destructive">{t("daily_reports_load_failed")}</p>}
     {!isLoading && !isError && data.length === 0 && <Card><CardContent className="flex min-h-40 flex-col items-center justify-center text-center"><FileText className="mb-3 h-7 w-7 text-muted-foreground" aria-hidden="true"/><p className="text-sm text-muted-foreground">{t("daily_reports_empty")}</p></CardContent></Card>}
-    <div className="grid gap-3 xl:grid-cols-2">{data.map((item) => <DailySiteReportCard key={item.report.id} item={item} onEdit={setEditing} readOnly={readOnly} />)}</div>
+    {filtered && <Button variant="outline" onClick={()=>setFiltered(false)}>{tr("Tous les rapports","All reports","Todos os relatórios")}</Button>}
+    {filtered && !isLoading && !!data.length && !data.some(i=>i.report.reportDate===date) && <p>{t("daily_reports_empty")}</p>}
+    <div className="grid gap-3 xl:grid-cols-2">{data.filter(item=>!filtered || item.report.reportDate===date).map(item=>{
+      const row=history.isSuccess && canAccess("cashControl") && !historicalSite(user,Number(siteId)) && String(item.report.siteId)===siteId && records.get(item.report.reportDate);
+      return <DailySiteReportCard key={item.report.id} item={item} onEdit={setEditing} readOnly={readOnly}
+        cashControl={row && <Link className="block rounded-lg bg-primary/5 p-3 text-sm font-semibold text-primary"
+          href={"/pilotage?view=treasury&section=cash&site="+siteId+"&day="+row.day}>
+          {t("cashControl")} · {status[row.status]} ↗
+          {hasGap(row) && <span className="mt-1 block text-xs">{tr("Écarts","Differences","Diferenças")} · {tr("Espèces","Cash","Numerário")} {signed(row.cashGap!)} · Mobile {signed(row.mobileGap!)} {row.currency}</span>}
+        </Link>} />;
+    })}</div>
   </div>;
 }

@@ -40,7 +40,7 @@
     "test:analytics-i18n": "tsx server/lib/analytics-i18n.test.ts",
     "test:payment-date-accounting": "tsx server/lib/payment-date-accounting.test.ts",
     "test:payment-registration-time": "tsx server/lib/payment-registration-time.test.ts",
-    "test:site-treasury": "node --import tsx --test server/lib/site-treasury.integration.test.ts",
+    "test:site-treasury": "node --import tsx --test server/lib/site-treasury.integration.test.ts server/lib/cash-control.integration.test.ts",
     "test:site-investment": "node --import tsx --test server/lib/site-investment.integration.test.ts",
     "test:reporting": "tsx server/lib/reporting-date.test.ts && node --import tsx server/lib/financial-reporting.integration.test.ts && node --import tsx client/src/lib/financial-queries.test.ts",
     "test:schema-guard": "tsx server/lib/schema-guard.test.ts",

@@ -3,7 +3,7 @@ import { z } from "zod";
 export const teamModuleGroups = [
   ["dashboard", "orders", "storefront", "customers", "customerFollowUps", "memberships", "payments"],
   ["services", "machines", "employees", "inventory", "purchases", "qualityOperations", "dailyReports"],
-  ["pilotage", "reports", "analytics", "expenses"],
+  ["pilotage", "reports", "analytics", "expenses", "cashControl"],
 ] as const;
 export const teamModules = teamModuleGroups.flat();
 export const teamModulePaths: Partial<Record<TeamModule, string>> = {
@@ -13,6 +13,7 @@ export const teamModulePaths: Partial<Record<TeamModule, string>> = {
   memberships: "/membership-plans",
   qualityOperations: "/quality-operations",
   dailyReports: "/daily-reports",
+  cashControl: "/pilotage?view=treasury&section=cash",
 };
 export const teamModuleLabels: Partial<Record<TeamModule, string>> = {
   customerFollowUps: "customer_follow_up",
@@ -37,7 +38,7 @@ export const profileSchema = z.object({
     services: level.optional(), reports: readOnly.optional(), machines: level.optional(), employees: level.optional(),
     dashboard: readOnly.optional(), storefront: level.optional(), customerFollowUps: level.optional(),
     memberships: level.optional(), inventory: level.optional(), purchases: level.optional(), qualityOperations: level.optional(),
-    dailyReports: level.optional(), pilotage: readOnly.optional(), analytics: readOnly.optional(),
+    cashControl: level.optional(), dailyReports: level.optional(), pilotage: readOnly.optional(), analytics: readOnly.optional(),
   }).strict(),
 }).strict().refine(({permissions:p}) => !p.purchases || p.purchases==="none" || p.inventory==="write" || (p.inventory==="read" && p.purchases==="read"), {
   message:"Purchases require corresponding stock access",path:["permissions","inventory"]

@@ -124,11 +124,13 @@ export function useAuth() {
   const canAccess = (page: string): boolean => {
     const state = (user as AuthUser)?.saas;
     if (user?.agencyAccessRevoked || user?.saasSuspended) return false;
+    if (page === "cashControl") return hasFeature("reports") &&
+      (userRole === "owner" || userRole === "manager" || (userRole === "custom" && permits(user?.accessProfile,"cashControl")));
     if (page === "automations") return canAccess("notifications");
     if (page === "notifications") return canAccess("orders") || (hasFeature("reports") && canAccess("customerFollowUps"));
     if (state && state.plan === "starter" && ["reports","analytics","team","machines","employees"].includes(page)) return false;
     if (userRole === "custom") {
-      if (page === "pilotage") return ["pilotage", "reports", "qualityOperations", "dailyReports"].some(
+      if (page === "pilotage") return canAccess("cashControl") || ["pilotage", "reports", "qualityOperations", "dailyReports"].some(
         module => permits(user?.accessProfile, module as TeamModule) && (state?.plan !== "starter" || module !== "pilotage" && module !== "reports"),
       );
       if (page === "customerFollowUps" && !hasFeature("reports")) return false;

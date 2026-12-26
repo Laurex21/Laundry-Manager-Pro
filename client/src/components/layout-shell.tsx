@@ -80,6 +80,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: CreditCard, labelKey: "payments", href: "/payments", page: "payments" },
       { icon: Receipt, labelKey: "expenses", href: "/expenses", page: "expenses" },
+      { icon: Banknote, labelKey: "cashControl", href: "/pilotage?view=treasury&section=cash", page: "cashControl" },
       { icon: Wallet, labelKey: "pilotage_treasury", href: "/pilotage?view=treasury", page: "treasury" },
     ],
   },
@@ -125,6 +126,7 @@ function useWorkspace() {
     if (page === "workshop") return canAccess("orders") && !isDemoMode();
     if (page === "ambassador") return userRole !== "custom" && ambassador.enabled;
     if (page === "training") return userRole !== "custom" || canAccess(page);
+    if (page === "cashControl") return userRole==="custom" && canAccess(page) && !historicalSite(user);
     if (page === "treasury")
       return (
         (userRole === "owner" || userRole === "manager") && canAccess("reports") && canAccess("pilotage") && !historicalSite(user)
@@ -334,8 +336,10 @@ function SidebarLinks({ close }: { close: () => void }) {
     if (reception && path === "/payments" && params.get("view") === "history") return item.page === "receipts";
     if (reception && path === "/customers" && params.get("create") === "true") return item.page === "new-customer";
     if (item.page === "dashboard") return path === "/dashboard" || path === "/";
-    if (path === "/pilotage")
+    if (path === "/pilotage") {
+      if (item.page === "cashControl") return view==="treasury";
       return item.href === (view ? "/pilotage?view=" + (view === "investment" ? "treasury" : view) : "/pilotage");
+    }
     return path === item.href || path.startsWith(item.href + "/") || (item.page === "training" && path === "/mes-formations");
   };
   const [open, setOpen] = useState<string | null>(() => groups.find((g) => g.items.some(active))?.key ?? null);

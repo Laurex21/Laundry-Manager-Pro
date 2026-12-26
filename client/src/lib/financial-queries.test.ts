@@ -7,7 +7,7 @@ const paths = [
   "/api/customer-follow-ups", "/api/stats", "/api/reception", "/api/analytics/dashboard", "/api/analytics/storage-occupancy",
   "/api/analytics/credit-summary", "/api/payments/ledger", "/api/pilotage/today",
   "/api/reports?start=2026-12-01", "/api/reports/performance?site=1",
-  "/api/reports/investment/1", "/api/reports/treasury/1", "/api/employees/performance",
+  "/api/reports/investment/1", "/api/reports/treasury/1", "/api/reports/cash-control/1", "/api/employees/performance",
 ];
 for (const path of [...paths, "/api/settings", "/api/reports-other"]) client.setQueryData([path, 1], 0);
 const key = ["/api/analytics/dashboard", "user", 2];

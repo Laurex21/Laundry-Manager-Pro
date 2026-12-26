@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
+import { lazy, useRef, useState, type FormEvent } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { ArrowDown, ArrowRight, ArrowRightLeft, Banknote, CircleAlert, Landmark, Plus, Smartphone, Wallet } from "lucide-react";
 import { AccessNotice } from "@/components/access-notice";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,8 @@ import {
 import { EmbeddedSiteInvestment } from "./site-investment";
 import { TreasuryLoans } from "./treasury-loans";
 
-export const treasurySections = ["accounts", "movements", "investment", "loans"] as const;
+const CashControl = lazy(() => import("./cash-control"));
+export const treasurySections = ["accounts", "movements", "cash", "investment", "loans"] as const;
 export type TreasurySection = typeof treasurySections[number];
 type Site = {id: number; name: string};
 type Copy = typeof fr;
@@ -561,7 +562,8 @@ function TreasuryLedger({site, section, t, locale, startUnallocated}: {site: Sit
   </div>;
 }
 
-export default function SiteTreasury({section, onSelect, startUnallocated}: {
+export default function SiteTreasury({section, onSelect, startUnallocated, cashOnly}: {
+  cashOnly?: boolean;
   section: TreasurySection; startUnallocated: boolean; onSelect: (section: TreasurySection) => void;
 }) {
   const {i18n} = useTranslation();
@@ -571,28 +573,36 @@ export default function SiteTreasury({section, onSelect, startUnallocated}: {
   const t = locale.startsWith("pt") ? pt : locale.startsWith("en") ? en : fr;
   const activeIds = user?.saas?.activeSiteIds;
   const sites: Site[] = activeIds ? allSites.filter(site => activeIds.includes(site.id)) : allSites;
-  const site = sites.find(site => site.id === currentSite?.id) ?? (sites.length === 1 ? sites[0] : null);
+  const params=new URLSearchParams(useSearch());
+  const [,navigate]=useLocation();
+  const reportSite=section==="cash" ? Number(params.get("site")) : 0;
+  const site = reportSite ? sites.find(s=>s.id===reportSite) : sites.find(site => site.id === currentSite?.id) ?? (sites.length === 1 ? sites[0] : null);
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{t.title}</h2>
+      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{cashOnly ? t.cash : t.title}</h2>
       <label className="max-w-full text-sm font-medium"><span className="sr-only">{t.site}</span>
         <select className={field} value={site?.id ?? ""} disabled={isSwitchingSite} onChange={event => {
           setSwitchFailed(false);
-          switchSite(Number(event.target.value), {onError: () => setSwitchFailed(true)});
+          switchSite(Number(event.target.value), {onSuccess:()=>{if(section==="cash")navigate("/pilotage?view=treasury&section=cash")},onError: () => setSwitchFailed(true)});
         }}>
           {!site && <option value="">{t.selectSite}</option>}
           {sites.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
     </div>
-    <nav aria-label={t.title} className="flex flex-wrap gap-x-2 border-b sm:gap-x-5">
+    {!cashOnly && <nav aria-label={t.title} className="flex flex-wrap gap-x-2 border-b sm:gap-x-5">
       {treasurySections.map(tab =>
-        <button key={tab} type="button" aria-current={tab === section ? "page" : undefined} onClick={() => onSelect(tab)}
+        <button key={tab} type="button" aria-current={tab === section ? "page" : undefined} onClick={() => {
+          if (reportSite && site && currentSite?.id!==site.id && tab!=="cash") {
+            switchSite(site.id, {onSuccess:()=>onSelect(tab),onError:()=>setSwitchFailed(true)});
+          } else onSelect(tab);
+        }}
           className={cn("-mb-px min-h-11 border-b-2 px-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3",
           tab === section ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground")}>{t[tab]}</button>)}
-    </nav>
+    </nav>}
     {switchFailed && <p role="alert" className="text-sm text-destructive">{t.unavailable}</p>}
     {!site ? <p className="text-sm text-muted-foreground">{t.noSite}</p>
+      : section === "cash" || cashOnly ? <CashControl key={[site.id,user?.id,user?.role,params.get("day"),user?.accessProfile?.permissions.cashControl].join("/")} site={site.id} />
       : section === "investment" ? <EmbeddedSiteInvestment key={site.id} site={site} />
         : section === "loans" ? <TreasuryLoans key={site.id} siteId={site.id} locale={locale} common={t} openAccounts={() => onSelect("accounts")} />
         : <TreasuryLedger key={`${site.id}/${startUnallocated}`} site={site} section={section} t={t} locale={locale} startUnallocated={startUnallocated} />}

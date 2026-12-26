@@ -369,7 +369,7 @@ function PaymentLedger() {
 
 export default function Payments() {
   const { data: allOrders, isLoading: ordersLoading, isFetching: refreshingOrders, isError: ordersFailed } = useOrders();
-  const { currentSite, allSites, planSlug, canWrite } = useAuth();
+  const { currentSite, allSites, planSlug, canWrite, canAccess } = useAuth();
 
   const label=useOrderLabels();
   const access=useOrderAccess();
@@ -709,6 +709,7 @@ export default function Payments() {
         </Button>
       </div>
 </div>
+      {canAccess("cashControl") && <Button asChild variant="outline"><Link href="/pilotage?view=treasury&section=cash">{t("cashControl")}</Link></Button>}
       {!canRecord || view === "history" ? <PaymentLedger key={currentSite?.id ?? "all"} /> : <>
 
       {unavailable && <p role="status" className="rounded-xl border bg-muted p-3">{t("desk_unavailable")}</p>}
