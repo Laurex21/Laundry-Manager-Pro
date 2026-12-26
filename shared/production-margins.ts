@@ -99,7 +99,16 @@ export function serviceKey(line: Pick<MarginLine, "serviceId" | "unit">) {
 export function serviceResults(orders: MarginOrder[]) {
   const groups = new Map<
     string,
-    { key: string; basis: MarginBasis; name: string; unit: string; lines: MarginLine[]; count: number; pending: number }
+    {
+      key: string;
+      basis: MarginBasis;
+      name: string;
+      unit: string;
+      lines: MarginLine[];
+      count: number;
+      pending: number;
+      pendingOrders: MarginOrder[];
+    }
   >();
   for (const order of orders) {
     const seen = new Set<string>();
@@ -115,8 +124,12 @@ export function serviceResults(orders: MarginOrder[]) {
         lines: [],
         count: 0,
         pending: 0,
+        pendingOrders: [] as MarginOrder[],
       };
-      if (!seen.has(key)) group.count++;
+      if (!seen.has(key)) {
+        group.count++;
+        if (basis === "pending") group.pendingOrders.push(order);
+      }
       group.lines.push(line);
       if (basis === "pending") group.pending += Math.round(line.direct * 100) + Math.round(line.membership * 100);
       seen.add(key);
@@ -132,7 +145,51 @@ export function serviceResults(orders: MarginOrder[]) {
     count: g.count,
     missing: g.basis === "pending" ? g.count : 0,
     pendingRevenue: g.pending / 100,
+    pendingOrders: g.pendingOrders,
     quantity: g.lines.reduce((a, l) => a + l.quantity, 0),
     result: g.basis === "pending" ? null : totals(g.lines),
   }));
+}
+
+export type MarginStep = {
+  kind: MarginIssue | "cancelled";
+  order: MarginOrder;
+  rate?: EstimateRate;
+  cycleId?: number;
+};
+
+// A rate can unblock multiple orders. A mixed order needs all its services,
+// including those other than the one selected in the report.
+export function marginSteps(orders: MarginOrder[], rates: Map<string, EstimateRate>) {
+  const steps = new Map<string, MarginStep>();
+  for (const order of orders) {
+    if (marginBasis(order) !== "pending") continue;
+    for (const kind of order.issues) {
+      if (kind === "estimate") {
+        let found = false;
+        for (const line of order.lines) {
+          const key = serviceKey(line);
+          const rate = rates.get(key);
+          if (!rate || (rate.manual ?? rate.average ?? 0) > 0) continue;
+          steps.set("rate-" + key, { kind, order, rate });
+          found = true;
+        }
+        if (found) continue;
+      }
+      if (kind === "cycle") {
+        if (order.issues.some((issue) => ["pending", "pricing", "subscription"].includes(issue))) continue;
+        if (["cancelled", "canceled"].includes(order.status)) {
+          steps.set("cancelled", { kind: "cancelled", order });
+          continue;
+        }
+      }
+      const cycles = order.cycles.filter((c) => c.issue === kind);
+      if (cycles.length) {
+        for (const cycle of cycles) steps.set(kind + "-" + cycle.id, { kind, order, cycleId: cycle.id });
+      } else {
+        steps.set(kind + "-" + order.id, { kind, order });
+      }
+    }
+  }
+  return [...steps.values()].sort((a, b) => Number(a.kind === "cancelled") - Number(b.kind === "cancelled"));
 }

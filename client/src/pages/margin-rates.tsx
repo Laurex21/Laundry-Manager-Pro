@@ -124,6 +124,7 @@ export function MarginRates({ report }: { report: MarginReport }) {
               <span className="pm-rate-field">
                 {canEdit ? (
                   <input
+                    id={"pm-rate-" + key}
                     aria-label={r.name + " · " + currency + "/" + unit}
                     type="text"
                     inputMode="decimal"

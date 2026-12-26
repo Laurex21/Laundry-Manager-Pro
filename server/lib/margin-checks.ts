@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { membershipShares, orderMargin, type Use, type Payment } from "./margin-allocation";
 import { estimateMonth } from "./margin-estimates";
-import { marginBasis, serviceResults, totals, type MarginReport } from "@shared/production-margins";
+import {
+  marginBasis,
+  marginSteps,
+  serviceKey,
+  serviceResults,
+  totals,
+  type MarginReport,
+} from "@shared/production-margins";
 
 type Call = (
   actor: string,
@@ -95,6 +102,32 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
   await call("owner", write, 409, save);
   const view = await july("manager");
   assert.equal(view.canEdit, false);
+  const stepsFor = (report: MarginReport) =>
+    marginSteps(report.orders, new Map(report.rates.map((r) => [serviceKey(r), r])));
+  // The same missing cost affects two orders but requires only one entry.
+  assert.deepEqual(
+    stepsFor(old)
+      .filter((s) => s.rate)
+      .map((s) => s.rate!.serviceId)
+      .sort(),
+    [7701, 7702],
+  );
+  assert.deepEqual(
+    stepsFor(view)
+      .filter((s) => s.rate)
+      .map((s) => s.rate!.serviceId),
+    [7702],
+  );
+  assert.ok(stepsFor(view).some((s) => s.kind === "cancelled"));
+  assert.ok(stepsFor(view).some((s) => s.kind === "pricing"));
+  const pendingKg = serviceResults(view.orders).find((g) => g.key === "7701-kg" && g.basis === "pending")!;
+  const hints = stepsFor({ ...view, orders: pendingKg.pendingOrders });
+  assert.deepEqual(
+    hints.map((h) => h.kind),
+    ["estimate", "cancelled"],
+  );
+  assert.equal(hints[0].rate?.unit, "piece");
+  assert.equal(hints[0].rate?.name, "Shorts");
   const estimated = view.orders.find((o) => o.id === 7701)!;
   assert.equal(estimated.lines[0].name, "Lavage historique");
   assert.equal(estimated.lines[0].quantity, 2);
@@ -105,6 +138,20 @@ export async function checkMargins(call: Call, pg: PGlite, cycle: number) {
   await call("owner", write, 200, { ...save, changes: [piece] });
   const full = (await july()).orders.find((o) => o.id === 7702)!;
   assert.equal(totals(full.lines).cost, 950.63);
+  assert.deepEqual(marginSteps([full], new Map()), []);
+  const sharedCycle = {
+    ...mixed,
+    issues: ["charges" as const],
+    cycles: mixed.cycles.map((c) => ({ ...c, issue: "charges" as const })),
+  };
+  assert.deepEqual(
+    marginSteps([sharedCycle, { ...sharedCycle, id: 9999 }], new Map()).map((s) => s.cycleId),
+    [cycle],
+  );
+  assert.deepEqual(
+    marginSteps([{ ...full, issues: ["cycle", "pending"] }], new Map()).map((s) => s.kind),
+    ["pending"],
+  );
   assert.equal(marginBasis((await query("owner", { month: "2025-08" })).orders[0]), "pending");
   await call("owner", write, 200, { ...save, changes: [{ ...kg, revision: 1, manual: null }] });
   assert.equal(marginBasis((await july()).orders.find((o) => o.id === 7701)!), "pending");

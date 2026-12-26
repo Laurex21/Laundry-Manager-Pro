@@ -21,10 +21,13 @@ import {
   type MarginOrder,
   type MarginIssue,
   marginBasis,
+  marginSteps,
+  type MarginStep,
   serviceKey,
   serviceResults,
   totals,
 } from "@shared/production-margins";
+import { MarginGuidance, stepLabel } from "./margin-guidance";
 import { MarginRates } from "./margin-rates";
 import "./production-margins.css";
 
@@ -129,7 +132,10 @@ export default function Margins({ site, cycle }: Props) {
           .includes(search.trim().toLowerCase()),
       ),
   );
+  if (status === "pending") detailed.sort((a, b) => Number(voided(a)) - Number(voided(b)));
   const rows = ordersView ? detailed : matched;
+  const rateMap = new Map(report?.rates?.map((r) => [serviceKey(r), r]));
+  const steps = marginSteps(rows, rateMap);
   const ready = rows.filter((o) => marginBasis(o) !== "pending");
   const pending = rows.length - ready.length;
   const bases = ready.length ? ["actual", "estimated"] : [status === "estimated" ? "estimated" : "actual"];
@@ -306,32 +312,37 @@ export default function Margins({ site, cycle }: Props) {
           })}
           {report.rates?.length > 0 && <MarginRates key={report.month} report={report} />}
           {!!pending && (
-            <div className="pm-note">
-              <AlertCircle />
-              <div>
-                <b>
-                  {missing} · {pending}
-                </b>
-                <br />
-                {l(
-                  "Revenus identifiés exclus du calcul",
-                  "Known revenue excluded from calculation",
-                  "Receita identificada excluída do cálculo",
-                )}{" "}
-                · {money(partialRevenue)}
+            <section className="pm-pending">
+              <div className="pm-note">
+                <AlertCircle aria-hidden="true" />
+                <div>
+                  <b role="status">
+                    {missing} · {pending}
+                  </b>
+                  <br />
+                  {l(
+                    "Revenus identifiés exclus du calcul",
+                    "Known revenue excluded from calculation",
+                    "Receita identificada excluída do cálculo",
+                  )}{" "}
+                  · {money(partialRevenue)}
+                </div>
+                <button
+                  onClick={() => {
+                    if (!ordersView) reset();
+                    const pendingRows = rows.filter((o) => marginBasis(o) === "pending");
+                    setOpen((pendingRows.find((o) => !voided(o)) ?? pendingRows[0])?.id ?? null);
+                    setStatus("pending");
+                    setOrdersView(true);
+                    requestAnimationFrame(top);
+                  }}
+                >
+                  {l("Examiner", "Review", "Rever")}
+                  <ArrowRight />
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  reset();
-                  setStatus("pending");
-                  setOrdersView(true);
-                  requestAnimationFrame(top);
-                }}
-              >
-                {l("Examiner", "Review", "Rever")}
-                <ArrowRight />
-              </button>
-            </div>
+              <MarginGuidance steps={steps} owner={userRole === "owner"} site={site.id} compact />
+            </section>
           )}
           {ready.some((o) => o.provisional) && (
             <small>
@@ -460,6 +471,7 @@ export default function Margins({ site, cycle }: Props) {
                 {!ordersView &&
                   svc.map((s) => {
                     const v = s.result;
+                    const hints = marginSteps(s.pendingOrders, rateMap);
                     return (
                       <button
                         key={s.id}
@@ -468,6 +480,10 @@ export default function Margins({ site, cycle }: Props) {
                           if (status !== "loss" && svc.some((x) => x.key === s.key && x.basis !== s.basis))
                             setStatus(s.basis);
                           selectTab(true, s.key);
+                          if (s.missing) {
+                            setStatus("pending");
+                            setOpen((s.pendingOrders.find((o) => !voided(o)) ?? s.pendingOrders[0]).id);
+                          }
                         }}
                       >
                         <span>
@@ -514,7 +530,15 @@ export default function Margins({ site, cycle }: Props) {
                               </span>
                             </>
                           ) : (
-                            missing
+                            <span className="pm-warn">
+                              <b>{missing}</b>
+                              {hints.length > 0 && (
+                                <small>
+                                  {stepLabel(hints[0], l)}
+                                  {hints.length > 1 ? " + " + (hints.length - 1) : ""}
+                                </small>
+                              )}
+                            </span>
                           )}
                         </span>
                         <ArrowRight />
@@ -528,6 +552,8 @@ export default function Margins({ site, cycle }: Props) {
                       <OrderDetail
                         key={o.id}
                         order={o}
+                        steps={opened === o.id ? marginSteps([o], rateMap) : []}
+                        owner={userRole === "owner"}
                         site={site.id}
                         open={opened === o.id}
                         onClick={() => setOpen(opened === o.id ? null : o.id)}
@@ -549,12 +575,16 @@ export default function Margins({ site, cycle }: Props) {
 
 function OrderDetail({
   order: o,
+  steps,
+  owner,
   open,
   onClick,
   site,
 }: {
   site: number;
   order: MarginOrder;
+  steps: MarginStep[];
+  owner: boolean;
   open: boolean;
   onClick: () => void;
 }) {
@@ -610,13 +640,9 @@ function OrderDetail({
       </button>
       {open && (
         <div className="pm-detail">
+          <MarginGuidance steps={steps} site={site} owner={owner} />
           <div className="pm-account">
             {(simulated || o.issues.includes("estimate")) && <small>{reasons.cycle}</small>}
-            {o.issues.map((i) => (
-              <p key={i} className="pm-warn">
-                {reasons[i]}
-              </p>
-            ))}
             <div>
               <span>{direct}</span>
               <b>{money(result.direct)}</b>
