@@ -1,3 +1,5 @@
+import { forecast, remainingFixed, currentBalance, type Scenario } from "@shared/financial-forecast";
+import type { TreasuryReport } from "@shared/site-treasury";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -125,4 +127,102 @@ test("Invalid percentages, amounts, duplicate days and impossible dates are reje
     false,
   );
   assert.equal(valid({ receipts: null }), true);
+});
+
+const budget: FinancialPlan = {
+  ...sample,
+  settings: { ...sample.settings, costs: { fixed: [180000, 355000, 40000, 25000], variable: 40 } },
+};
+const example: Scenario = {
+  variation: 0,
+  collection: 90,
+  balance: 415000,
+  fixedDue: 120000,
+  daily: progress(budget, "sales").pace,
+  recoveries: 80000,
+  loans: 90000,
+  equipment: 0,
+};
+test("Operating forecast uses open days and net sales. Receipts and cash have distinct bases", () => {
+  const f = forecast(budget, example)!;
+  assert.equal(f.sales, progress(budget, "sales").projected);
+  assert.equal(f.salesGap, -37500);
+  assert.equal(f.limit, 1000000);
+  assert.equal(f.thresholdGap, 462500);
+  assert.equal(f.profit, 277500);
+  assert.equal(f.receipts, 1406250);
+  assert.equal(f.receiptsGap, 6250);
+  assert.equal(f.cash, 566250);
+});
+test("Only future sales vary. Credit sales, collections, equipment and loan payments never change operating profit", () => {
+  assert.equal(forecast(budget, { ...example, variation: -20 })!.sales, 1350000);
+  assert.equal(forecast(budget, { ...example, variation: 20 })!.sales, 1575000);
+  const f = forecast(budget, { ...example, collection: 0, loans: 100000, equipment: 300000, recoveries: 0 })!;
+  assert.equal(f.profit, 277500);
+  assert.equal(f.receipts, sample.activity.receipts);
+  assert.equal(f.cash, -330000);
+  assert.equal(forecast(budget, { ...example, daily: 0 })!.profit, -60000);
+});
+test("No invented costs, sales or cash when inputs are missing", () => {
+  assert.equal(forecast(sample, example)?.cash, null);
+  assert.equal(forecast(sample, example)?.profit, null);
+  assert.equal(forecast(budget, { ...example, balance: null })?.cash, null);
+  assert.equal(forecast(budget, { ...example, daily: null }), null);
+  assert.equal(forecast({ ...budget, activity: { ...budget.activity, incomplete: 1 } }, example), null);
+  const impossible = forecast(
+    { ...budget, settings: { ...budget.settings, costs: { fixed: [5, 0, 0, 0], variable: 100 } } },
+    example,
+  )!;
+  assert.equal(impossible.limit, null);
+  assert.equal(impossible.thresholdGap, null);
+  assert.equal(impossible.profit, -5);
+});
+test("A future month starts from a daily assumption. Closed months do not inherit today's cash", () => {
+  const upcoming = { ...budget, today: "2026-05-01", activity: activity(month, "2026-05-01", [], []) };
+  assert.equal(forecast(upcoming, { ...example, daily: 10 })?.sales, 260);
+  const past = { ...budget, today: "2026-07-01", activity: activity(month, "2026-07-01", [order], []) };
+  const r = forecast(past, { ...example, daily: null })!;
+  assert.equal(r.cash, null);
+  assert.equal(r.sales, 900000);
+  assert.equal(r.receipts, 0);
+});
+test("Only matching currencies and fully allocated treasury balances can be used automatically", () => {
+  const ledger = { balance: "-102.58", currency: "XAF", unallocated: { count: 0, net: "0" } } as TreasuryReport;
+  assert.equal(currentBalance(ledger, "XAF"), -102.58);
+  assert.equal(currentBalance(ledger, "XOF"), null);
+  assert.equal(currentBalance({ ...ledger, unallocated: { count: 1, net: "10" } }, "XAF"), null);
+  assert.equal(currentBalance(null, "XAF"), null);
+});
+test("Classified expenses reduce their own remaining budget once. Unclassified and variable costs are excluded", () => {
+  const p: FinancialPlan = {
+    ...budget,
+    categories: [
+      { category: "A", amount: 200000 },
+      { category: "B", amount: 55000 },
+      { category: "C", amount: 1000 },
+      { category: "D", amount: 8000 },
+    ],
+    settings: {
+      ...budget.settings,
+      rules: [
+        { category: "A", kind: "rent" },
+        { category: "B", kind: "staff" },
+        { category: "C", kind: "variable" },
+      ],
+    },
+  };
+  assert.equal(remainingFixed(p), 365000);
+  assert.equal(remainingFixed(sample), null);
+});
+
+test("Daily requirement covers the larger of the sales target and threshold on open days only", () => {
+  assert.equal(forecast(budget, example)?.dailyTarget, 60000);
+  const below = { ...budget, settings: { ...budget.settings, sales: 500000 } };
+  assert.equal(forecast(below, { ...example, variation: -20 })?.dailyTarget, 10000);
+  assert.equal(forecast(sample, example)?.dailyTarget, null);
+  const reached = {
+    ...below,
+    settings: { ...below.settings, costs: { fixed: [0, 0, 0, 0] as [number, number, number, number], variable: 0 } },
+  };
+  assert.equal(forecast(reached, example)?.dailyTarget, 0);
 });

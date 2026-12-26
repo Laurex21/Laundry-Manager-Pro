@@ -6,7 +6,7 @@ import { useInventoryLabels } from "./inventory-model";
 import { costLabels } from "./financial-settings";
 type Props = { plan: FinancialPlan };
 type Basis = "sales" | "receipts";
-function Metric({
+export function Metric({
   icon,
   label,
   value,
@@ -28,7 +28,7 @@ function Metric({
     </article>
   );
 }
-function Row({ label, value }: { label: string; value: string }) {
+export function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="mw-row fp-line">
       <span>{label}</span>
@@ -36,7 +36,7 @@ function Row({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
-function Notice({ plan: p }: Props) {
+export function Notice({ plan: p }: Props) {
   const { l } = useInventoryLabels(),
     a = p.activity;
   if (!a.incomplete && !a.provisional && !a.pending) return null;
@@ -78,16 +78,25 @@ function Notice({ plan: p }: Props) {
     </div>
   );
 }
-function Chart({ plan: p, basis }: { plan: FinancialPlan; basis: Basis }) {
+export function Chart({
+  plan: p,
+  basis,
+  projectedDaily,
+}: {
+  plan: FinancialPlan;
+  basis: Basis;
+  projectedDaily?: number | null;
+}) {
   const { lang, l, money } = useInventoryLabels(),
-    { goal, pace, actual } = progress(p, basis),
+    { goal, pace: observed, actual } = progress(p, basis),
+    pace = projectedDaily === undefined ? observed : projectedDaily,
     elapsed = p.activity.elapsed;
   const compact = new Intl.NumberFormat(lang, { notation: "compact", maximumFractionDigits: 1 });
   let sum = 0,
     used = 0,
     future = 0;
   const data = [
-    { day: 0, sales: 0, target: goal === null ? null : 0, projection: null },
+    { day: 0, sales: 0, target: goal === null ? null : 0, projection: elapsed === 0 && pace !== null ? 0 : null },
     ...p.activity.days.map((d) => {
       const open = p.settings.open.includes(d.day);
       if (open) {
