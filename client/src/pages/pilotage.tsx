@@ -74,6 +74,8 @@ function Overview({ onSelect }: { onSelect: (view: PilotageView) => void }) {
 export default function Pilotage() {
   const { t, i18n } = useTranslation(); const { canAccess, user, userRole, hasFeature, currentSite, canSeePilotageOverview } = useAuth(); const [, setLocation] = useLocation();
   const params = new URLSearchParams(useSearch());
+  const marginMonth=!params.get("cycle")&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(params.get("month")??"")?params.get("month")!:"";
+  const marginFilter=marginMonth&&["loss","pending"].includes(params.get("filter")??"")?params.get("filter")!:"";
   const oldInvestment = params.get("view") === "investment";
   const requested = oldInvestment ? "treasury" : params.get("view");
   const section = params.get("section");
@@ -121,7 +123,7 @@ export default function Pilotage() {
         {active === "overview" && <Overview onSelect={select} />}
         {active === "reports" && <Reports embedded />}
         {active === "goals" && <FinancialPlan key={[user?.id,currentSite?.id,userRole].join("-")} site={currentSite} />}
-        {active === "margins" && <Margins key={[user?.id,currentSite?.id,userRole,params.get("cycle")].join("-")} site={currentSite} cycle={params.get("cycle")} />}
+        {active === "margins" && <Margins key={[user?.id,currentSite?.id,userRole,params.get("cycle"),marginMonth,marginFilter].join("-")} initialMonth={marginMonth} initialFilter={marginFilter} site={currentSite} cycle={params.get("cycle")} />}
         {active === "treasury" && <SiteTreasury key={user?.currentSiteId ?? "all"} section={treasurySection} startUnallocated={params.get("filter") === "unallocated"}
           onSelect={section => setLocation(`/pilotage?view=treasury&section=${section}`)} />}
         {import.meta.env.DEV && active === "cashbook" && <Cashbook />}

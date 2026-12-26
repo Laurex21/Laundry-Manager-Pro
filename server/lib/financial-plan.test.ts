@@ -1,3 +1,4 @@
+import { financialAdvice } from "@shared/financial-advice";
 import { forecast, remainingFixed, currentBalance, type Scenario } from "@shared/financial-forecast";
 import type { TreasuryReport } from "@shared/site-treasury";
 import { test } from "node:test";
@@ -225,4 +226,100 @@ test("Daily requirement covers the larger of the sales target and threshold on o
     settings: { ...below.settings, costs: { fixed: [0, 0, 0, 0] as [number, number, number, number], variable: 0 } },
   };
   assert.equal(forecast(reached, example)?.dailyTarget, 0);
+});
+
+function advice(p: FinancialPlan, scenario = example) {
+  return financialAdvice(p, {
+    result: forecast(p, scenario),
+    error: false,
+    balance: "ready",
+    money: String,
+    number: String,
+    l: (fr) => fr,
+  });
+}
+test("Assistant distinguishes a sales delay from a receipts delay and prioritizes cash risk", () => {
+  const p = { ...budget, settings: { ...budget.settings, receipts: 500000 } };
+  const cards = advice(p, { ...example, equipment: 800000 });
+  assert.equal(cards[0].rule, "cash");
+  assert.equal(cards.find((c) => c.rule === "profit")?.priority, "good");
+  assert.match(cards.find((c) => c.rule === "sales")!.text, /60000/);
+  assert.equal(cards.find((c) => c.rule === "receipts")?.priority, "good");
+  assert(!cards.some((c) => c.rule === "collections"));
+  assert.notEqual(
+    advice(budget).find((c) => c.rule === "receipts")?.evidence,
+    cards.find((c) => c.rule === "receipts")?.evidence,
+  );
+});
+test("Assistant alerts only above 5% for comparable electricity bills and a positive reference", () => {
+  for (const [current, previous, alert] of [
+    [105, 100, false],
+    [105.01, 100, true],
+    [100, 0, false],
+    [1, 300, false],
+  ] as const) {
+    const cards = advice({ ...budget, energy: { current, previous, days: 18 } });
+    assert.equal(
+      cards.some((c) => c.rule === "energy"),
+      alert,
+    );
+  }
+});
+test("Missing sales suppress sales conclusions, not recorded payments. Future months have no pace warnings", () => {
+  const bad = { ...budget, activity: { ...budget.activity, incomplete: 1 } };
+  const cards = advice(bad).map((c) => c.rule);
+  assert(cards.includes("pricing") && cards.includes("receipts"));
+  for (const rule of ["cash", "profit", "threshold", "sales"] as const) assert(!cards.includes(rule));
+  const future = { ...budget, today: "2026-05-01", activity: activity(month, "2026-05-01", [], []) };
+  assert(!advice(future).some((c) => ["sales", "receipts", "threshold"].includes(c.rule)));
+  const past = { ...budget, today: "2026-07-01", activity: activity(month, "2026-07-01", [order], []) };
+  assert.equal(advice(past).find((c) => c.rule === "sales")?.priority, "urgent");
+  assert(!advice(past).some((c) => c.rule === "cash"));
+});
+test("Assistant excludes cancelled orders and separates actual losses, estimates and uncosted work", () => {
+  const actual: MarginOrder = {
+    ...order,
+    number: 92,
+    issues: [],
+    cycles: [{ id: 1, stage: "washing", kg: 1, cost: 1000, issue: null }],
+    lines: [{ ...order.lines[0], direct: 500, membership: 200, cost: 1000 }],
+  };
+  const estimated: MarginOrder = {
+    ...actual,
+    number: 93,
+    cycles: [],
+    lines: [{ ...actual.lines[0], cost: 1200, estimate: { unitCost: 1200, samples: 1, source: "manual" } }],
+  };
+  const a = activity(
+    month,
+    today,
+    [actual, estimated, order, { ...actual, status: "cancelled" }, { ...estimated, status: "cancellation_requested" }],
+    [],
+  );
+  assert.deepEqual(a.losses.actual, { number: 92, worst: -300, count: 1 });
+  assert.deepEqual(a.losses.estimated, { number: 93, worst: -500, count: 1 });
+  assert.equal(a.uncosted, 1);
+  const cards = advice({ ...budget, activity: a });
+  for (const rule of ["actual", "estimated", "pending", "uncosted"] as const)
+    assert(cards.some((c) => c.rule === rule));
+});
+test("No false profit when costs are missing. A goal below break-even and 100% variable cost get separate explanations", () => {
+  assert(!advice(sample).some((c) => c.rule === "profit"));
+  assert(advice(sample).some((c) => c.rule === "costs"));
+  assert(advice({ ...budget, settings: { ...budget.settings, sales: 500000 } }).some((c) => c.rule === "lowGoal"));
+  const ratio = advice({
+    ...budget,
+    settings: { ...budget.settings, costs: { fixed: [100, 0, 0, 0], variable: 100 } },
+  });
+  assert.equal(ratio.find((c) => c.rule === "threshold")?.priority, "urgent");
+});
+
+test("Projected sales shortfalls use the daily requirement, without suggesting scenarios for past months", () => {
+  const short = advice(budget, { ...example, daily: 100 }).find((c) => c.rule === "salesForecast");
+  assert.match(short!.text, /60000/);
+  assert(!advice(budget, { ...example, daily: 1000000 }).some((c) => c.rule === "salesForecast"));
+  const past = { ...budget, today: "2026-07-01", activity: activity(month, "2026-07-01", [], []) };
+  const cards = advice(past);
+  assert(!cards.some((c) => c.rule === "salesForecast"));
+  assert.match(cards.find((c) => c.rule === "profit")!.text, /bilan/);
 });

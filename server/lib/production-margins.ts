@@ -1,6 +1,7 @@
 import type { Express, Request, RequestHandler } from "express";
 import { z } from "zod";
 import type { TreasuryDb, TreasuryTransaction } from "./site-treasury";
+import { personalReviews } from "./financial-reviews";
 import { financialPlanRequest } from "./financial-plan";
 import { reportingDateString } from "./reporting-date";
 import {
@@ -220,7 +221,7 @@ export function registerProductionMargins(
   },
 ) {
   const handle =
-    (mode: "margins" | "context" | "plan" = "margins"): RequestHandler =>
+    (mode: "margins" | "context" | "plan" | "reviews" = "margins"): RequestHandler =>
     async (req: any, res) => {
       res.set("Cache-Control", "private, no-store");
       try {
@@ -238,7 +239,22 @@ export function registerProductionMargins(
           return res.sendStatus(403);
         const role = await opt.role(req, site);
         const writing = req.method === "POST";
-        if (role !== "owner" && (writing || role !== "manager")) return res.sendStatus(403);
+        if (role !== "owner" && role !== "manager") return res.sendStatus(403);
+        if (mode === "reviews") {
+          const data = await personalReviews(
+            opt.transaction,
+            site,
+            org,
+            req.session.userId,
+            req.query,
+            writing,
+            req.body,
+          );
+          if (data === null) return res.sendStatus(400);
+          if (data === false) return res.sendStatus(403);
+          return void res.json(data);
+        }
+        if (writing && role !== "owner") return res.sendStatus(403);
         const context = mode === "context";
         if (mode === "plan") {
           const zone = await opt.zone(req, [site]);
@@ -252,7 +268,7 @@ export function registerProductionMargins(
             query: req.query,
             write: writing,
             body: req.body,
-            orders: (db, month) => readOrders(db, site, org, zone, [month], false),
+            orders: async (db, month) => (await readMonths(db, site, org, zone, [month])).get(month)!.orders,
           });
           if (result.error) return res.sendStatus(result.error);
           res.json(result.data);
@@ -315,6 +331,8 @@ export function registerProductionMargins(
         res.sendStatus(500);
       }
     };
+  app.get("/api/reports/financial-plan/reviews", opt.auth, handle("reviews"));
+  app.post("/api/reports/financial-plan/reviews", opt.auth, handle("reviews"));
   app.get("/api/reports/financial-plan", opt.auth, handle("plan"));
   app.post("/api/reports/financial-plan", opt.auth, handle("plan"));
   app.get("/api/reports/production-margins", opt.auth, handle());
