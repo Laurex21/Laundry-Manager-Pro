@@ -9,7 +9,14 @@ export type MarginIssue =
   | "subscription"
   | "pricing"
   | "pending";
-export type MarginCycle = { id: number; stage: string; kg: number; cost: number | null; issue: MarginIssue | null };
+export type MarginCycle = {
+  expenses?: Partial<Record<ExpenseKey, number>>;
+  id: number;
+  stage: string;
+  kg: number;
+  cost: number | null;
+  issue: MarginIssue | null;
+};
 export type MarginLine = {
   serviceId: number;
   name: string;
@@ -192,4 +199,17 @@ export function marginSteps(orders: MarginOrder[], rates: Map<string, EstimateRa
     }
   }
   return [...steps.values()].sort((a, b) => Number(a.kind === "cancelled") - Number(b.kind === "cancelled"));
+}
+
+export const expenseKeys = ["products", "labor", "water", "power", "packaging", "overhead", "other"] as const;
+export type ExpenseKey = (typeof expenseKeys)[number];
+export type MarginPoint = { month: string; actual: number | null; estimated: number | null };
+export type BranchMargin = { id: number; name: string; count: number; value: Totals | null };
+export type MarginContext = { site: number; month: string; history: MarginPoint[]; branches: BranchMargin[] };
+export function marginPoint(month: string, orders: MarginOrder[]): MarginPoint {
+  const value = (basis: MarginBasis) => {
+    const selected = orders.filter((o) => marginBasis(o) === basis);
+    return selected.length ? totals(selected.flatMap((o) => o.lines)).margin : null;
+  };
+  return { month, actual: value("actual"), estimated: value("estimated") };
 }
