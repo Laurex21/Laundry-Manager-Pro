@@ -1,3 +1,4 @@
+import { checkCycleDosing } from "./cycle-dosing-checks";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
@@ -30,6 +31,7 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
       VALUES(9001,'Ancien produit','kg',100,11,false);
     INSERT INTO inventory_movements(product_id,organisation_id,site_id,movement_type,quantity,unit_cost,created_by_user_id)
       VALUES(9001,100,11,'adjustment',1,500,'owner')`);
+    await pg.exec(readFileSync("migrations/20261228_cycle_dosing.sql","utf8"));
     await pg.exec(sql);
     await pg.exec(sql);
     await pg.exec(unitsSql);
@@ -292,6 +294,7 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
     assert.equal((await call("manager",root+"/planning",200)).rows.find((r:any)=>r.id===piece.id).pending,1);
     assert.equal((await call("owner",purchases,200)).orders[0].events.length,3);
     assert.equal((await call("owner",root+"/purchases/11",200,undefined,11)).orders.length,0);
+    await checkCycleDosing(call,pg,rights);
     console.log("Purchases: real auth middleware, scoped planning, role checks and idempotent stock passed");
     console.log("Stocks: migration, permissions, cycles, losses, pagination and isolation passed");
   } finally {

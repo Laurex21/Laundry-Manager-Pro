@@ -37,6 +37,7 @@ import {
 import { InventoryDialog, ProductName, StockState, StockArt } from "./inventory-dialog";
 import "./inventory.css";
 
+const CycleDosing = lazy(() => import("./cycle-dosing"));
 const InventoryPurchases = lazy(() => import("./inventory-purchases"));
 const allFilters = { period: "month", product: "", type: "", cycle: "", review: "" };
 const baseCatalog = { search: "", status: "", category: "" };
@@ -131,6 +132,9 @@ function StockWorkspace({ scope }: { scope: string }) {
   const mayPurchase = !!activeSite && (userRole === "custom" ? canAccess("purchases")
     : roleFor(activeSite.id) === "owner" || roleFor(activeSite.id) === "manager");
   const machines = hasFeature("machines") && (userRole !== "custom" || canAccess("machines"));
+  const [dose,setDose]=useState<{costs:boolean;cycle?:number}|null>(null);
+  const canDose=!!activeSite && machines && !historicalSite(user,activeSite.id);
+  const doseLabel=l("Dosages","Dosing","Dosagens");
   const products = useQuery<Product[]>({ queryKey: [stockAPI + "/products", scope], ...pollStock });
   const summary = useQuery<Summary>({ queryKey: [stockAPI + "/summary", scope], enabled: view === 0, ...pollStock });
   const planning = useQuery<{ rows: PlanRow[]; categories?: string[] }>({ queryKey: [stockAPI + "/planning", scope], ...pollStock });
@@ -607,6 +611,7 @@ function StockWorkspace({ scope }: { scope: string }) {
               </button>
             ))}
           </div>
+          {canDose&&<button className="link" onClick={()=>setDose({costs,cycle:+filters.cycle||undefined})}><FlaskConical size={16}/>{doseLabel}</button>}
           {costs && breakdown.data && <b>{money(groups.reduce((s, r) => s + Number(r.cost), 0))}</b>}
         </div>
         <div className="filters">
@@ -713,6 +718,8 @@ function StockWorkspace({ scope }: { scope: string }) {
         ? l("Validation non confirmée. Fermez la fiche et vérifiez le stock et le journal avant de réessayer.",
             "Approval not confirmed. Close this form and check the stock and log before retrying.",
             "Validação não confirmada. Feche a ficha e confira o estoque e o diário antes de tentar novamente.")
+      : problem instanceof ApiResponseError && problem.code==="CYCLE_APPROVED"
+        ? l("Les consommations de ce cycle sont déjà validées.","Cycle usage has already been approved.","O consumo deste ciclo já foi validado.")
       : problem instanceof ApiResponseError && problem.status === 409
         ? l(
             "Stock insuffisant ou produit inactif. Vérifiez la quantité.",
@@ -724,6 +731,9 @@ function StockWorkspace({ scope }: { scope: string }) {
             "Save not confirmed. Check the data before retrying.",
             "Registro não confirmado. Confira os dados antes de tentar novamente.",
           );
+  if(dose&&canDose&&activeSite)return <Suspense fallback={<p>{t("loading")}</p>}>
+    <CycleDosing site={activeSite.id} scope={scope} branch={activeSite.name} {...dose} exit={()=>setDose(null)}/>
+  </Suspense>;
   if(view===3 && mayPurchase && activeSite) return <Load query={products}>
     <Suspense fallback={<p>{t("loading")}</p>}>
       <InventoryPurchases scope={scope} site={activeSite.id} agency={activeSite.name} items={items}
@@ -790,6 +800,7 @@ function StockWorkspace({ scope }: { scope: string }) {
           </button>
         ))}
       </nav>
+      {canDose&&view===0&&<div className="mb-4 flex justify-end"><button className="link" data-testid="stock-dosing" onClick={()=>setDose({costs:false})}><FlaskConical size={16}/>{["manager","owner"].includes(userRole)?l("Dosages et coûts par cycle","Dosing and cycle costs","Dosagens e custos por ciclo"):doseLabel}<ChevronRight size={16}/></button></div>}
       {multiple && userRole === "owner" && (
         <p className="scope">
           {l(

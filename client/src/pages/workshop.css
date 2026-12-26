@@ -14,7 +14,7 @@
 .workshop :is(button,a):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 .workshop :is(h1,h2) {font-family:Outfit,sans-serif;font-weight:700;letter-spacing:-.025em}
 .workshop h1 {font-size:32px;line-height:1.2}
-.workshop h2,.ws-heading,.ws-heading button,.ws-person,.ws-tools,.ws-tools label,.ws-filters,.ws-filters button,.ws-state button,.ws-action,.workshop aside section>:is(a,button),.ws-selection {display:flex;align-items:center;gap:8px}
+.workshop h2,.ws-heading,.ws-heading button,.ws-person,.ws-tools,.ws-tools label,.ws-filters,.ws-filters button,.ws-state button,.ws-action,.workshop aside section>:is(a,button),.ws-cycle-links>button,.ws-selection {display:flex;align-items:center;gap:8px}
 .workshop h2 {font-size:18px}
 .workshop small {background:var(--tint);color:var(--accent);padding:2px 7px;border-radius:6px;font-weight:700;line-height:1.6;font-size:12px}
 .ws-heading {margin-bottom:18px}
@@ -64,7 +64,7 @@
 .workshop aside {display:grid;gap:16px;min-width:0}
 .workshop aside :is(h2,p) {padding:15px}
 .workshop aside h2 a {margin-left:auto;letter-spacing:0;font:600 12px sans-serif}
-.workshop aside section>:is(a,button) {width:100%;padding:13px 15px;border-top:1px solid var(--line);text-align:left;font-weight:600}
+.workshop aside section>:is(a,button),.ws-cycle-links>button {width:100%;padding:13px 15px;border-top:1px solid var(--line);text-align:left;font-weight:600}
 .workshop aside small {margin-left:auto}
 .ws-machine svg {color:var(--sub)}
 .ws-machine span {flex:1}
@@ -98,4 +98,12 @@
   .ws-action {min-width:95px;min-height:42px}
   .ws-due span {margin-top:0}
   .ws-selection {justify-content:space-between}
+}
+
+.workshop .ws-heading{flex-wrap:wrap}
+.ws-cycle-links .ws-machine{width:100%;text-align:left;padding:9px 0}
+.ws-cycle-links .ws-dose{color:var(--accent);font-weight:700;font-size:13px;min-height:44px}
+@container (max-width:530px){
+ .ws-heading:has([data-testid="workshop-dosing"])>div{flex-basis:calc(100% - 50px)}
+ .ws-heading:has([data-testid="workshop-dosing"]) button:not(:first-of-type){flex:auto}
 }
