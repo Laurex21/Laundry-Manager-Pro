@@ -1,0 +1,213 @@
+import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CalendarDays, Pencil, Scale, Target, RefreshCw, ChevronLeft, ChevronRight } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import { financialRefresh } from "@/lib/financial-queries";
+import { apiRequest } from "@/lib/queryClient";
+import { ApiResponseError } from "@/lib/access-feedback";
+import { type FinancialPlan, type Settings } from "@shared/financial-plan";
+import { useInventoryLabels } from "./inventory-model";
+import { Goals, Threshold } from "./financial-results";
+import { PlanForm } from "./financial-settings";
+import "./production-margins.css";
+import "./margin-workspace.css";
+import "./financial-plan.css";
+
+const endpoint = "/api/reports/financial-plan";
+export default function Planning({ site }: { site: { id: number; name: string } | null }) {
+  const { user, userRole } = useAuth();
+  const { l } = useInventoryLabels();
+  const top = useRef<HTMLDivElement>(null);
+  const [month, select] = useState("");
+  const [threshold, showThreshold] = useState(false);
+  const [basis, setBasis] = useState<"sales" | "receipts">("sales");
+  const [editing, edit] = useState<FinancialPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, notify] = useState("");
+  const path = endpoint + (month ? "?month=" + month : "");
+  const query = useQuery<FinancialPlan>({
+    queryKey: [path, site?.id, user?.id, userRole],
+    enabled: !!site,
+    gcTime: 0,
+    ...financialRefresh,
+    refetchInterval: editing ? false : financialRefresh.refetchInterval,
+  });
+  const report = query.data;
+  if (!site)
+    return (
+      <div className="pm">
+        <p className="mw-panel">
+          {l(
+            "Choisissez une agence pour consulter ses objectifs.",
+            "Choose a branch to see its goals.",
+            "Selecione uma agência para ver as metas.",
+          )}
+        </p>
+      </div>
+    );
+  if (query.isError || (report && report.site !== site.id))
+    return (
+      <div className="pm">
+        <section className="mw-panel" role="alert">
+          {l(
+            "Objectifs indisponibles pour cette agence.",
+            "Branch goals unavailable.",
+            "Metas indisponíveis para esta agência.",
+          )}
+          <button onClick={() => query.refetch()}>
+            <RefreshCw />
+            {l("Réessayer", "Retry", "Tentar novamente")}
+          </button>
+        </section>
+      </div>
+    );
+  if (!report) return <p role="status">{l("Chargement des objectifs…", "Loading goals…", "A carregar metas…")}</p>;
+  const p = editing ?? report;
+  const tabs = [l("Objectifs", "Goals", "Metas"), l("Seuil de rentabilité", "Break-even point", "Ponto de equilíbrio")];
+  const changeMonth = (m: string) => {
+    if (/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) {
+      select(m);
+      notify("");
+    }
+  };
+  const shift = (delta: number) =>
+    new Date(Date.UTC(+p.month.slice(0, 4), +p.month.slice(5) - 1 + delta, 1)).toISOString().slice(0, 7);
+  async function save(settings: Settings) {
+    if (!editing || busy) return;
+    setBusy(true);
+    try {
+      await apiRequest("POST", endpoint, { site: p.site, month: p.month, revision: p.revision, settings });
+      await query.refetch();
+      edit(null);
+      if ((top.current?.getBoundingClientRect().top ?? 0) < 0) top.current?.scrollIntoView({ block: "start" });
+      notify(
+        l(
+          "Réglages enregistrés pour cette agence.",
+          "Branch settings saved.",
+          "Definições guardadas para esta agência.",
+        ),
+      );
+    } catch (err) {
+      if (err instanceof ApiResponseError && err.status === 409) {
+        await query.refetch();
+        throw new Error(
+          l(
+            "Les réglages ont changé. Annulez pour consulter la nouvelle version avant de réessayer.",
+            "Settings changed. Cancel to review the latest version before retrying.",
+            "Definições alteradas. Cancele e consulte a versão atual antes de tentar novamente.",
+          ),
+        );
+      }
+      throw new Error(
+        l(
+          "Échec de l’enregistrement. Vérifiez votre connexion et vos droits.",
+          "Save failed. Check connection and permissions.",
+          "Falha ao guardar. Verifique a ligação e as permissões.",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div ref={top} className="pm fp scroll-mt-24" data-testid="financial-plan">
+      <div className="mw-row fp-head">
+        <div>
+          <h2>{l("Objectifs et prévisions", "Goals and forecasts", "Metas e previsões")}</h2>
+          <small>
+            {site.name} ·{" "}
+            {p.canEdit
+              ? l("Pilotage mensuel", "Monthly planning", "Planeamento mensal")
+              : l("Consultation", "Read only", "Só leitura")}
+          </small>
+        </div>
+        <div className="fp-period">
+          <button
+            aria-label={l("Mois précédent", "Previous month", "Mês anterior")}
+            disabled={!!editing || p.month === "2000-01"}
+            onClick={() => changeMonth(shift(-1))}
+          >
+            <ChevronLeft />
+          </button>
+          <input
+            type="month"
+            min="2000-01"
+            max="2099-12"
+            value={p.month}
+            aria-label={l("Mois", "Month", "Mês")}
+            disabled={!!editing}
+            onChange={(e) => changeMonth(e.target.value)}
+          />
+          <button
+            aria-label={l("Mois suivant", "Next month", "Próximo mês")}
+            disabled={!!editing || p.month === "2099-12"}
+            onClick={() => changeMonth(shift(1))}
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      </div>
+      <div className="mw-tabs">
+        {tabs.map((t, i) => (
+          <button
+            key={t}
+            disabled={!!editing}
+            aria-pressed={threshold === !!i}
+            onClick={() => {
+              showThreshold(!!i);
+              notify("");
+            }}
+          >
+            {i ? <Scale /> : <Target />}
+            {t}
+          </button>
+        ))}
+      </div>
+      {message && (
+        <p className="mw-tag" role="status">
+          {message}
+        </p>
+      )}
+      {editing && report.canEdit ? (
+        <PlanForm plan={editing} threshold={threshold} busy={busy} cancel={() => edit(null)} save={save} />
+      ) : (
+        <>
+          <div className="mw-row fp-head">
+            {threshold ? (
+              <b className="mw-inline">
+                <CalendarDays />
+                {l("Charges mensuelles", "Monthly costs", "Custos mensais")}
+              </b>
+            ) : (
+              <div className="mw-tabs">
+                {(["sales", "receipts"] as const).map((key, i) => (
+                  <button key={key} aria-pressed={basis === key} onClick={() => setBasis(key)}>
+                    {i
+                      ? l("Encaissements", "Receipts", "Recebimentos")
+                      : l("Ventes nettes", "Net sales", "Vendas líquidas")}
+                  </button>
+                ))}
+              </div>
+            )}
+            {report.canEdit && (
+              <button
+                data-testid="plan-edit"
+                className="mw-cta"
+                onClick={() => {
+                  edit(report);
+                  notify("");
+                }}
+              >
+                <Pencil />
+                {threshold
+                  ? l("Ajuster les coûts", "Adjust costs", "Ajustar custos")
+                  : l("Fixer les objectifs", "Set goals", "Definir metas")}
+              </button>
+            )}
+          </div>
+          {threshold ? <Threshold plan={report} /> : <Goals plan={report} basis={basis} />}
+        </>
+      )}
+    </div>
+  );
+}

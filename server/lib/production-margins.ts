@@ -1,6 +1,7 @@
 import type { Express, Request, RequestHandler } from "express";
 import { z } from "zod";
 import type { TreasuryDb, TreasuryTransaction } from "./site-treasury";
+import { financialPlanRequest } from "./financial-plan";
 import { reportingDateString } from "./reporting-date";
 import {
   marginBasis,
@@ -124,19 +125,32 @@ class RateConflict extends Error {}
 // A single history scan shares the same allocation rules as the detailed report.
 // Membership periods include all their transactions, but monthly cost averages
 // must never use orders from other months or other branches.
-async function readMonths(db: TreasuryDb, site: number, org: number, zone: string, months: string[], cycle?: number) {
+async function readOrders(
+  db: TreasuryDb,
+  site: number,
+  org: number,
+  zone: string,
+  months: string[],
+  includeCosts: boolean,
+  cycle?: number,
+) {
   const rows = (await db.query(salesSql, [site, zone, months, cycle ?? null, org])).rows as OrderRow[];
   const ids = rows.map((o) => o.id);
-  const result = new Map<string, ReturnType<typeof estimateMonth>>();
-  for (const month of months) result.set(month, { orders: [], rates: [] });
-  if (!ids.length) return result;
-  const cycles = cycleShares((await db.query(cyclesSql, [site, ids])).rows as CycleRow[]);
+  if (!ids.length) return [];
+  const cycles = includeCosts ? cycleShares((await db.query(cyclesSql, [site, ids])).rows as CycleRow[]) : null;
   const uses = (await db.query(usesSql, [org, ids])).rows as Use[];
   const subs = Array.from(new Set(uses.map((u) => u.subscription)));
   const payments = subs.length ? ((await db.query(paymentsSql, [org, subs])).rows as Payment[]) : [];
   const today = reportingDateString(new Date(), zone);
   const shares = membershipShares(uses, payments, today);
-  const orders = rows.map((r) => orderMargin(r, cycles.get(r.id) ?? [], shares.get(r.id)));
+  return rows.map((r) => orderMargin(r, cycles?.get(r.id) ?? [], shares.get(r.id)));
+}
+async function readMonths(db: TreasuryDb, site: number, org: number, zone: string, months: string[], cycle?: number) {
+  const orders = await readOrders(db, site, org, zone, months, true, cycle);
+  const result = new Map<string, ReturnType<typeof estimateMonth>>();
+  for (const month of months) result.set(month, { orders: [], rates: [] });
+  if (!orders.length) return result;
+  const today = reportingDateString(new Date(), zone);
   if (cycle) {
     result.set(months[0], { orders, rates: [] });
     return result;
@@ -206,7 +220,7 @@ export function registerProductionMargins(
   },
 ) {
   const handle =
-    (context = false): RequestHandler =>
+    (mode: "margins" | "context" | "plan" = "margins"): RequestHandler =>
     async (req: any, res) => {
       res.set("Cache-Control", "private, no-store");
       try {
@@ -225,6 +239,25 @@ export function registerProductionMargins(
         const role = await opt.role(req, site);
         const writing = req.method === "POST";
         if (role !== "owner" && (writing || role !== "manager")) return res.sendStatus(403);
+        const context = mode === "context";
+        if (mode === "plan") {
+          const zone = await opt.zone(req, [site]);
+          const result = await financialPlanRequest({
+            transaction: opt.transaction,
+            site,
+            org,
+            zone,
+            actor: req.session.userId,
+            canEdit: role === "owner",
+            query: req.query,
+            write: writing,
+            body: req.body,
+            orders: (db, month) => readOrders(db, site, org, zone, [month], false),
+          });
+          if (result.error) return res.sendStatus(result.error);
+          res.json(result.data);
+          return;
+        }
         const change = writing ? writeSchema.safeParse(req.body) : null;
         if (change && (!change.success || Object.keys(req.query).length)) return res.sendStatus(400);
         const update = change?.success ? change.data : null;
@@ -282,7 +315,9 @@ export function registerProductionMargins(
         res.sendStatus(500);
       }
     };
+  app.get("/api/reports/financial-plan", opt.auth, handle("plan"));
+  app.post("/api/reports/financial-plan", opt.auth, handle("plan"));
   app.get("/api/reports/production-margins", opt.auth, handle());
-  app.get("/api/reports/production-margins/context", opt.auth, handle(true));
+  app.get("/api/reports/production-margins/context", opt.auth, handle("context"));
   app.post("/api/reports/production-margins/estimates", opt.auth, handle());
 }
