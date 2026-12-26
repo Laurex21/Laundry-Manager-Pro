@@ -62,7 +62,7 @@ import { cashResult } from "../shared/decision-support";
 import { previousReportingPeriod, shiftReportingDate, reportingDateRange, reportingDateString, validReportingTimeZone } from "./lib/reporting-date";
 import { getBusinessEvolution } from "./lib/business-evolution";
 import { registerSiteInvestmentRoutes } from "./lib/site-investment";
-import { registerSiteTreasuryRoutes } from "./lib/site-treasury";
+import { registerSiteTreasuryRoutes, type TreasuryTransaction } from "./lib/site-treasury";
 import { startTemporalIntelligenceJob } from "./lib/temporal-intelligence";
 import { hasSaasFeature } from "@shared/saas-plans";
 import { customers as customerTable, services as serviceTable, subscriptionPlans, subscriptionPlanServices, siteTransportRates } from "@shared/schema";
@@ -80,6 +80,7 @@ import { invalidateSubscriptionDashboard, registerSubscriptionDashboardRoutes } 
 import { registerSubscriptionNotificationRoutes } from "./lib/subscription-notifications";
 import { recordSecurityAudit } from "./lib/security-audit";
 import { registerGarmentReturnRoutes } from "./lib/garment-return-routes";
+import { registerPurchaseRoutes, linkedPurchaseExpenses } from "./lib/inventory-purchases";
 import { registerInventoryRoutes } from "./lib/inventory-routes";
 import { registerDailySiteReportRoutes } from "./lib/daily-site-report-routes";
 import { awardOrderPoints, awardReferralPoints } from "./lib/loyalty";
@@ -382,11 +383,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     },
   });
   registerCashbookRoutes(app, { db: pool, auth: isAuthenticated, siteIds: orgScopedSites, role: effectiveSiteRole });
-  registerSiteTreasuryRoutes(app, {
-    db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
-    organisationId: req => Number((req as any).organisationId),
-    actor: req => (req.session as any)?.userId, role: effectiveSiteRole,
-    transaction: async work => {
+  const treasuryTransaction: TreasuryTransaction = async work => {
       const client = await pool.connect();
       try {
         await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
@@ -399,7 +396,16 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       } finally {
         client.release();
       }
-    },
+    };
+  registerPurchaseRoutes(app, {
+    db: pool, auth: isAuthenticated, role: effectiveSiteRole, transaction: treasuryTransaction,
+    reports: async req => ["pro", "business", "enterprise"].includes(await effectivePlanSlug(req)),
+  });
+  registerSiteTreasuryRoutes(app, {
+    db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
+    organisationId: req => Number((req as any).organisationId),
+    actor: req => (req.session as any)?.userId, role: effectiveSiteRole,
+    transaction: treasuryTransaction,
   });
   registerSiteInvestmentRoutes(app, {
     db: pool, auth: isAuthenticated, siteIds: orgScopedSites,
@@ -1473,7 +1479,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
   app.get(api.expenditures.list.path, isAuthenticated, async (req: any, res) => {
     const expenditures = await storage.getExpendituresBySite(scopedSites(req));
-    res.json(expenditures);
+    const linked = await linkedPurchaseExpenses(pool,expenditures.map(e=>e.id));
+    res.json(expenditures.map(e=>linked.has(e.id)?{...e,purchasePayment:true}:e));
   });
 
   app.post(api.expenditures.create.path, isAuthenticated, async (req: any, res) => {
@@ -1498,6 +1505,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!(await canAccessExpenditure(req, Number(req.params.id)))) return res.status(403).json({ message: "Forbidden" });
       const expenditure = await storage.getExpenditure(Number(req.params.id));
       if (!expenditure?.siteId || !(await requireSiteRole(req, res, expenditure.siteId, ["owner", "manager"]))) return;
+      if ((await linkedPurchaseExpenses(pool,[expenditure.id])).size) return res.status(409).json({code:"PURCHASE_PAYMENT_LOCKED"});
       const body = { ...req.body };
       delete body.siteId;
       if (body.date && typeof body.date === "string") body.date = new Date(body.date);
@@ -1520,6 +1528,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     const expenditure = await storage.getExpenditure(expenditureId);
     if (!expenditure?.siteId || !(await requireSiteRole(req, res, expenditure.siteId, ["owner", "manager"]))) return;
+    if ((await linkedPurchaseExpenses(pool,[expenditure.id])).size) return res.status(409).json({code:"PURCHASE_PAYMENT_LOCKED"});
     const deleted = await storage.deleteExpenditure(expenditureId);
     if (!deleted) return res.status(404).json({ message: "Expenditure not found" });
     res.json({ success: true });

@@ -2,11 +2,12 @@ import { z } from "zod";
 
 export const teamModuleGroups = [
   ["dashboard", "orders", "storefront", "customers", "customerFollowUps", "memberships", "payments"],
-  ["services", "machines", "employees", "inventory", "qualityOperations", "dailyReports"],
+  ["services", "machines", "employees", "inventory", "purchases", "qualityOperations", "dailyReports"],
   ["pilotage", "reports", "analytics", "expenses"],
 ] as const;
 export const teamModules = teamModuleGroups.flat();
 export const teamModulePaths: Partial<Record<TeamModule, string>> = {
+  purchases: "/inventory",
   storefront: "/boutique",
   customerFollowUps: "/customer-follow-ups",
   memberships: "/membership-plans",
@@ -35,10 +36,12 @@ export const profileSchema = z.object({
     orders: level.optional(), customers: level.optional(), payments: level.optional(), expenses: level.optional(),
     services: level.optional(), reports: readOnly.optional(), machines: level.optional(), employees: level.optional(),
     dashboard: readOnly.optional(), storefront: level.optional(), customerFollowUps: level.optional(),
-    memberships: level.optional(), inventory: level.optional(), qualityOperations: level.optional(),
+    memberships: level.optional(), inventory: level.optional(), purchases: level.optional(), qualityOperations: level.optional(),
     dailyReports: level.optional(), pilotage: readOnly.optional(), analytics: readOnly.optional(),
   }).strict(),
-}).strict().refine(({ actions:a, permissions:p }) =>
+}).strict().refine(({permissions:p}) => !p.purchases || p.purchases==="none" || p.inventory==="write" || (p.inventory==="read" && p.purchases==="read"), {
+  message:"Purchases require corresponding stock access",path:["permissions","inventory"]
+}).refine(({ actions:a, permissions:p }) =>
   (!a?.requestCancellation || !!p.orders && p.orders !== "none") &&
   (!a?.contactCustomer || !!p.customers && p.customers !== "none") &&
   (!a?.sendInvoice || [p.orders,p.customers,p.payments].every(level=>level==="read" || level==="write")),

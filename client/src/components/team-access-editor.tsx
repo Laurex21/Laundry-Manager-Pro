@@ -66,12 +66,16 @@ export function TeamAccessEditor({ value, onChange }: { value: TeamAssignment; o
       || (module === "customers" || module === "services") && profile.permissions.orders === "write"
       || module === "customers" && profile.permissions.memberships === "write";
     return <label key={module} className="flex items-center justify-between gap-2 border-b py-2 text-sm">
-      {module === "storefront" ? copy.storefront : t(teamModuleLabels[module] ?? module)}
+      {module === "purchases" ? (i18n.language.startsWith("fr") ? "Achats et fournisseurs" : i18n.language.startsWith("pt") ? "Compras e fornecedores" : "Purchases and suppliers") : module === "storefront" ? copy.storefront : t(teamModuleLabels[module] ?? module)}
       <select className="max-w-[60%] rounded-md border bg-background px-2 py-1.5" value={profile.permissions[module] ?? "none"}
         onChange={event => {
           const level = event.target.value as AccessLevel;
           const permissions = { ...profile.permissions, [module]: level };
+          if (module === "purchases" && level === "write") permissions.inventory = "write";
+          if (module === "inventory" && level === "none") permissions.purchases = "none";
+          if (module === "inventory" && level === "read" && permissions.purchases === "write") permissions.purchases = "read";
           const ensureRead = (key: TeamModule) => { if (!permissions[key] || permissions[key] === "none") permissions[key] = "read"; };
+          if (module === "purchases" && level === "read") ensureRead("inventory");
           if ((module === "payments" || module === "qualityOperations") && level === "write") ensureRead("orders");
           if (module === "memberships" && level === "write") ensureRead("customers");
           if (module === "orders" && level === "write") { ensureRead("customers"); ensureRead("services"); }

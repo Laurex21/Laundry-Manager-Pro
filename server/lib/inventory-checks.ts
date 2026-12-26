@@ -264,6 +264,35 @@ export async function testInventory(call: Call, pg: PGlite, pool: Pool) {
     await call("owner", pieces, 400, { ...use, unit: "piece" });
     assert.equal(+(await call("owner", pieces, 201, { ...use, quantity: 2 })).currentQuantity, 8);
     console.log("Stocks: exact liquid and mass conversion, historical units and cycle costs passed");
+    for (const name of ["20261216_site_treasury","20261217_site_treasury_loans","20261227_inventory_purchases"]) {
+      await pg.exec(readFileSync("migrations/"+name+".sql","utf8"));
+    }
+    const purchases = root + "/purchases/10";
+    const request = (action:object) => ({requestId:crypto.randomUUID(), action});
+    const vendor = request({kind:"supplier",name:"Appro Test",address:"",phone:"",rates:[]});
+    await call("operator", purchases, 403);
+    await call("manager", root+"/purchases/11",403,undefined,11);
+    await call("owner", purchases,403,undefined,11);
+    await rights({inventory:"write"});
+    await call("custom",purchases,403);
+    await rights({inventory:"read",purchases:"read"});
+    assert.equal((await call("custom",purchases,200)).manage,false);
+    await call("custom",purchases,403,vendor);
+    await rights({inventory:"write",purchases:"write"});
+    const supplier = await call("custom",purchases,200,vendor);
+    const order = await call("manager",purchases,200,request({kind:"submit",supplierId:supplier.id,
+      currency:"XAF",dueOn:"2027-01-10",creditDays:7,lines:[{productId:piece.id,unit:"piece",price:125,quantity:2}]}));
+    const approvalOfOrder = request({kind:"approve",id:order.id,revision:1});
+    for(const actor of ["custom","manager","operator"]) await call(actor,purchases,403,approvalOfOrder);
+    await call("owner",purchases,200,approvalOfOrder);
+    const delivery = request({kind:"receive",id:order.id,revision:2,lines:[{productId:piece.id,unit:"piece",quantity:1}]});
+    await call("custom",purchases,200,delivery);
+    await call("custom",purchases,200,delivery);
+    assert.equal(+(await call("owner",catalog,200)).find((r:any)=>r.id===piece.id).current_quantity,9);
+    assert.equal((await call("manager",root+"/planning",200)).rows.find((r:any)=>r.id===piece.id).pending,1);
+    assert.equal((await call("owner",purchases,200)).orders[0].events.length,3);
+    assert.equal((await call("owner",root+"/purchases/11",200,undefined,11)).orders.length,0);
+    console.log("Purchases: real auth middleware, scoped planning, role checks and idempotent stock passed");
     console.log("Stocks: migration, permissions, cycles, losses, pagination and isolation passed");
   } finally {
     pool.connect = original;

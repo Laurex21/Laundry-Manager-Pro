@@ -90,14 +90,14 @@ try {
     const method = path.startsWith("/api/inventory/") && body !== undefined
       ? /^\/api\/inventory\/products\/\d+$/.test(path) ? "patch" : "post"
       : body === undefined ? "get" : path.startsWith("/api/garment-items/") || /^\/api\/machines\/\d+$/.test(path) || path.endsWith("/status") || path.endsWith("/deliver") ? "patch" : "post";
-    const routePath = path.replace(/[/]([0-9]+)(?=[/]|$)/, "/:id");
+    const routePath = path.startsWith("/api/inventory/purchases/") ? "/api/inventory/purchases/:site" : path.replace(/[/]([0-9]+)(?=[/]|$)/, "/:id");
     const route = app.router.stack.find((layer: any) =>
       layer.route?.path === routePath && layer.route.methods[method]
     )?.route;
     assert.ok(route, path);
     const req = {
       session: { userId, currentSiteId: site }, method: method.toUpperCase(), path,
-      params: { id: path.split("/")[path.startsWith("/api/inventory/") ? 4 : 3] }, body: body ?? {}, query, headers: {}, get() { return undefined }
+      params: { site: path.split("/")[4], id: path.split("/")[path.startsWith("/api/inventory/") ? 4 : 3] }, body: body ?? {}, query, headers: {}, get() { return undefined }
     };
     let code = 200, data: any;
     const res = {

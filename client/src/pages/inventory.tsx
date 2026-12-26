@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -37,6 +37,7 @@ import {
 import { InventoryDialog, ProductName, StockState, StockArt } from "./inventory-dialog";
 import "./inventory.css";
 
+const InventoryPurchases = lazy(() => import("./inventory-purchases"));
 const allFilters = { period: "month", product: "", type: "", cycle: "", review: "" };
 const baseCatalog = { search: "", status: "", category: "" };
 const root = stockAPI + "/movements";
@@ -127,10 +128,12 @@ function StockWorkspace({ scope }: { scope: string }) {
     return role === "owner" || role === "manager" || role === "custom" || (!manage && role === "operator");
   }
   const create = !!activeSite && permission(activeSite.id, true);
+  const mayPurchase = !!activeSite && (userRole === "custom" ? canAccess("purchases")
+    : roleFor(activeSite.id) === "owner" || roleFor(activeSite.id) === "manager");
   const machines = hasFeature("machines") && (userRole !== "custom" || canAccess("machines"));
   const products = useQuery<Product[]>({ queryKey: [stockAPI + "/products", scope], ...pollStock });
   const summary = useQuery<Summary>({ queryKey: [stockAPI + "/summary", scope], enabled: view === 0, ...pollStock });
-  const planning = useQuery<{ rows: PlanRow[] }>({ queryKey: [stockAPI + "/planning", scope], ...pollStock });
+  const planning = useQuery<{ rows: PlanRow[]; categories?: string[] }>({ queryKey: [stockAPI + "/planning", scope], ...pollStock });
   const plan = useMemo(() => new Map(planning.data?.rows.map((p) => [p.id, p])), [planning.data]);
   const items = useMemo(
     () => (products.data ?? []).map((p) => withForecast(p, plan.get(p.id), lead, cover)),
@@ -257,6 +260,7 @@ function StockWorkspace({ scope }: { scope: string }) {
     l("Vue d’ensemble", "Overview", "Visão geral"),
     l("Produits", "Products", "Produtos"),
     l("Mouvements", "Movements", "Movimentos"),
+    l("Achats", "Purchases", "Compras"),
   ];
   const titles = [
     l("Stocks", "Stock", "Estoque"),
@@ -439,7 +443,8 @@ function StockWorkspace({ scope }: { scope: string }) {
                   )}
                 </Load>
               </Load>
-              <button className="mainAction" data-testid="stock-planning" onClick={() => open({ type: "plan" })}>
+              {mayPurchase&&<button className="mainAction" data-testid="stock-purchases" onClick={()=>go(3)}><ShoppingCart size={18}/>{l("Achats et fournisseurs","Purchases and suppliers","Compras e fornecedores")}</button>}
+              <button className={mayPurchase?"link":"mainAction"} data-testid="stock-planning" onClick={() => open({ type: "plan" })}>
                 <ShoppingCart size={18} />
                 {l("Prévisions d’achat", "Purchase forecast", "Previsão de compras")}
               </button>
@@ -719,6 +724,12 @@ function StockWorkspace({ scope }: { scope: string }) {
             "Save not confirmed. Check the data before retrying.",
             "Registro não confirmado. Confira os dados antes de tentar novamente.",
           );
+  if(view===3 && mayPurchase && activeSite) return <Load query={products}>
+    <Suspense fallback={<p>{t("loading")}</p>}>
+      <InventoryPurchases scope={scope} site={activeSite.id} agency={activeSite.name} items={items}
+        lead={lead} cover={cover} forecast={(a,b)=>{setLead(a);setCover(b)}} planFailed={planning.isError} exit={i=>go(i)}/>
+    </Suspense>
+  </Load>;
   return (
     <div data-testid="inventory-page" className="stock-space page-fade-in">
       <div className="mainHead">
@@ -764,8 +775,8 @@ function StockWorkspace({ scope }: { scope: string }) {
           )
         )}
       </div>
-      <nav aria-label={titles[0]}>
-        {[LayoutGrid, Boxes, ArrowRightLeft].map((Icon, i) => (
+      <nav aria-label={titles[0]} className={mayPurchase?"stock-four":""}>
+        {[LayoutGrid, Boxes, ArrowRightLeft,...(mayPurchase?[ShoppingCart]:[])].map((Icon, i) => (
           <button aria-pressed={view === i} key={i} data-testid={"stock-tab-" + i} onClick={() => go(i)}>
             <Icon size={18} />
             {i === 0 ? (
@@ -803,7 +814,7 @@ function StockWorkspace({ scope }: { scope: string }) {
             create,
             history,
             displayName,
-            categories,
+            categories: [...new Set([...categories, ...(planning.data?.categories ?? [])])],
             lead,
             cover,
             setLead,

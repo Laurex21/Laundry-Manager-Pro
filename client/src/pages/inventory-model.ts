@@ -17,7 +17,7 @@ export type Product = {
   lowStock: boolean;
   stockValue: string;
 };
-export type PlanRow = { id: number; consumed: number | null; historyDays: number };
+export type PlanRow = { id: number; pending?: number; consumed: number | null; historyDays: number };
 export type Summary = {
   productCount: number;
   lowStockCount: number;
@@ -67,12 +67,15 @@ export const pollStock = { staleTime: 0, refetchInterval: 60000, refetchOnWindow
 export function withForecast(p: Product, row: PlanRow | undefined, lead: number, cover: number) {
   const f = stockForecast(+p.current_quantity, Number(row?.consumed), Number(row?.historyDays), lead, cover);
   const factor = p.unit === "piece" ? 1 : 100;
+  const grossBuy = f.suggestedQuantity === null ? null : Math.ceil(Number((f.suggestedQuantity * factor).toFixed(8))) / factor;
+  const pending = row?.pending ?? 0;
   return {
     ...p,
     unknownConsumptionUnit: row?.consumed === null,
     days: f.daysRemaining,
     urgent: p.is_active && (p.lowStock || f.orderNow),
-    buy: f.suggestedQuantity === null ? null : Math.ceil(Number((f.suggestedQuantity * factor).toFixed(8))) / factor,
+    pending, grossBuy,
+    buy: grossBuy === null ? null : Math.max(0, Number((grossBuy - pending).toFixed(6))),
   };
 }
 export type Item = ReturnType<typeof withForecast>;

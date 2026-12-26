@@ -311,7 +311,8 @@ export function InventoryDialog(props: Props) {
                 "Forecast unavailable. A consumption in the past 30 days has no confirmed unit.",
                 "Previsão suspensa. Há consumo sem unidade confirmada nos últimos 30 dias.",
               )}</small>}
-              {x.days !== null && x.days <= props.lead && <small className="amber">{t("stock_order_now")}</small>}
+              {x.pending > 0 && <small>{l("Déjà commandé","On order","Já encomendado")} · {qty(x.unit,x.pending)}</small>}
+              {x.days !== null && x.days <= props.lead && (x.buy ?? 0) > 0 && <small className="amber">{t("stock_order_now")}</small>}
             </section>
           ))}
       </>,
