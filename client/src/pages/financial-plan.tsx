@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, Pencil, Scale, Target, RefreshCw, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, Pencil, Scale, Target, RefreshCw, TrendingUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { financialRefresh } from "@/lib/financial-queries";
 import { apiRequest } from "@/lib/queryClient";
@@ -8,6 +8,7 @@ import { ApiResponseError } from "@/lib/access-feedback";
 import { type FinancialPlan, type Settings } from "@shared/financial-plan";
 import { useInventoryLabels } from "./inventory-model";
 import { Goals, Threshold } from "./financial-results";
+import { Forecast } from "./financial-forecast";
 import { PlanForm } from "./financial-settings";
 import "./production-margins.css";
 import "./margin-workspace.css";
@@ -19,7 +20,8 @@ export default function Planning({ site }: { site: { id: number; name: string } 
   const { l } = useInventoryLabels();
   const top = useRef<HTMLDivElement>(null);
   const [month, select] = useState("");
-  const [threshold, showThreshold] = useState(false);
+  const [view, setView] = useState<"goals" | "threshold" | "forecast">("goals");
+  const threshold = view === "threshold";
   const [basis, setBasis] = useState<"sales" | "receipts">("sales");
   const [editing, edit] = useState<FinancialPlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,7 +65,11 @@ export default function Planning({ site }: { site: { id: number; name: string } 
     );
   if (!report) return <p role="status">{l("Chargement des objectifs…", "Loading goals…", "A carregar metas…")}</p>;
   const p = editing ?? report;
-  const tabs = [l("Objectifs", "Goals", "Metas"), l("Seuil de rentabilité", "Break-even point", "Ponto de equilíbrio")];
+  const tabs = [
+    ["goals", Target, l("Objectifs", "Goals", "Metas")],
+    ["threshold", Scale, l("Seuil de rentabilité", "Break-even point", "Ponto de equilíbrio")],
+    ["forecast", TrendingUp, l("Prévisions", "Forecasts", "Previsões")],
+  ] as const;
   const changeMonth = (m: string) => {
     if (/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) {
       select(m);
@@ -148,18 +154,18 @@ export default function Planning({ site }: { site: { id: number; name: string } 
         </div>
       </div>
       <div className="mw-tabs">
-        {tabs.map((t, i) => (
+        {tabs.map(([key, Icon, label]) => (
           <button
-            key={t}
+            key={key}
             disabled={!!editing}
-            aria-pressed={threshold === !!i}
+            aria-pressed={view === key}
             onClick={() => {
-              showThreshold(!!i);
+              setView(key);
               notify("");
             }}
           >
-            {i ? <Scale /> : <Target />}
-            {t}
+            <Icon />
+            {label}
           </button>
         ))}
       </div>
@@ -170,6 +176,8 @@ export default function Planning({ site }: { site: { id: number; name: string } 
       )}
       {editing && report.canEdit ? (
         <PlanForm plan={editing} threshold={threshold} busy={busy} cancel={() => edit(null)} save={save} />
+      ) : view === "forecast" ? (
+        <Forecast key={report.month} plan={report} onNavigate={setView} />
       ) : (
         <>
           <div className="mw-row fp-head">
