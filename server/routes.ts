@@ -81,6 +81,7 @@ import { registerSubscriptionNotificationRoutes } from "./lib/subscription-notif
 import { recordSecurityAudit } from "./lib/security-audit";
 import { registerGarmentReturnRoutes } from "./lib/garment-return-routes";
 import { registerPurchaseRoutes, linkedPurchaseExpenses } from "./lib/inventory-purchases";
+import { registerProductionMargins } from "./lib/production-margins";
 import { registerCycleDosing } from "./lib/cycle-dosing";
 import { registerInventoryRoutes } from "./lib/inventory-routes";
 import { registerDailySiteReportRoutes } from "./lib/daily-site-report-routes";
@@ -433,6 +434,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerMembershipRoutes(app, effectivePlanSlug);
   registerGarmentReturnRoutes(app);
   registerInventoryRoutes(app);
+  registerProductionMargins(app, { auth: isAuthenticated, role: effectiveSiteRole, transaction: treasuryTransaction, zone: financialZone });
   registerCycleDosing(app, { auth: isAuthenticated, role: effectiveSiteRole, transaction: treasuryTransaction });
   registerDailySiteReportRoutes(app);
   registerSubscriptionDashboardRoutes(app);

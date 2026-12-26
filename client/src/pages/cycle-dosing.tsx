@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -81,6 +82,7 @@ export default function CycleDosing(props: Props) {
           const k = String(q.queryKey[0]);
           return (
             k.startsWith(endpoint) ||
+            (["approve","charges"].includes(action.kind) && k.startsWith("/api/reports/production-margins")) ||
             (action.kind === "approve" &&
               ["/api/inventory/", "/api/analytics/", "/api/workshop", "/api/notifications"].some((p) =>
                 k.startsWith(p),
@@ -513,6 +515,11 @@ function DoseSheet({
               <b>{calcOk && allocation && (!editing || validCosts) ? money(allocation[i]) : "—"}</b>
             </div>
           ))}
+          {!dirty && !editing && (
+            <Link className="ds-pad flex min-h-11 items-center gap-2 font-semibold text-primary" href={`/pilotage?view=margins&cycle=${c.id}`}>
+              <ChartColumn />{l("Marges des commandes", "Order margins", "Margens dos pedidos")}
+            </Link>
+          )}
         </section>
       )}
     </>
